@@ -5,6 +5,7 @@
 const {makeTransactionJournalReader}=require('./transaction-journal-reader.cjs');
 const {makeTransactionSourceReader}=require('./transaction-source-reader.cjs');
 const {readRegistry}=require('./transaction-registry-reader.cjs');
+const {recoveryMatchesMapping}=require('./recovery-fence.cjs');
 const MINUTE=60000;
 
 const isReviewFixtureId=id=>typeof id==='string'&&/^[A-Za-z0-9._:-]{1,120}$/.test(id)&&id!=='.'&&id!=='..';
@@ -27,7 +28,7 @@ function checkedReviewDb(db) {
  };
 }
 
-function makeVerifiedReviewLoader({db,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody}) {
+function makeVerifiedReviewLoader({db,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,recoveryFence}) {
  const journal=makeTransactionJournalReader({db,makeOfflineFixtureReviewJournal});
  const source=makeTransactionSourceReader({db,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody});
  return async function loadVerifiedReview(tx,fixtureId,now){
@@ -38,7 +39,8 @@ function makeVerifiedReviewLoader({db,makeOfflineFixtureReviewJournal,makePacket
   const custody=await source({
    tx,fixtureId,packetDigest:review.sourcePacketDigest,pairs:review.pairs,now:tick
   });
-  if(custody?.status!=='SOURCE_CONSISTENCY_ONLY')return null;
+  if(custody?.status!=='SOURCE_CONSISTENCY_ONLY'||
+     (recoveryFence!==undefined&&!recoveryMatchesMapping(recoveryFence,custody.packet.selection)))return null;
   const {provider,espn}=custody.packet;
   const startTime=Date.parse(provider.startTime);
   const reviewedAt=Date.parse(review.reviewedAt);

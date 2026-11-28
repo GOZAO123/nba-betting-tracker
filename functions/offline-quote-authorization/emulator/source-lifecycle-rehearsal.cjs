@@ -7,7 +7,7 @@ const {makeOfflineSourceAcquisition}=require('../../offline-source-acquisition')
 const {makeScopeBoundPermitProvisioner,INTENT_ROOT}=require('../permit-provisioning.cjs');
 const {PERMIT_ROOT,makeScopeBoundApprovalSchema}=require('../scope-bound-approval.cjs');
 const {makeFixtureBoundAuthorization}=require('../fixture-bound-authorization.cjs');
-const {makeOfflineCustodyVerifier,signEnvelope,approvalBody,readEnvelope}=require('../durable-custody.cjs');
+const {makeOfflineCustodyVerifier,signEnvelope,approvalBody,readEnvelope,issuanceBody}=require('../durable-custody.cjs');
 const {makeOfflineFixedTransportCollection}=require('../fixed-transport-collection.cjs');
 const {makeOfflineLinkedQuoteCollector}=require('../../offline-one-quote-approval');
 const {normalizeOfflineQuoteScope,resolveOfflineQuoteSelection}=require('../../provider-player-quote-snapshot');
@@ -19,7 +19,11 @@ const {fixture,catalog}=require('../../one-quote-rehearsal-fixtures');
 
 const {mappingFixture}=require('../../offline-mapping-rehearsal-fixtures.cjs');
 const {readTrustedMapping,retireTrustedMapping}=require('../../offline-trusted-mapping-inventory');
-const durableMode=process.argv[2]==='--durable-custody';
+const {makeRecoveryFence,recoveryGeneration}=require('../recovery-fence.cjs');
+const {makeSimulatedRecoveryAuthority}=require('../recovery-fence-rehearsal-fixture.cjs');
+const {rehearseFenced}=require('./recovery-fencing-rehearsal.cjs');
+const fencedMode=process.argv[2]==='--recovery-fencing';
+const durableMode=process.argv[2]==='--durable-custody'||fencedMode;
 const sameTipoff=process.argv[2]==='--same-tipoff'||durableMode;
 const NOW=Date.parse('2026-11-23T16:00:00.000Z');
 const START=NOW+10800000;
@@ -262,7 +266,14 @@ async function main(){
    }
    let durableCustody=restoreVerifier();
    const signer=index=>bytes=>sign(null,bytes,signingKeys[index].privateKey);
-   let abortIssuance=false;
+   const independent=fencedMode?makeSimulatedRecoveryAuthority({authorizationVersion:3,
+    scopeId:'synthetic-'+fixtureId,epoch:1,mappingScopeId:mapping.row.scopeId,
+    mappingRevision:mapping.row.revision,mappingDigest:mapping.row.digest}):null;
+   function fenceFor(generation=independent.current(),authority=independent.authority,timeoutMs=2000){
+    return makeRecoveryFence({...generation,authority,timeoutMs});
+   }
+   let recoveryFence=independent?fenceFor():undefined;
+   let abortIssuance=false,abortClaim=false,loseClaim=false;
    const created=new Set(),http=[];
    let keys=0,clock=NOW,bindingApproval=null,reviewApproval=null,tamperBeforeTx=null,skipTransactions=0;
    let retryChange=null,retried=false;
@@ -300,6 +311,10 @@ async function main(){
        abortIssuance=false;
        throw Error('Synthetic abort after permit and history writes were queued');
       }
+      if(abortClaim&&pending.some(([kind,path])=>kind==='update'&&path.startsWith(PERMIT_ROOT))){
+       abortClaim=false;
+       throw Error('Synthetic crash before claim commit');
+      }
       if(retryChange&&pending.some(([kind,path])=>kind==='update'&&path.startsWith(PERMIT_ROOT))){
        retried=true;
        throw Object.assign(Error('Synthetic retryable commit failure'),{code:10});
@@ -310,6 +325,10 @@ async function main(){
      for(const [kind,path] of writes){
       if(kind==='create'){owned.add(path);created.add(path);}
       if(kind==='set'&&(path.startsWith(PROVIDER_REG)||path.startsWith(ESPN_REG)))owned.add(path);
+     }
+     if(loseClaim&&writes.some(([kind,path])=>kind==='update'&&path.startsWith(PERMIT_ROOT))){
+      loseClaim=false;
+      throw Error('Synthetic loss of claim acknowledgement');
      }
      if(writes.some(([kind,path])=>
        (mode==='claim-lost'&&kind==='update'&&path===approvalPath)||
@@ -402,13 +421,13 @@ async function main(){
      approvedAtMs:clock,intentExpiresAtMs:clock+120000,maxPermitLifetimeMs:60000
     };
    }
-   function signedApproval(decision){
-    return signEnvelope(durableCustody,'OPERATOR_INTENT',approvalBody(decision),signer(1));
+   function signedApproval(decision,generation=recoveryGeneration(recoveryFence)){
+    return signEnvelope(durableCustody,'OPERATOR_INTENT',approvalBody(decision,generation),signer(1));
    }
    function provision(decision,overrides={}){
     return makeScopeBoundPermitProvisioner({
      enabled:true,ownerUid:uid,db:guarded,now:()=>clock,normalizeOfflineQuoteScope,
-     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,
+     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,recoveryFence,
      ...(durableMode?{signIssuance:signer(2)}:{}),
      readApprovedIntent:async()=>durableMode?signedApproval(decision):decision,...overrides
     })(owner);
@@ -416,7 +435,7 @@ async function main(){
    function authorizationConfig(decision){
     return {enabled:true,db:guarded,ownerUid:uid,approvalId:decision.intentId,
      expectedFixtureId:fixtureId,scope:decision.scope,now:()=>clock,normalizeOfflineQuoteScope,
-     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody};
+     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,recoveryFence};
    }
    function collect(decision,overrides={},request=owner){
     return makeOfflineFixedTransportCollection({
@@ -438,12 +457,17 @@ async function main(){
    }
    return {get service(){return service;},config,assertEffects,acquire,approve,setReview,quoteApproval,provision,collect,created,fixtureId,
     signedApproval,restoreVerifier,abortNextIssuance:()=>{abortIssuance=true;},
-    authorizeOnly:decision=>makeFixtureBoundAuthorization(authorizationConfig(decision))(owner),
+    abortNextClaim:()=>{abortClaim=true;},loseNextClaim:()=>{loseClaim=true;},
+    signAlternateIssuance:(permitId,permit,approval)=>signEnvelope(durableCustody,'PERMIT_ISSUANCE',
+     issuanceBody(permitId,permit,approval),signer(2)),
+    independent,fenceFor,
+    authorizeOnly:(decision,overrides={})=>makeFixtureBoundAuthorization({...authorizationConfig(decision),...overrides})(owner),
     restart(){
      signingKeys=null;service=null;
      delete config.signSource;delete config.durableCustody;delete config.mappingAuthority;
      mapping.authority=null;
      mappingAuthority=mapping.authorityFor();durableCustody=restoreVerifier();
+     if(independent)recoveryFence=fenceFor();
     },
     providerFixture,espnPayload,quoteFixture,approvalPath,mapping,companionFixtureId,
     retryClaimWithChange:change=>{retryChange=change;},didRetry:()=>retried&&retryChange===null,
@@ -454,6 +478,11 @@ async function main(){
   }
 
   const good=await scenario();
+  if(fencedMode){
+   await rehearseFenced({good,db,row,owner,owned,budget,counter,say,now:NOW,
+    paths:{BINDING,SOURCE,ESPN,JOURNAL,PROVIDER_REG,ESPN_REG,TEAM_RECEIPT,QUOTE_RECEIPT}});
+   return;
+  }
   if(durableMode){
    await rehearseDurable({good,db,row,owner,idToken,owned,say});
    return;

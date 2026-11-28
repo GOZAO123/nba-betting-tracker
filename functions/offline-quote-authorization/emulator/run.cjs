@@ -17,7 +17,8 @@ const rehearsals = [
   'permit-provisioning-rehearsal.cjs',
   'source-lifecycle-rehearsal.cjs',
   ['source-lifecycle-rehearsal.cjs','--same-tipoff'],
-  ['source-lifecycle-rehearsal.cjs','--durable-custody']
+  ['source-lifecycle-rehearsal.cjs','--durable-custody'],
+  ['source-lifecycle-rehearsal.cjs','--recovery-fencing']
 ];
 
 for (const rehearsal of rehearsals) {

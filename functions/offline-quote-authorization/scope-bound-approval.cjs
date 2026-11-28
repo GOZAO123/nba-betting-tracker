@@ -12,7 +12,7 @@ const scopeKeys=['participant1Id','participant2Id','startTime','playerName','fam
 const reviewKeys=['fixtureId','reviewRevision','reviewEventDigest','sourcePacketDigest','participant1Id','participant2Id','startTime','validUntilMs'];
 const recordKeys=['schemaVersion','fixtureId','reviewRevision','reviewEventDigest','sourcePacketDigest','scopeDigest','issuedAtMs','expiresAtMs','claimedAtMs'];
 function makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope,authorizationVersion=1){
- if(typeof normalizeOfflineQuoteScope!=='function'||![1,2].includes(authorizationVersion))throw new TypeError('Existing normalizer required');
+ if(typeof normalizeOfflineQuoteScope!=='function'||![1,2,3].includes(authorizationVersion))throw new TypeError('Existing normalizer required');
  function binding(scope,review){
   if(!exact(scope,scopeKeys)||!exact(review,reviewKeys))return null;
   const normalized=normalizeOfflineQuoteScope({...scope});

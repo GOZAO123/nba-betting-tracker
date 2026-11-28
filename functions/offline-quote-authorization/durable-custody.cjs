@@ -2,7 +2,7 @@
 
 // Disconnected offline verification. The trusted constructor pins three
 // independent public keys. Only its server-side callers can supply signers.
-const {verify}=require('node:crypto');
+const {verify,createHash}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const INTENT_ROOT='_internal/oneQuoteCollection/issuanceIntents/';
 const pins=new WeakMap();
@@ -66,23 +66,23 @@ function signEnvelope(custody,purpose,body,sign){
 }
 
 const custodyScope=verifier=>pins.get(verifier)?.scopeId??null;
-const approvalBody=intent=>({authorizationVersion:2,sourceBindingVersion:3,
- provider:'ODDSPAPI_V4',bookmaker:'betano.pt',intent});
+const approvalBody=(intent,generation=null)=>({authorizationVersion:generation?3:2,sourceBindingVersion:3,
+ provider:'ODDSPAPI_V4',bookmaker:'betano.pt',intent,...(generation?{generation}:{})});
 
-function readApprovedCustodyIntent(custody,envelope){
+function readApprovedCustodyIntent(custody,envelope,generation=null){
  const body=readEnvelope(custody,'OPERATOR_INTENT',envelope);
- return body&&isDeepStrictEqual(body,approvalBody(body.intent))&&exact(body.intent,INTENT_FIELDS)?body.intent:null;
+ return body&&isDeepStrictEqual(body,approvalBody(body.intent,generation))&&exact(body.intent,INTENT_FIELDS)?body.intent:null;
 }
 
 function issuanceBody(permitId,permit,approval){
  return {permitId,permit,approval};
 }
 
-function matchesDurableIssuance({custody,history,permitId,permit,scope,now}){
- if(permit?.schemaVersion!==2||permit.claimedAtMs!==null)return false;
+function matchesDurableIssuance({custody,history,permitId,permit,scope,now,generation=null}){
+ if(permit?.schemaVersion!==(generation?3:2)||permit.claimedAtMs!==null)return false;
  const issuance=readEnvelope(custody,'PERMIT_ISSUANCE',history);
  if(!issuance||!isDeepStrictEqual(issuance,issuanceBody(permitId,permit,issuance.approval)))return false;
- const intent=readApprovedCustodyIntent(custody,issuance.approval);
+ const intent=readApprovedCustodyIntent(custody,issuance.approval,generation);
  return !!intent&&intent.schemaVersion===1&&intent.intentId===permitId&&
   intent.fixtureId===permit.fixtureId&&intent.reviewRevision===permit.reviewRevision&&
   intent.reviewEventDigest===permit.reviewEventDigest&&intent.sourcePacketDigest===permit.sourcePacketDigest&&
@@ -94,5 +94,11 @@ function matchesDurableIssuance({custody,history,permitId,permit,scope,now}){
   permit.expiresAtMs<=(Math.floor(permit.issuedAtMs/86400000)+1)*86400000;
 }
 
-module.exports={INTENT_ROOT,INTENT_FIELDS,makeOfflineCustodyVerifier,custodyScope,signEnvelope,readEnvelope,
+// Only used after both signatures and exact permit/history equality pass.
+function signedIssuanceDigest(history){
+ return createHash('sha256').update(signingBytes(history.scopeId,history.purpose,history.body))
+  .update(Buffer.from(history.signature,'base64url')).digest('hex');
+}
+
+module.exports={signedIssuanceDigest,INTENT_ROOT,INTENT_FIELDS,makeOfflineCustodyVerifier,custodyScope,signEnvelope,readEnvelope,
  approvalBody,readApprovedCustodyIntent,issuanceBody,matchesDurableIssuance};

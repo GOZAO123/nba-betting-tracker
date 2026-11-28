@@ -5,6 +5,7 @@ const {makeScopeBoundApprovalSchema,PERMIT_ROOT,isApprovalId}=require('./scope-b
 const {checkedReviewDb,isReviewFixtureId,makeVerifiedReviewLoader}=require('./verified-review-loader.cjs');
 
 const {INTENT_ROOT,INTENT_FIELDS,custodyScope,readApprovedCustodyIntent,signEnvelope,issuanceBody}=require('./durable-custody.cjs');
+const {recoveryGeneration,recoveryIsCurrent}=require('./recovery-fence.cjs');
 const DENIED=Object.freeze({status:'DENIED'});
 const ISSUED=Object.freeze({status:'ISSUED'});
 const DAY_MS=86400000;
@@ -38,15 +39,17 @@ function snapshotIntent(value,normalize){
 function makeScopeBoundPermitProvisioner(config={}){
  if(config.enabled!==true)return async()=>DENIED;
  const {ownerUid,db,readApprovedIntent,normalizeOfflineQuoteScope,
-  makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,signIssuance,now=Date.now}=config;
+  makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,signIssuance,recoveryFence,now=Date.now}=config;
  if(typeof ownerUid!=='string'||!ownerUid||typeof readApprovedIntent!=='function'||typeof now!=='function')
   throw new TypeError('Trusted operator and owner configuration required');
  const durable=durableCustody!==undefined;
  if((durable&&(custodyScope(durableCustody)===null||mappingAuthority===undefined||typeof signIssuance!=='function'))||
     (!durable&&signIssuance!==undefined))throw TypeError('Trusted durable issuer and mapping required');
+ const fenced=recoveryFence!==undefined;
+ const generation=recoveryGeneration(recoveryFence);
  const checkedDb=checkedReviewDb(db);
- const schema=makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope,durable?2:1);
- const loadReview=makeVerifiedReviewLoader({db:checkedDb,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody});
+ const schema=makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope,fenced?3:durable?2:1);
+ const loadReview=makeVerifiedReviewLoader({db:checkedDb,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,recoveryFence});
 
  let lastObserved=-1;
  function readClock(){
@@ -60,6 +63,7 @@ function makeScopeBoundPermitProvisioner(config={}){
   try{
    if(request?.auth?.uid!==ownerUid||request.auth.token?.email_verified!==true||
       !exactData(request.data,[]))return DENIED;
+   if(fenced&&(!durable||generation?.scopeId!==custodyScope(durableCustody)))return DENIED;
    const utcEnd=(Math.floor(readClock()/DAY_MS)+1)*DAY_MS;
    function tick(){
     const clock=readClock();
@@ -71,12 +75,12 @@ function makeScopeBoundPermitProvisioner(config={}){
    // identity object is forwarded to the operator boundary.
    const approved=await readApprovedIntent();
    const approval=durable?structuredClone(approved):null;
-   const intent=snapshotIntent(durable?readApprovedCustodyIntent(durableCustody,approval):approved,normalizeOfflineQuoteScope);
+   const intent=snapshotIntent(durable?readApprovedCustodyIntent(durableCustody,approval,generation):approved,normalizeOfflineQuoteScope);
    if(!intent)return DENIED;
    function intentIsCurrent(at){
     return intent.approvedAtMs<=at&&at<intent.intentExpiresAtMs;
    }
-   if(!intentIsCurrent(tick()))return DENIED;
+   if(!intentIsCurrent(tick())||(fenced&&!await recoveryIsCurrent(recoveryFence)))return DENIED;
 
    // A one-to-one key makes collisions fail closed. The separate history row
    // prevents reissuing an intent even if the permit is removed out of band.
@@ -114,7 +118,8 @@ function makeScopeBoundPermitProvisioner(config={}){
     return permit;
    });
 
-   if(!prepared||acknowledgement!==prepared||tick()>=prepared.expiresAtMs)return DENIED;
+   if(!prepared||acknowledgement!==prepared||(fenced&&!await recoveryIsCurrent(recoveryFence))||
+      tick()>=prepared.expiresAtMs)return DENIED;
    return ISSUED;
   }catch{
    // No application retry or reconciliation write after an uncertain commit.
