@@ -13,7 +13,8 @@ const rehearsals = [
   'collector-failure-matrix.cjs',
   'firestore-rules-rehearsal.cjs',
   'shared-budget-rehearsal.cjs',
-  'fixed-transport-rehearsal.cjs'
+  'fixed-transport-rehearsal.cjs',
+  'permit-provisioning-rehearsal.cjs'
 ];
 
 for (const rehearsal of rehearsals) {

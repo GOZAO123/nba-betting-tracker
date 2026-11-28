@@ -2,6 +2,7 @@
 // Local demo only. Client access is exclusively via Firebase ID tokens over REST.
 const assert=require('node:assert/strict');
 const {randomUUID,randomBytes}=require('node:crypto');
+const {INTENT_ROOT}=require('../permit-provisioning.cjs');
 const {PROJECT, AUTH, FIRESTORE, assertDemoEnvironment, assertEmulatorsRunning}=require('./environment.cjs');
 assertDemoEnvironment();
 const request=(url,options={})=>fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(15000)});
@@ -40,6 +41,7 @@ async function main(){
   const fixture='synthetic-rules-'+id(), fixture2='synthetic-rules-'+id();
   const pair=(label,p,q)=>{privatePairs.push({label,p,q});seeds.set(p,marker);absent.add(q);};
   pair('Scope-bound permit',`_internal/oneQuoteCollection/scopeBoundApprovals/${id()}`,`_internal/oneQuoteCollection/scopeBoundApprovals/${id()}`);
+  pair('Permit issuance history',INTENT_ROOT+id(),INTENT_ROOT+id());
   pair('Legacy permit',`_internal/oneQuoteCollection/approvals/${id()}`,`_internal/oneQuoteCollection/approvals/${id()}`);
   pair('Fixture receipt',`_internal/teamEvidence/providerSnapshots/ODDSPAPI_MANUAL_${id().toUpperCase()}`,`_internal/teamEvidence/providerSnapshots/ODDSPAPI_MANUAL_${id().toUpperCase()}`);
   pair('Quote receipt',`_internal/quoteEvidence/providerObservations/${id()+id()}`,`_internal/quoteEvidence/providerObservations/${id()+id()}`);

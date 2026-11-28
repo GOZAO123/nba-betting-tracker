@@ -1,31 +1,15 @@
 'use strict';
-const {test}=require('node:test');const assert=require('node:assert/strict');const {createHash}=require('node:crypto');
+const {test}=require('node:test');const assert=require('node:assert/strict');
 const {makeCombinedAuthorization}=require('./combined-authorization.cjs');
 const {makeScopeBoundApprovalSchema}=require('./scope-bound-approval.cjs');
-const {makeOfflineFixtureReviewJournal}=require('../offline-fixtures-review-journal-firestore.js');
-const {makeOfflineFixtureEspnReviewPacket:makePacket}=require('../offline-fixture-espn-review-packet.js');
-const {extractOfflineFixtureTeamEvidence:extract}=require('../offline-fixture-team-evidence.js');
-const {sanitizeOfflineEspnScoreboard:sanitizeScoreboard}=require('../offline-espn-scoreboard-custody.js');
-const {normalizeOfflineQuoteScope}=require('../provider-player-quote-snapshot.js');
-const NOW=Date.parse('2026-11-23T16:00:00.000Z'),iso=n=>new Date(NOW+n).toISOString(),fixtureId='synthetic-combined',pr='ODDSPAPI_FIXTURES_'+'A'.repeat(32),er='ESPN_SERVER_OBS_001',approvalId='a'.repeat(32);
-const rootJ='_internal/teamReview/fixtureJournals/'+fixtureId,ev=rootJ+'/events/000001',bp='_internal/teamReview/sourceBindings/'+fixtureId,pp='_internal/teamEvidence/fixtureTeamSnapshots/'+pr,ep='_internal/teamReview/espnSnapshots/'+er,ap='_internal/oneQuoteCollection/scopeBoundApprovals/'+approvalId;
-const pairs=[{providerParticipantId:'5001',espnTeamId:'13'},{providerParticipantId:'5002',espnTeamId:'14'}];
-const rp=pairs.flatMap(p=>['_internal/teamReview/globalProviderIds/'+p.providerParticipantId,'_internal/teamReview/globalEspnIds/'+p.espnTeamId]);
-const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
-function event(base){return {...base,eventDigest:hash(base)};}
-function head(e){return {schemaVersion:1,fixtureId,packetDigest:e.packetDigest,revision:e.revision,lastAction:e.action,latestEventDigest:e.eventDigest,updatedAt:e.reviewedAt};}
+const {makeAuthorizationEvidenceFixture,NOW,iso,fixtureId,approvalId,rootJ,ev,bp,pp,ep,ap,rp,event,head}=require('./authorization-test-fixture.cjs');
 function setup(){
- const receipt=extract([{fixtureId,sportId:11,tournamentId:132,statusId:0,hasOdds:true,startTime:iso(10800000),updatedAt:iso(-120000),participant1Id:'5001',participant2Id:'5002',participant1Name:'Synthetic Red',participant2Name:'Synthetic Blue'}],{reference:pr,capturedAt:iso(-60000)},NOW);assert.ok(receipt);
- const scoreboard=sanitizeScoreboard({events:[{id:'401001234',date:iso(10800000),status:{type:{state:'pre'}},season:{type:2},competitions:[{competitors:[{homeAway:'home',team:{id:'13',displayName:'Synthetic ESPN Red'}},{homeAway:'away',team:{id:'14',displayName:'Synthetic ESPN Blue'}}]}]}]});assert.ok(scoreboard);
- const packet=makePacket({fixtureId,providerReceipt:receipt,espnScoreboard:scoreboard,espnMetadata:{reference:er,capturedAt:iso(-30000)},now:NOW});assert.ok(packet);
- const e=event({schemaVersion:1,fixtureId,revision:1,action:'APPROVE',reviewedAt:iso(-10000),packetDigest:packet.packetDigest,reviewMethod:'MANUAL_TWO_SOURCE_FIXTURES_ID_REVIEW',reviewerReference:'SYNTHETIC_REVIEWER',pairs});
- const scope={participant1Id:'5001',participant2Id:'5002',startTime:iso(10800000),playerName:'Synthetic Athlete',family:'PTS',line:20.5};
- const review={fixtureId,reviewRevision:1,reviewEventDigest:e.eventDigest,sourcePacketDigest:packet.packetDigest,participant1Id:'5001',participant2Id:'5002',startTime:NOW+10800000,validUntilMs:NOW+29*60000};
- const approval=makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope).create(scope,review,NOW-5000,NOW+60000);assert.ok(approval);
- const docs=new Map([[ap,approval],[rootJ,head(e)],[ev,e],[bp,{schemaVersion:1,fixtureId,providerReference:pr,espnReference:er,providerDigest:packet.provider.snapshotDigest,espnDigest:packet.espn.digest,packetDigest:packet.packetDigest}],[pp,{...receipt,receivedAt:iso(-30000)}],[ep,{schemaVersion:1,source:'ESPN_NBA_SCOREBOARD',reference:er,capturedAt:iso(-30000),scoreboard}],...rp.map((p,i)=>[p,{schemaVersion:1,...pairs[Math.floor(i/2)],fixtureIds:[fixtureId]}])].map(([k,v])=>[k,structuredClone(v)]));
+ const {docs,scope,review,config}=makeAuthorizationEvidenceFixture();
+ const approval=makeScopeBoundApprovalSchema(config.normalizeOfflineQuoteScope).create(scope,review,NOW-5000,NOW+60000);assert.ok(approval);
+ docs.set(ap,approval);
  const s={docs,reads:[],writes:[],attempts:0,clock:NOW,retry:false,fail:false,request:{auth:{uid:'synthetic-owner',token:{email_verified:true}},data:{}}};let queue=Promise.resolve();
  const db={doc:p=>({path:p,get(){throw Error('Direct reads forbidden');}}),runTransaction(fn){const job=queue.then(async()=>{for(let i=0;i<(s.retry?2:1);i++){s.attempts++;const pending=[];const tx={async get(ref){assert.equal(pending.length,0,'reads before writes');s.reads.push([s.attempts,ref.path]);return {exists:docs.has(ref.path),data:()=>structuredClone(docs.get(ref.path))};},update(ref,patch){assert.equal(ref.path,ap);assert.deepEqual(Object.keys(patch),['claimedAtMs']);pending.push([ref.path,patch]);}};const ok=await fn(tx);if(s.retry&&i===0)continue;if(s.fail)throw Error('Synthetic failed commit');for(const [p,v] of pending){docs.set(p,{...docs.get(p),...v});s.writes.push(p);}return ok;}});queue=job.catch(()=>{});return job;}};
- s.config={enabled:true,db,ownerUid:'synthetic-owner',approvalId,scope,normalizeOfflineQuoteScope,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,now:()=>s.clock};s.run=()=>makeCombinedAuthorization(s.config)(s.request);return s;
+ s.config={enabled:true,db,ownerUid:'synthetic-owner',approvalId,scope,...config,now:()=>s.clock};s.run=()=>makeCombinedAuthorization(s.config)(s.request);return s;
 }
 test('all actual modules compose; exact ten reads and one permit update',async()=>{const s=setup();assert.deepEqual(await s.run(),{status:'CLAIMED'});assert.deepEqual(s.reads.map(x=>x[1]),[ap,rootJ,ev,bp,pp,ep,...rp]);assert.deepEqual(s.writes,[ap]);assert.equal(s.docs.get(ap).claimedAtMs,NOW);});
 for(const [name,mutate] of [

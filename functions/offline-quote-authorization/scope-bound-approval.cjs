@@ -1,6 +1,8 @@
 'use strict';
 // Offline schema only. No authorization, DB, network or production wiring.
 const {createHash}=require('node:crypto');
+const PERMIT_ROOT='_internal/oneQuoteCollection/scopeBoundApprovals/';
+const isApprovalId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
 const exact=(v,keys)=>v!==null&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype&&Reflect.ownKeys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k)&&Object.getOwnPropertyDescriptor(v,k).get===undefined&&Object.getOwnPropertyDescriptor(v,k).set===undefined);
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -28,4 +30,4 @@ function makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope){
  }catch{return false;}}
  return Object.freeze({create,matches});
 }
-module.exports={makeScopeBoundApprovalSchema};
+module.exports={PERMIT_ROOT,isApprovalId,makeScopeBoundApprovalSchema};

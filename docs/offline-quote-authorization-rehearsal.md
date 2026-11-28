@@ -44,7 +44,7 @@ The launcher copies the repository rules to a fresh temporary directory and runs
 `demo-nba-quote-rehearsal`. It uses an isolated CLI home and keeps diagnostic
 logs in that directory. The runner checks the project, exact loopback
 addresses, disabled flag and service inventory before loading the SDK. The
-seven suites run sequentially with synthetic accounts, create-only seeds and
+eight suites run sequentially with synthetic accounts, create-only seeds and
 targeted cleanup. Check each suite's cleanup line and the emulator shutdown
 messages. The runner does not import or export emulator data.
 
@@ -72,6 +72,55 @@ The request deadline is the earliest of the claim expiry, UTC midnight and
 the 35-second transport limit. Cancellation is best effort for the underlying
 injected implementation. An ambiguous or failed request is never retried or
 refunded.
+
+## Trusted permit issuance
+
+`makeScopeBoundPermitProvisioner` is an offline server-side factory. It is
+disabled unless enabled by trusted code. It requires verified owner context
+and an empty request payload. A separate injected `readApprovedIntent()`
+operator adapter supplies a version 1 decision with exactly these fields:
+
+- `schemaVersion`, `intentId`, `fixtureId`, `scope`
+- `reviewRevision`, `reviewEventDigest`, `sourcePacketDigest`
+- `approvedAtMs`, `intentExpiresAtMs`, `maxPermitLifetimeMs`
+
+The scope uses the existing participant IDs, start time, player, market
+family and line fields. The reader receives no request arguments. A future
+operator system must prove the origin of the decision and assign a stable
+32-character lowercase hexadecimal ID to each deliberate approval. It must
+keep that ID tied to the original scope even after unsuccessful attempts.
+The injected synthetic decisions establish no production owner consent.
+
+Issuance and claim share the read-only transaction loader for the approved
+journal, source custody, provider and ESPN freshness, and the matching
+registry rows. Issuance caps the lifetime at the earliest of the approved
+maximum, 15 minutes, intent expiry, evidence and review limits, five minutes
+before tipoff, and UTC midnight. It checks time before evidence access,
+after reads, on each transaction attempt, and after acknowledgement. Clock
+samples are nondecreasing within one provisioner instance. This check does
+not establish cross-process monotonicity.
+
+One Firestore transaction creates the existing permit and a separate
+history document with the same ID. The history document lives at
+`_internal/oneQuoteCollection/issuanceIntents/{intentId}` and contains only
+`schemaVersion`, `scopeDigest`, `issuedAtMs`, and `expiresAtMs`. Both paths
+are denied to browser clients by the existing default-deny rules. History
+survives permit consumption, expiration, or out-of-band permit removal.
+Never delete or expire production history to reset an intent.
+
+Only a current acknowledged commit returns `{status:'ISSUED'}`. Any repeat,
+collision, or uncertain commit returns `{status:'DENIED'}`. The private
+operator already knows the ID and can reconcile by reading the two paths
+through a separate trusted process. A denial does not prove that no commit
+occurred. Never infer a fresh approval or automatically retry with a new
+ID. Issuance has no quota, credential, HTTP, or collection effects.
+
+The provisioning rehearsal issues the permit through this service, then
+invokes collection separately. It exercises concurrent issuance and claims,
+ambiguous acknowledgement, evidence changes, expiration and revocation,
+and verifies the persisted quota and original private receipts. The rules
+rehearsal also checks four client identities across four operations on the
+new history path.
 
 Release requires review of any production shared quota integration, genuine
 provider evidence, independent ESPN evidence, global mapping completeness,
