@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "sourceCommit": "adb77e627313565e7bb7ff51aaf8ad7004fb9ac5",
+  "node": "22.x",
+  "disabled": true,
+  "roles": {
+    "collector": {
+      "source": "functions/first-collection/collector-entrypoint.cjs",
+      "destination": "collector-entrypoint.cjs",
+      "sha256": "0a43a112002f0fc5d871e863b4e4ee25e15279128c6f6866e2ccca6b022919d0"
+    },
+    "broker": {
+      "source": "functions/first-collection/provider-broker-entrypoint.cjs",
+      "destination": "provider-broker-entrypoint.cjs",
+      "sha256": "a64b87d82a581f6c4b33cfc241d3479ea03e12b69ce715d5f2e167faff7f8b37"
+    }
+  }
+}
