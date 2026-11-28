@@ -18,7 +18,8 @@ const rehearsals = [
   'source-lifecycle-rehearsal.cjs',
   ['source-lifecycle-rehearsal.cjs','--same-tipoff'],
   ['source-lifecycle-rehearsal.cjs','--durable-custody'],
-  ['source-lifecycle-rehearsal.cjs','--recovery-fencing']
+  ['source-lifecycle-rehearsal.cjs','--recovery-fencing'],
+  ['source-lifecycle-rehearsal.cjs','--quota-restoration']
 ];
 
 for (const rehearsal of rehearsals) {

@@ -22,7 +22,11 @@ const {readTrustedMapping,retireTrustedMapping}=require('../../offline-trusted-m
 const {makeRecoveryFence,recoveryGeneration}=require('../recovery-fence.cjs');
 const {makeSimulatedRecoveryAuthority}=require('../recovery-fence-rehearsal-fixture.cjs');
 const {rehearseFenced}=require('./recovery-fencing-rehearsal.cjs');
-const fencedMode=process.argv[2]==='--recovery-fencing';
+const {makeOfflineQuotaAuthority}=require('../../offline-protected-quota');
+const {makeSimulatedQuotaAuthority}=require('../../offline-quota-rehearsal-fixture');
+const {rehearseProtectedQuota}=require('./quota-restoration-rehearsal.cjs');
+const quotaMode=process.argv[2]==='--quota-restoration';
+const fencedMode=process.argv[2]==='--recovery-fencing'||quotaMode;
 const durableMode=process.argv[2]==='--durable-custody'||fencedMode;
 const sameTipoff=process.argv[2]==='--same-tipoff'||durableMode;
 const NOW=Date.parse('2026-11-23T16:00:00.000Z');
@@ -221,6 +225,8 @@ async function main(){
  const auth=getAuth(app),db=getFirestore(app);
  const owned=new Set(),users=[];
  const budget=db.doc(BUDGET_PATH);
+ let quotaClock=NOW;
+ const sharedQuota=quotaMode?makeSimulatedQuotaAuthority({now:()=>quotaClock}):null;
  const counter=reserved=>({utcDay:iso(NOW).slice(0,10),reserved,limit:6,lastReservedAt:iso(NOW)});
  const say=message=>console.log('PASS: '+message);
  async function row(path){return (await db.doc(path).get()).data();}
@@ -268,11 +274,13 @@ async function main(){
    const signer=index=>bytes=>sign(null,bytes,signingKeys[index].privateKey);
    const independent=fencedMode?makeSimulatedRecoveryAuthority({authorizationVersion:3,
     scopeId:'synthetic-'+fixtureId,epoch:1,mappingScopeId:mapping.row.scopeId,
-    mappingRevision:mapping.row.revision,mappingDigest:mapping.row.digest}):null;
+    mappingRevision:mapping.row.revision,mappingDigest:mapping.row.digest,
+    ...(quotaMode?{requireProtectedQuota:true}:{})}):null;
    function fenceFor(generation=independent.current(),authority=independent.authority,timeoutMs=2000){
     return makeRecoveryFence({...generation,authority,timeoutMs});
    }
    let recoveryFence=independent?fenceFor():undefined;
+   let quotaAuthority=quotaMode?makeOfflineQuotaAuthority({authority:sharedQuota.authority}):undefined;
    let abortIssuance=false,abortClaim=false,loseClaim=false;
    const created=new Set(),http=[];
    let keys=0,clock=NOW,bindingApproval=null,reviewApproval=null,tamperBeforeTx=null,skipTransactions=0;
@@ -351,6 +359,7 @@ async function main(){
    const config={
     enabled:true,db:guarded,ownerUid:uid,discoveryApprovalId:approvalId,fixtureId,fixtureStartMs:START,now:()=>clock,mappingAuthority,
     ...(durableMode?{durableCustody,signSource:signer(0)}:{}),
+    ...(quotaMode?{recoveryFence,quotaAuthority}:{}),
     async getApiKey(){
      keys++;
      assert.equal((await row(approvalPath)).claimedAtMs,NOW);
@@ -435,7 +444,7 @@ async function main(){
    function authorizationConfig(decision){
     return {enabled:true,db:guarded,ownerUid:uid,approvalId:decision.intentId,
      expectedFixtureId:fixtureId,scope:decision.scope,now:()=>clock,normalizeOfflineQuoteScope,
-     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,recoveryFence};
+     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,recoveryFence,quotaAuthority};
    }
    function collect(decision,overrides={},request=owner){
     return makeOfflineFixedTransportCollection({
@@ -468,6 +477,7 @@ async function main(){
      mapping.authority=null;
      mappingAuthority=mapping.authorityFor();durableCustody=restoreVerifier();
      if(independent)recoveryFence=fenceFor();
+     if(quotaMode)quotaAuthority=makeOfflineQuotaAuthority({authority:sharedQuota.authority});
     },
     providerFixture,espnPayload,quoteFixture,approvalPath,mapping,companionFixtureId,
     retryClaimWithChange:change=>{retryChange=change;},didRetry:()=>retried&&retryChange===null,
@@ -478,6 +488,11 @@ async function main(){
   }
 
   const good=await scenario();
+  if(quotaMode){
+   await rehearseProtectedQuota({good,db,row,owner,owned,budget,counter,say,now:NOW,sharedQuota,
+    setQuotaClock:tick=>{quotaClock=tick;},paths:{BINDING,SOURCE,ESPN,JOURNAL,PROVIDER_REG,ESPN_REG,TEAM_RECEIPT,QUOTE_RECEIPT}});
+   return;
+  }
   if(fencedMode){
    await rehearseFenced({good,db,row,owner,owned,budget,counter,say,now:NOW,
     paths:{BINDING,SOURCE,ESPN,JOURNAL,PROVIDER_REG,ESPN_REG,TEAM_RECEIPT,QUOTE_RECEIPT}});
@@ -853,6 +868,6 @@ async function main(){
 }
 main().catch(error=>{
  console.error('SOURCE_LIFECYCLE_EMULATOR_FAILED');
- if(error instanceof assert.AssertionError)console.error(error.message);
+ if(error instanceof assert.AssertionError||quotaMode)console.error(error.message);
  process.exitCode=1;
 });

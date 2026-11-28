@@ -31,7 +31,7 @@ function isOfflineSharedBudgetReceipt(receipt, amount, day) {
     receipt.remaining >= 0 && receipt.remaining <= LIMIT - amount;
 }
 
-function readReserved(snapshot, day) {
+function readSharedReserved(snapshot, day, maximumTimestampMs=Infinity) {
   if (snapshot?.exists === false) return 0;
   if (snapshot?.exists !== true) throw unavailable();
   const record = snapshot.data();
@@ -44,16 +44,19 @@ function readReserved(snapshot, day) {
       record.reserved < 0 || record.reserved > LIMIT) throw unavailable();
   if (hasTimestamp && (typeof record.lastReservedAt !== "string" ||
       utcInstant(Date.parse(record.lastReservedAt)) !== record.lastReservedAt ||
-      record.lastReservedAt.slice(0, 10) !== record.utcDay)) throw unavailable();
+      record.lastReservedAt.slice(0, 10) !== record.utcDay ||
+      Date.parse(record.lastReservedAt) > maximumTimestampMs)) throw unavailable();
   return record.utcDay === day ? record.reserved : 0;
 }
 
-function makeOfflineSharedBudgetReservation({getFirestore, now = Date.now} = {}) {
+function makeOfflineSharedBudgetReservation({getFirestore, now = Date.now, mirrorIndependent=false} = {}) {
   if (typeof getFirestore !== "function" || typeof now !== "function") {
     throw new TypeError("Missing trusted shared-budget backend adapters.");
   }
-  return Object.freeze(async function reserve(amount, window) {
+  return Object.freeze(async function reserve(amount, window, independentReserved) {
     if (amount !== 1 && amount !== 2) throw new Error("Budget requires one or two slots.");
+    if(mirrorIndependent&&(!Number.isSafeInteger(independentReserved)||
+       independentReserved<amount||independentReserved>LIMIT))throw unavailable();
     try {
       let latestTick = now();
       const day = utcInstant(latestTick).slice(0, 10);
@@ -81,11 +84,13 @@ function makeOfflineSharedBudgetReservation({getFirestore, now = Date.now} = {})
       const receipt = await db.runTransaction(async tx => {
         prepared = undefined;
         currentInstant();
-        const reserved = readReserved(await tx.get(ref), day);
-        if (reserved + amount > LIMIT) throw unavailable();
-        const lastReservedAt = currentInstant();
-        tx.set(ref, {utcDay: day, reserved: reserved + amount, limit: LIMIT, lastReservedAt});
-        prepared = Object.freeze({utcDay: day, remaining: LIMIT - reserved - amount});
+        const snapshot=await tx.get(ref);
+        const lastReservedAt=currentInstant();
+        const reserved=readSharedReserved(snapshot,day,mirrorIndependent?latestTick:Infinity);
+        const next=mirrorIndependent?Math.max(reserved,independentReserved):reserved+amount;
+        if(next>LIMIT)throw unavailable();
+        tx.set(ref,{utcDay:day,reserved:next,limit:LIMIT,lastReservedAt});
+        prepared=Object.freeze({utcDay:day,remaining:LIMIT-next});
         return prepared;
       }, {maxAttempts: 5});
       if (receipt !== prepared || !isOfflineSharedBudgetReceipt(receipt, amount, day)) throw unavailable();
@@ -98,4 +103,4 @@ function makeOfflineSharedBudgetReservation({getFirestore, now = Date.now} = {})
   });
 }
 
-module.exports = Object.freeze({BUDGET_PATH, makeOfflineSharedBudgetReservation, isOfflineSharedBudgetReceipt});
+module.exports = Object.freeze({BUDGET_PATH, readSharedReserved, makeOfflineSharedBudgetReservation, isOfflineSharedBudgetReceipt});

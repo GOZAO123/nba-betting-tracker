@@ -14,6 +14,8 @@ const {makeOfflineSharedBudgetReservation}=require("./offline-identity-quota-fir
 const {hasTrustedMappingAuthority}=require("./offline-trusted-mapping-inventory");
 const {loadSelectedEvidence}=require("./offline-selected-event-evidence");
 const {custodyScope}=require("./offline-quote-authorization/durable-custody.cjs");
+const {recoveryIsCurrent,recoveryGeneration}=require("./offline-quote-authorization/recovery-fence.cjs");
+const {makeProtectedQuotaAttempt,hasOfflineQuotaAuthority}=require("./offline-protected-quota");
 
 const PROVIDER_SOURCE="ODDSPAPI_V4_FIXTURES";
 const ESPN_SOURCE="ESPN_NBA_SCOREBOARD";
@@ -32,7 +34,8 @@ function makeOfflineSourceAcquisition(config={}) {
     loadPrivatePacket:async()=>null,bindSources:async()=>DENIED,reviewSources:async()=>DENIED
   });
   const {db,ownerUid,discoveryApprovalId,fixtureId,fixtureStartMs,now=Date.now,
-    getApiKey,providerFetch,espnFetch,readApprovedBinding,readApprovedReview,mappingAuthority,durableCustody,signSource}=config;
+    getApiKey,providerFetch,espnFetch,readApprovedBinding,readApprovedReview,mappingAuthority,durableCustody,signSource,recoveryFence,
+    quotaAuthority,requireProtectedQuota=false}=config;
   const selected=mappingAuthority!==undefined;
   if(selected&&!hasTrustedMappingAuthority(mappingAuthority))
     throw new TypeError("Trusted mapping approval required.");
@@ -46,7 +49,22 @@ function makeOfflineSourceAcquisition(config={}) {
        .some(fn=>typeof fn!=="function"))
     throw new TypeError("Trusted source acquisition configuration required.");
   const startTime=new Date(fixtureStartMs).toISOString();
+  const protectedMode=requireProtectedQuota||recoveryGeneration(recoveryFence)?.requireProtectedQuota===true||quotaAuthority!==undefined;
+  const quotaConfigured=typeof requireProtectedQuota==="boolean"&&
+    (!protectedMode||hasOfflineQuotaAuthority(quotaAuthority));
+  const protectedAttempt=protectedMode&&quotaConfigured?makeProtectedQuotaAttempt({
+    quotaAuthority,attemptId:"discovery:"+discoveryApprovalId,getFirestore:()=>db,now
+  }):null;
   const reserve=makeOfflineSharedBudgetReservation({getFirestore:()=>db,now});
+  async function checkGeneration(){
+    if(recoveryFence!==undefined&&!await recoveryIsCurrent(recoveryFence))
+      throw Error("Discovery generation fenced");
+  }
+  async function requireProviderDispatch(){
+    await checkGeneration();
+    if(protectedAttempt)await protectedAttempt.checkDispatch();
+  }
+  const checkProvider=protectedMode||recoveryFence!==undefined;
   const journal=makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority,durableCustody,now});
   let providerPin,espnPin,boundPacket,espnAttempted=false;
 
@@ -66,8 +84,18 @@ function makeOfflineSourceAcquisition(config={}) {
   }
 
   const discover=makeOfflineManualFixturesCollector({
-    enabled:true,ownerUid,approvalId:discoveryApprovalId,getDb:()=>db,reserve,now,
-    getApiKey,fetchImpl:providerFetch,
+    enabled:true,ownerUid,approvalId:discoveryApprovalId,getDb:()=>db,now,
+    reserve:checkProvider?async(...args)=>{
+      if(!quotaConfigured)throw Error("Protected discovery quota unavailable");
+      await checkGeneration();
+      return (protectedAttempt?.reserve??reserve)(...args);
+    }:reserve,
+    getApiKey:checkProvider?async()=>{await requireProviderDispatch();return getApiKey();}:getApiKey,
+    fetchImpl:checkProvider?async(url,options)=>{
+      await requireProviderDispatch();
+      if(options.signal?.aborted)throw Error("Discovery window closed");
+      return providerFetch(url,options);
+    }:providerFetch,
     deliverPrivateReceipt(receipt,digest){
       if(providerPin)return false;
       providerPin=pin(receipt,digest,PROVIDER_SOURCE);
@@ -183,7 +211,7 @@ function makeOfflineSourceAcquisition(config={}) {
 
   return Object.freeze({
     async discoverProvider(request){
-      if(!verified(request))return DENIED;
+      if(!verified(request)||!quotaConfigured)return DENIED;
       try {return await discover(request);}catch(_){return UNAVAILABLE;}
     },
     async captureEspn(request){

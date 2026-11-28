@@ -9,12 +9,13 @@ const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const positive=value=>Number.isSafeInteger(value)&&value>=1;
 
 function makeRecoveryFence({scopeId,epoch,mappingScopeId,mappingRevision,mappingDigest,
- authority,timeoutMs=2000}={}){
+ authority,timeoutMs=2000,requireProtectedQuota=false}={}){
  if(!id(scopeId)||!positive(epoch)||!id(mappingScopeId)||!positive(mappingRevision)||!digest(mappingDigest)||
-    !positive(timeoutMs)||timeoutMs>10000||typeof authority?.isCurrent!=='function'||typeof authority.consume!=='function')
+    typeof requireProtectedQuota!=='boolean'||!positive(timeoutMs)||timeoutMs>10000||typeof authority?.isCurrent!=='function'||typeof authority.consume!=='function')
   throw TypeError('Trusted independent recovery authority configuration required');
  const fence=Object.freeze({});
- const generation=Object.freeze({authorizationVersion:3,scopeId,epoch,mappingScopeId,mappingRevision,mappingDigest});
+ const generation=Object.freeze({authorizationVersion:3,scopeId,epoch,mappingScopeId,mappingRevision,mappingDigest,
+  ...(requireProtectedQuota?{requireProtectedQuota:true}:{})});
  fences.set(fence,{generation,timeoutMs,check:authority.isCurrent.bind(authority),consume:authority.consume.bind(authority)});
  return fence;
 }
