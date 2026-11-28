@@ -25,14 +25,6 @@ function canonicalDate(source){
 function normalizeScoreboard(raw){
   if(!object(raw)||!Array.isArray(raw.events)||raw.events.length>40)
     return null;
-  // Custody preserves only the state field. Refuse a conflicting explicit
-  // status before normalization can make a cancelled/postponed game look pre.
-  if(raw.events.some(e=>{
-    const status=e?.status?.type;
-    return status?.state==="pre" &&
-      ((status.name!==undefined&&status.name!=="STATUS_SCHEDULED") ||
-       (status.completed!==undefined&&status.completed!==false));
-  }))return null;
   const shaped={
     events:raw.events.map(e=>object(e)?
       {...e,date:canonicalDate(e.date)}:e)
@@ -42,7 +34,7 @@ function normalizeScoreboard(raw){
 function makeOfflineFixedEspnScoreboardAcquisition({
   db,fetchImpl,now=Date.now,
   makeSignal=ms=>AbortSignal.timeout(ms),
-  deliverPrivateReceipt=null
+  deliverPrivateReceipt=null,allowAmbiguousScoreboard=false
 }={}){
   if(typeof db?.doc!=="function"||
      typeof db?.runTransaction!=="function"||
@@ -94,7 +86,7 @@ function makeOfflineFixedEspnScoreboardAcquisition({
       const matches=scoreboard.events.filter(e=>
         e.status.type.state==="pre" && e.season.type===2 &&
         Math.abs(Date.parse(e.date)-startMs)<=5*MINUTE);
-      if(matches.length!==1)return safeError();
+      if(matches.length===0||(matches.length!==1&&allowAmbiguousScoreboard!==true))return safeError();
 
       const reference="ESPN_CAPTURE_"+randomBytes(16).toString("hex").toUpperCase();
       const capturedAt=new Date(finished).toISOString();

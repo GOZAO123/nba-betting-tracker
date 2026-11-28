@@ -11,6 +11,9 @@ const {makeOfflineSourceBoundGloballyGuardedReviewJournal}=require("./offline-fi
 const {makeOfflineFixturesTeamReviewGate}=require("./offline-fixtures-team-review-gate");
 const {makeOfflineSharedBudgetReservation}=require("./offline-identity-quota-firestore-reserve");
 
+const {hasTrustedMappingAuthority}=require("./offline-trusted-mapping-inventory");
+const {loadSelectedEvidence}=require("./offline-selected-event-evidence");
+
 const PROVIDER_SOURCE="ODDSPAPI_V4_FIXTURES";
 const ESPN_SOURCE="ESPN_NBA_SCOREBOARD";
 const PROVIDER_ROOT="_internal/teamEvidence/fixtureTeamSnapshots/";
@@ -28,7 +31,10 @@ function makeOfflineSourceAcquisition(config={}) {
     loadPrivatePacket:async()=>null,bindSources:async()=>DENIED,reviewSources:async()=>DENIED
   });
   const {db,ownerUid,discoveryApprovalId,fixtureId,fixtureStartMs,now=Date.now,
-    getApiKey,providerFetch,espnFetch,readApprovedBinding,readApprovedReview}=config;
+    getApiKey,providerFetch,espnFetch,readApprovedBinding,readApprovedReview,mappingAuthority}=config;
+  const selected=mappingAuthority!==undefined;
+  if(selected&&!hasTrustedMappingAuthority(mappingAuthority))
+    throw new TypeError("Trusted mapping approval required.");
   if(typeof ownerUid!=="string"||!ownerUid||typeof fixtureId!=="string"||
      !/^[A-Za-z0-9._:-]{1,120}$/.test(fixtureId)||[".",".."].includes(fixtureId)||
      !Number.isSafeInteger(fixtureStartMs)||fixtureStartMs<0||
@@ -37,7 +43,7 @@ function makeOfflineSourceAcquisition(config={}) {
     throw new TypeError("Trusted source acquisition configuration required.");
   const startTime=new Date(fixtureStartMs).toISOString();
   const reserve=makeOfflineSharedBudgetReservation({getFirestore:()=>db,now});
-  const journal=makeOfflineSourceBoundGloballyGuardedReviewJournal({db});
+  const journal=makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority,now});
   let providerPin,espnPin,boundPacket,espnAttempted=false;
 
   function verified(request){
@@ -65,7 +71,7 @@ function makeOfflineSourceAcquisition(config={}) {
     }
   });
   const espn=makeOfflineFixedEspnScoreboardAcquisition({
-    db,now,fetchImpl:espnFetch,
+    db,now,fetchImpl:espnFetch,allowAmbiguousScoreboard:selected,
     deliverPrivateReceipt(receipt,digest){
       if(espnPin)return false;
       espnPin=pin(receipt,digest,ESPN_SOURCE);
@@ -97,10 +103,15 @@ function makeOfflineSourceAcquisition(config={}) {
       espnMetadata:{reference:e.reference,capturedAt:e.capturedAt}};
   }
 
+  function buildPacket(input){
+    if(!selected)return makeOfflineFixtureEspnReviewPacket(input);
+    return db.runTransaction(tx=>loadSelectedEvidence({db,tx,authority:mappingAuthority,input}));
+  }
+
   async function loadPacket(){
     const evidence=await boundEvidence();
     if(!evidence)return null;
-    const packet=makeOfflineFixtureEspnReviewPacket({fixtureId,...evidence,now:now()});
+    const packet=await buildPacket({fixtureId,...evidence,now:now()});
     return packet?.provider.startTime===startTime?packet:null;
   }
 
@@ -116,7 +127,7 @@ function makeOfflineSourceAcquisition(config={}) {
       if(packet?.packetDigest!==packetDigest)return UNAVAILABLE;
       const token=Object.freeze({});
       const binder=makeOfflineTwoSourceBindingCustody({
-        db,now,
+        db,now,mappingAuthority,
         authorizeBinding:(candidate,proposal)=>candidate===token&&
           proposal.fixtureId===fixtureId&&proposal.providerReference===providerReference&&
           proposal.espnReference===espnReference,
@@ -145,11 +156,13 @@ function makeOfflineSourceAcquisition(config={}) {
       const token=Object.freeze({});
       const gate=makeOfflineFixturesTeamReviewGate({
         now,
+        ...(selected?{buildPacket}:{}),
         authorize:candidate=>candidate===token?
           {allowed:true,reviewerReference:pinned.reviewerReference}:null,
         loadEvidence:async selectedFixture=>{
           if(selectedFixture!==fixtureId)return null;
           const evidence=await boundEvidence();
+          if(selected)return evidence;
           const packet=evidence&&makeOfflineFixtureEspnReviewPacket({fixtureId,...evidence,now:now()});
           return packet?.packetDigest===pinned.packetDigest?evidence:null;
         },

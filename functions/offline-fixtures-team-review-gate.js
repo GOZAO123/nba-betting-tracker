@@ -113,9 +113,10 @@ function buildManifest(packet,state,now) {
 // compare-and-set in a protected append-only journal. This factory cannot
 // attest to server identity or the atomicity of injected adapters.
 function makeOfflineFixturesTeamReviewGate({
-  authorize,loadEvidence,loadHistory,appendDecision,now=Date.now
+  authorize,loadEvidence,loadHistory,appendDecision,now=Date.now,
+  buildPacket=makeOfflineFixtureEspnReviewPacket
 }={}) {
-  if([authorize,loadEvidence,loadHistory,appendDecision,now]
+  if([authorize,loadEvidence,loadHistory,appendDecision,now,buildPacket]
     .some(fn=>typeof fn!=="function"))
     throw new TypeError("Missing trusted review dependencies.");
 
@@ -123,7 +124,7 @@ function makeOfflineFixturesTeamReviewGate({
     const evidence=await loadEvidence(fixtureId);
     if(!exact(evidence,["providerReceipt","espnScoreboard","espnMetadata"]))
       return null;
-    return makeOfflineFixtureEspnReviewPacket({
+    return buildPacket({
       fixtureId,...evidence,now:tick
     });
   }

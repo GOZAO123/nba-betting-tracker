@@ -42,12 +42,12 @@ function snapshotIntent(value,normalize){
 function makeScopeBoundPermitProvisioner(config={}){
  if(config.enabled!==true)return async()=>DENIED;
  const {ownerUid,db,readApprovedIntent,normalizeOfflineQuoteScope,
-  makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,now=Date.now}=config;
+  makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,now=Date.now}=config;
  if(typeof ownerUid!=='string'||!ownerUid||typeof readApprovedIntent!=='function'||typeof now!=='function')
   throw new TypeError('Trusted operator and owner configuration required');
  const checkedDb=checkedReviewDb(db);
  const schema=makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope);
- const loadReview=makeVerifiedReviewLoader({db:checkedDb,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard});
+ const loadReview=makeVerifiedReviewLoader({db:checkedDb,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority});
 
  let lastObserved=-1;
  function readClock(){

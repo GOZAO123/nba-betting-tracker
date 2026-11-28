@@ -13,6 +13,8 @@ const {sanitizeOfflineEspnScoreboard,digestOfflineEspnScoreboard}=
 const {makeOfflineFixtureEspnReviewPacket}=
   require("./offline-fixture-espn-review-packet");
 
+const {loadSelectedEvidence}=require("./offline-selected-event-evidence");
+
 const ROOT="_internal/teamReview/sourceBindings/";
 const PROVIDER_ROOT="_internal/teamEvidence/fixtureTeamSnapshots/";
 const ESPN_ROOT="_internal/teamReview/espnSnapshots/";
@@ -32,7 +34,7 @@ const validTime=x=>typeof x==="string"&&UTC.test(x)&&
 const status=x=>Object.freeze({status:x});
 
 function makeOfflineTwoSourceBindingCustody({
-  db,authorizeBinding,attestSourceOrigins,now=Date.now
+  db,authorizeBinding,attestSourceOrigins,now=Date.now,mappingAuthority
 }={}){
   if(typeof db?.doc!=="function"||
      typeof db?.runTransaction!=="function"||
@@ -117,7 +119,7 @@ function makeOfflineTwoSourceBindingCustody({
         if(!normalized||!isDeepStrictEqual(normalized,e.scoreboard))
           return "SOURCE_UNAVAILABLE";
 
-        const packet=makeOfflineFixtureEspnReviewPacket({
+        const input={
           fixtureId:proposal.fixtureId,
           providerReceipt:receipt,
           espnScoreboard:e.scoreboard,
@@ -125,7 +127,9 @@ function makeOfflineTwoSourceBindingCustody({
             reference:e.reference,capturedAt:e.capturedAt
           },
           now:clock
-        });
+        };
+        const packet=mappingAuthority===undefined?makeOfflineFixtureEspnReviewPacket(input):
+          await loadSelectedEvidence({db,tx,authority:mappingAuthority,input});
         if(!packet)return "SOURCE_UNAVAILABLE";
         // The verifier MUST independently attest that these particular
         // frozen source digests came from protected trusted captures.
@@ -149,15 +153,17 @@ function makeOfflineTwoSourceBindingCustody({
 
         const finished=checkedClock();
         if(finished-Date.parse(p.capturedAt)>1800000||finished-Date.parse(e.capturedAt)>1800000||
-           Date.parse(packet.provider.startTime)<=finished+300000)return "SOURCE_UNAVAILABLE";
+           Date.parse(packet.provider.startTime)<=finished+300000||
+           finished>=(packet.selection?.inventoryExpiresAtMs??Infinity))return "SOURCE_UNAVAILABLE";
         tx.create(refs[0],{
-          schemaVersion:1,
+          schemaVersion:packet.schemaVersion,
           fixtureId:proposal.fixtureId,
           providerReference:p.reference,
           espnReference:e.reference,
           providerDigest:packet.provider.snapshotDigest,
           espnDigest:packet.espn.digest,
-          packetDigest:packet.packetDigest
+          packetDigest:packet.packetDigest,
+          ...(packet.selection?{selection:packet.selection}:{})
         });
         prepared=status("STORED");
         return prepared;

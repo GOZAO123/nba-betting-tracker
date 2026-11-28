@@ -18,13 +18,18 @@ function checkedReviewDb(db) {
    if(ref?.path!==path)throw Error('Reference mismatch');
    return ref;
   },
-  runTransaction(work){return db.runTransaction(work);}
+  collection(path){
+   const ref=db.collection(path);
+   if(ref?.path!==path)throw Error('Reference mismatch');
+   return ref;
+  },
+  runTransaction(work,options){return db.runTransaction(work,options);}
  };
 }
 
-function makeVerifiedReviewLoader({db,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard}) {
+function makeVerifiedReviewLoader({db,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority}) {
  const journal=makeTransactionJournalReader({db,makeOfflineFixtureReviewJournal});
- const source=makeTransactionSourceReader({db,makePacket,sanitizeScoreboard});
+ const source=makeTransactionSourceReader({db,makePacket,sanitizeScoreboard,mappingAuthority});
  return async function loadVerifiedReview(tx,fixtureId,now){
   if(!isReviewFixtureId(fixtureId))return null;
   const review=await journal(tx,fixtureId);
@@ -46,7 +51,8 @@ function makeVerifiedReviewLoader({db,makeOfflineFixtureReviewJournal,makePacket
   const registry=await readRegistry({db,tx,fixtureId,pairs:review.pairs});
   if(registry?.status!=='REGISTRY_CONSISTENCY_ONLY'||registry.fixtureId!==fixtureId)return null;
   const validUntilMs=Math.min(
-   startTime-5*MINUTE,reviewedAt+48*60*MINUTE,providerAt+30*MINUTE,espnAt+30*MINUTE
+   startTime-5*MINUTE,reviewedAt+48*60*MINUTE,providerAt+30*MINUTE,espnAt+30*MINUTE,
+   custody.packet.selection?.inventoryExpiresAtMs??Infinity
   );
   const finishedAt=now();
   if(!Number.isSafeInteger(finishedAt)||finishedAt<tick||finishedAt>=validUntilMs)return null;

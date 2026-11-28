@@ -15,12 +15,14 @@ const rehearsals = [
   'shared-budget-rehearsal.cjs',
   'fixed-transport-rehearsal.cjs',
   'permit-provisioning-rehearsal.cjs',
-  'source-lifecycle-rehearsal.cjs'
+  'source-lifecycle-rehearsal.cjs',
+  ['source-lifecycle-rehearsal.cjs','--same-tipoff']
 ];
 
 for (const rehearsal of rehearsals) {
-  console.log('\nRunning ' + rehearsal);
-  const result = spawnSync(process.execPath, [join(__dirname, rehearsal)], {
+  const [file,...args]=[rehearsal].flat();
+  console.log('\nRunning ' + [file,...args].join(' '));
+  const result = spawnSync(process.execPath, [join(__dirname, file),...args], {
     stdio: 'inherit',
     timeout: 180000
   });

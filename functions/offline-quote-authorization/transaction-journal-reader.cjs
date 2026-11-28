@@ -1,7 +1,7 @@
 'use strict';
 // Offline read-only adapter for the existing journal factory. This is NOT a
 // verified-review loader: source custody, freshness and registry remain gates.
-function makeTransactionJournalReader({db,makeOfflineFixtureReviewJournal}={}) {
+function makeTransactionJournalReader({db,makeOfflineFixtureReviewJournal,returnHistory=false}={}) {
   if(typeof db?.doc!=='function'||typeof makeOfflineFixtureReviewJournal!=='function') throw TypeError('Trusted dependencies required');
   return async function readApprovedJournal(tx,fixtureId) {
     try {
@@ -11,7 +11,7 @@ function makeTransactionJournalReader({db,makeOfflineFixtureReviewJournal}={}) {
       async function read(path) {
         if(path!==root&&!/^events\/\d{6}$/.test(path.slice(root.length+1))) throw Error('Unexpected path');
         if(path!==root&&!path.startsWith(root+'/')) throw Error('Unexpected path');
-        if(++reads>33) throw Error('Read bound exceeded');
+        if(++reads>(returnHistory?3:33)) throw Error('Read bound exceeded');
         const ref=db.doc(path);
         if(ref?.path!==path) throw Error('Invalid reference');
         return tx.get(ref);
@@ -22,6 +22,17 @@ function makeTransactionJournalReader({db,makeOfflineFixtureReviewJournal}={}) {
         async runTransaction(){throw Error('Nested transaction prohibited');}
       };
       const history=await makeOfflineFixtureReviewJournal({db:facade}).loadHistory(fixtureId);
+      if(returnHistory){
+        // A bounded collection read detects trailing, skipped or orphaned
+        // events, including writes at IDs outside the journal's valid range.
+        const path=root+'/events';
+        const collection=db.collection(path);
+        if(collection?.path!==path)return null;
+        const listed=await tx.get(collection.limit(3));
+        if(!Array.isArray(listed?.docs)||listed.docs.length!==history.length)return null;
+        const expected=new Set(history.map((_,i)=>String(i+1).padStart(6,'0')));
+        return listed.docs.every(doc=>expected.delete(doc.id))?history:null;
+      }
       // Current journal state machine permits only an initial APPROVE, an
       // initial REJECT, or APPROVE followed by REVOKE. Only APPROVE authorizes
       // further validation. No event alone proves source or registry validity.

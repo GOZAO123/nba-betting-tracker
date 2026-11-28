@@ -41,7 +41,10 @@ function sanitizeOfflineEspnScoreboard(raw) {
     for(const e of raw.events) {
       const eventId=safeId(e?.id);
       const date=e?.date;
-      const state=e?.status?.type?.state;
+      const status=e?.status?.type;
+      const state=status?.state;
+      if(state==="pre"&&((status.name!==undefined&&status.name!=="STATUS_SCHEDULED")||
+         (status.completed!==undefined&&status.completed!==false)))return null;
       const season=e?.season?.type;
       if(!eventId||seen.has(eventId)||!iso(date)||
          !["pre","in","post"].includes(state)||

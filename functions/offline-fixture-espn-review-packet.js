@@ -8,6 +8,9 @@ const {createHash}=require("node:crypto");
 const {validateOfflineFixtureTeamEvidenceReceipt}=
   require("./offline-fixtures-evidence-firestore");
 const {captureEspnEvent}=require("./offer-team-evidence");
+const {sanitizeOfflineEspnScoreboard,digestOfflineEspnScoreboard}=require("./offline-espn-scoreboard-custody");
+
+const {isValidatedMapping}=require("./offline-trusted-mapping-inventory");
 
 const MINUTE=60000;
 const MAX_AGE=30*MINUTE;
@@ -31,7 +34,7 @@ const freeze=o=>Object.freeze(o);
 // loader and independent fixed-host ESPN transport in future wiring.
 // Even valid hashes cannot authenticate a browser-supplied receipt or ESPN
 // payload. This helper deliberately returns NO D4 authorization object.
-function makeOfflineFixtureEspnReviewPacket(input) {
+function makeOfflineFixtureEspnReviewPacket(input, mapping) {
   try {
     if(!exact(input,["fixtureId","providerReceipt","espnScoreboard",
       "espnMetadata","now"]) ||
@@ -66,9 +69,34 @@ function makeOfflineFixtureEspnReviewPacket(input) {
       Math.abs(espnCapture-providerCapture)>MAX_AGE ||
       espnMetadata.reference===verified.reference) return null;
 
-    // D4 refuses scoreboard ambiguity: ZERO or MULTIPLE independently
-    // scheduled games within five minutes never select a candidate.
-    const espn=captureEspnEvent(espnScoreboard,row.startTime,espnMetadata);
+    let candidates=espnScoreboard,selection;
+    if(mapping!==undefined){
+      if(!isValidatedMapping(mapping)||mapping.fixtureId!==fixtureId||now>=mapping.expiresAtMs)return null;
+      const complete=sanitizeOfflineEspnScoreboard(espnScoreboard);
+      const first=mapping.espnIdFor(row.participant1Id);
+      const second=mapping.espnIdFor(row.participant2Id);
+      if(!complete||!first||!second||first===second)return null;
+      const eligible=complete.events.filter(event=>{
+        const teams=event.competitions[0].competitors.map(c=>c.team.id);
+        return teams.includes(first)&&teams.includes(second)&&
+          captureEspnEvent({events:[event]},row.startTime,espnMetadata)!==null;
+      });
+      if(eligible.length!==1)return null;
+      const event=eligible[0];
+      const trustedHome=mapping.homeProviderParticipantId;
+      if(trustedHome!==null&&event.competitions[0].competitors.find(c=>c.homeAway==="home").team.id!==mapping.espnIdFor(trustedHome))
+        return null;
+      if(mapping.expectedEventId!==null&&event.id!==mapping.expectedEventId)return null;
+      candidates={events:[event]};
+      selection=freeze({
+        inventoryScopeId:mapping.scopeId,inventoryRevision:mapping.revision,
+        inventoryDigest:mapping.digest,inventoryExpiresAtMs:mapping.expiresAtMs,
+        espnScoreboardDigest:digestOfflineEspnScoreboard(espnMetadata.reference,espnMetadata.capturedAt,complete),
+        espnEventId:event.id,homeProviderParticipantId:trustedHome,
+        expectedEventId:mapping.expectedEventId
+      });
+    }
+    const espn=captureEspnEvent(candidates,row.startTime,espnMetadata);
     if(!espn || !Array.isArray(espnScoreboard?.events) ||
       espnScoreboard.events.length>MAX_EVENTS) return null;
     const match=espnScoreboard.events.filter(
@@ -108,10 +136,11 @@ function makeOfflineFixtureEspnReviewPacket(input) {
       away:freeze({teamId:espn.awayTeamId,displayName:awayName})
     });
     const base={
-      schemaVersion:1,
+      schemaVersion:selection?2:1,
       status:"EVIDENCE_READY_FOR_MANUAL_REVIEW",
       reviewRequired:true,
       provider,espn:espnRecord,
+      ...(selection?{selection}:{}),
       reviewedPairs:null,
       approved:false
     };

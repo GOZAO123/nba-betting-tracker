@@ -52,6 +52,10 @@ async function main(){
   pair('ESPN source',`_internal/teamReview/espnSnapshots/ESPN_${id().toUpperCase()}`,`_internal/teamReview/espnSnapshots/ESPN_${id().toUpperCase()}`);
   pair('Provider registry',`_internal/teamReview/globalProviderIds/${id()}`,`_internal/teamReview/globalProviderIds/${id()}`);
   pair('ESPN registry',`_internal/teamReview/globalEspnIds/${id()}`,`_internal/teamReview/globalEspnIds/${id()}`);
+  const mappings='_internal/teamReview/mappingInventoryHeads/';
+  pair('Mapping inventory head',mappings+fixture,mappings+fixture2);
+  pair('Mapping inventory revision',mappings+fixture+'/revisions/1',mappings+fixture+'/revisions/2');
+  pair('Mapping retirement marker',mappings+fixture+'/retiredRevisions/1',mappings+fixture+'/retiredRevisions/2');
   // All paths use synthetic unique IDs. Refuse collisions before any client writes.
   const paths=[...seeds.keys(),...absent];assert.equal(new Set(paths).size,paths.length);
   for(const p of paths){assert.equal(p.split('/').length%2,0);assert.equal((await db.doc(p).get()).exists,false,'Synthetic path collision');}

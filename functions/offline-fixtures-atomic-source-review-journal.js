@@ -12,6 +12,8 @@ const {makeOfflineGlobalIdGuard}=
 const {makeOfflineFixtureEspnReviewPacket}=
   require("./offline-fixture-espn-review-packet");
 
+const {loadSelectedEvidence,bindingMatchesPacket}=require("./offline-selected-event-evidence");
+
 const BINDINGS="_internal/teamReview/sourceBindings/";
 const PROVIDERS="_internal/teamEvidence/fixtureTeamSnapshots/";
 const ESPN="_internal/teamReview/espnSnapshots/";
@@ -31,9 +33,9 @@ const pathRef=(db,path)=>{
   return ref;
 };
 
-function validateBinding(row,fixtureId) {
-  return exact(row,BIND_KEYS) &&
-    row.schemaVersion===1 && row.fixtureId===fixtureId &&
+function validateBinding(row,fixtureId,selected) {
+  return exact(row,selected?[...BIND_KEYS,"selection"]:BIND_KEYS) &&
+    row.schemaVersion===(selected?2:1) && row.fixtureId===fixtureId &&
     typeof row.providerReference==="string" &&
     PROVIDER_REF.test(row.providerReference) &&
     typeof row.espnReference==="string" &&
@@ -76,7 +78,7 @@ function checkSourcePairing(pairs,packet) {
 // Source binding references must be created by a separate authenticated
 // backend custody operation, never by the browser. This wrapper does not
 // provision any of those docs or import any Firebase SDK.
-function makeOfflineSourceBoundGloballyGuardedReviewJournal({db}={}) {
+function makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority,now=Date.now}={}) {
   if(typeof db?.doc!=="function" ||
      typeof db?.runTransaction!=="function" ||
      typeof db?.getAll!=="function")
@@ -94,7 +96,7 @@ function makeOfflineSourceBoundGloballyGuardedReviewJournal({db}={}) {
     const bindingSnap=await tx.get(bindingRef);
     if(!bindingSnap?.exists)return false;
     const binding=bindingSnap.data();
-    if(!validateBinding(binding,fixtureId) ||
+    if(!validateBinding(binding,fixtureId,mappingAuthority!==undefined) ||
        binding.packetDigest!==event.packetDigest)return false;
 
     const providerRef=pathRef(db,PROVIDERS+binding.providerReference);
@@ -110,21 +112,30 @@ function makeOfflineSourceBoundGloballyGuardedReviewJournal({db}={}) {
     if(!providerReceipt ||
        !validateEspn(espnSource,binding.espnReference))return false;
 
-    const now=Date.parse(event.reviewedAt);
-    if(!Number.isSafeInteger(now))return false;
-    const packet=makeOfflineFixtureEspnReviewPacket({
+    const reviewedAt=Date.parse(event.reviewedAt);
+    const tick=mappingAuthority===undefined?reviewedAt:now();
+    if(!Number.isSafeInteger(reviewedAt)||!Number.isSafeInteger(tick)||tick<reviewedAt)return false;
+    const input={
       fixtureId,providerReceipt,
       espnScoreboard:espnSource.scoreboard,
       espnMetadata:{
         reference:espnSource.reference,
         capturedAt:espnSource.capturedAt
       },
-      now
-    });
-    return !!packet &&
-      packet.provider.snapshotDigest===binding.providerDigest &&
-      packet.espn.digest===binding.espnDigest &&
-      packet.packetDigest===binding.packetDigest &&
+      now:tick
+    };
+    const pairs=event.action==="REVOKE"?previousEvent?.pairs:event.pairs;
+    const packet=mappingAuthority===undefined?makeOfflineFixtureEspnReviewPacket(input):
+      await loadSelectedEvidence({db,tx,authority:mappingAuthority,input,pairs});
+    if(packet?.selection){
+      const finished=now();
+      if(!Number.isSafeInteger(finished)||finished<tick||
+         finished>=packet.selection.inventoryExpiresAtMs||
+         finished-Date.parse(packet.provider.capturedAt)>1800000||
+         finished-Date.parse(packet.espn.capturedAt)>1800000||
+         finished>=Date.parse(packet.provider.startTime)-300000)return false;
+    }
+    return bindingMatchesPacket(binding,packet) &&
       packet.packetDigest===event.packetDigest &&
       (event.action==="APPROVE" ?
         checkSourcePairing(event.pairs,packet) :

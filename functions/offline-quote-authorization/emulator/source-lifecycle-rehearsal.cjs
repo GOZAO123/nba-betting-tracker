@@ -15,6 +15,9 @@ const {sanitizeOfflineEspnScoreboard:sanitizeScoreboard}=require('../../offline-
 const {BUDGET_PATH}=require('../../offline-identity-quota-firestore-reserve');
 const {fixture,catalog}=require('../../one-quote-rehearsal-fixtures');
 
+const {mappingFixture}=require('../../offline-mapping-rehearsal-fixtures.cjs');
+const {readTrustedMapping,retireTrustedMapping}=require('../../offline-trusted-mapping-inventory');
+const sameTipoff=process.argv[2]==='--same-tipoff';
 const NOW=Date.parse('2026-11-23T16:00:00.000Z');
 const START=NOW+10800000;
 const iso=ms=>new Date(ms).toISOString();
@@ -67,29 +70,45 @@ async function main(){
   await budget.create(counter(0));
   owned.add(BUDGET_PATH);
 
-  async function scenario(mode='',initial=0){
+  async function scenario(mode='',initial=0,mappingOptions={}){
    await budget.set(counter(initial));
    const fixtureId='synthetic-source-'+id(),approvalId=id(),approvalPath=APPROVAL+approvalId;
    await db.doc(approvalPath).create({issuedAtMs:NOW-1000,expiresAtMs:mode==='expired'?NOW:NOW+60000,claimedAtMs:null});
    owned.add(approvalPath);
+   const selected=sameTipoff&&mode!=='legacy-evidence';
+   const companionFixtureId='synthetic-source-'+id();
+   const mapping=selected?mappingFixture(fixtureId,NOW,{
+    scopeId:'synthetic-'+id(),expectedFixtureIds:[fixtureId,companionFixtureId],...mappingOptions
+   }):null;
+   if(mapping){
+    for(const [path,value] of [[mapping.headPath,mapping.head],[mapping.revisionPath,mapping.row]]){
+     await db.doc(path).create(value);owned.add(path);
+     assert.deepEqual(await row(path),value);
+    }
+   }
+   const mappingAuthority=mapping?.authority;
    const created=new Set(),http=[];
-   let keys=0,clock=NOW,bindingApproval=null,reviewApproval=null,tamperBeforeTx=null;
+   let keys=0,clock=NOW,bindingApproval=null,reviewApproval=null,tamperBeforeTx=null,skipTransactions=0;
+   let retryChange=null,retried=false;
    const providerFixture={
     fixtureId,sportId:11,tournamentId:132,statusId:0,hasOdds:true,startTime:iso(START),
     updatedAt:iso(NOW-60000),participant1Id:'5001',participant2Id:'5002',
     participant1Name:'Synthetic Provider One',participant2Name:'Synthetic Provider Two'
    };
-   const alternative=scoreboardEvent('401987655',START+7200000,['91','92']);
+   const alternative=scoreboardEvent('401987655',selected?START:START+7200000,['91','92']);
+   if(mode==='duplicate-event')alternative.id='401987654';
+   if(mode==='same-teams')alternative.competitions=scoreboardEvent().competitions;
    const espnPayload={events:[scoreboardEvent(),alternative]};
    const quoteFixture={...fixture(),fixtureId,startTime:iso(START)};
    for(const outcome of Object.values(quoteFixture.bookmakerOdds['betano.pt'].markets['91001'].outcomes))
     for(const player of Object.values(outcome.players))player.changedAt=iso(NOW-120000);
    const guarded={
-    doc:path=>db.doc(path),getAll:(...refs)=>db.getAll(...refs),
+    doc:path=>db.doc(path),collection:path=>db.collection(path),getAll:(...refs)=>db.getAll(...refs),
     async runTransaction(work,options){
-     if(tamperBeforeTx){const mutate=tamperBeforeTx;tamperBeforeTx=null;await mutate();}
+     if(tamperBeforeTx&&skipTransactions--===0){const mutate=tamperBeforeTx;tamperBeforeTx=null;await mutate();}
      let writes;
      const result=await db.runTransaction(async tx=>{
+      if(retryChange&&retried){const change=retryChange;retryChange=null;await change();}
       const pending=[];
       const track=(kind,ref,value)=>{
        assert.ok(ref.path===BUDGET_PATH||writePrefixes.some(prefix=>ref.path.startsWith(prefix)), 'unexpected synthetic write path');
@@ -101,6 +120,10 @@ async function main(){
        update:(ref,value)=>track('update',ref,value),set:(ref,value)=>track('set',ref,value),
        delete:ref=>track('delete',ref)
       });
+      if(retryChange&&pending.some(([kind,path])=>kind==='update'&&path.startsWith(PERMIT_ROOT))){
+       retried=true;
+       throw Object.assign(Error('Synthetic retryable commit failure'),{code:10});
+      }
       writes=pending;
       return output;
      },options);
@@ -127,7 +150,7 @@ async function main(){
    }
 
    const config={
-    enabled:true,db:guarded,ownerUid:uid,discoveryApprovalId:approvalId,fixtureId,fixtureStartMs:START,now:()=>clock,
+    enabled:true,db:guarded,ownerUid:uid,discoveryApprovalId:approvalId,fixtureId,fixtureStartMs:START,now:()=>clock,mappingAuthority,
     async getApiKey(){
      keys++;
      assert.equal((await row(approvalPath)).claimedAtMs,NOW);
@@ -198,18 +221,18 @@ async function main(){
      approvedAtMs:clock,intentExpiresAtMs:clock+120000,maxPermitLifetimeMs:60000
     };
    }
-   function provision(decision){
+   function provision(decision,overrides={}){
     return makeScopeBoundPermitProvisioner({
      enabled:true,ownerUid:uid,db:guarded,now:()=>clock,normalizeOfflineQuoteScope,
-     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,readApprovedIntent:async()=>decision
+     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,readApprovedIntent:async()=>decision,...overrides
     })(owner);
    }
-   function collect(decision){
+   function collect(decision,overrides={},request=owner){
     return makeOfflineFixedTransportCollection({
      enabled:true,db:guarded,ownerUid:uid,approvalId:decision.intentId,
      expectedFixtureId:fixtureId,scope:decision.scope,now:()=>clock,
      normalizeOfflineQuoteScope,resolveOfflineQuoteSelection,makeOfflineFixtureReviewJournal,
-     makePacket,sanitizeScoreboard,makeOfflineLinkedQuoteCollector,
+     makePacket,sanitizeScoreboard,mappingAuthority,makeOfflineLinkedQuoteCollector,
      async readPrivateEvidence(path){assert.ok(created.has(path));return row(path);},
      async getApiKey(){
       keys++;assert.equal((await budget.get()).data().reserved,initial+3);
@@ -222,13 +245,14 @@ async function main(){
       assert.ok(isCatalogue||url.pathname==='/v4/odds-by-tournaments');
       http.push(isCatalogue?'catalogue':'odds');
       return Response.json(isCatalogue?catalog():[quoteFixture]);
-     }
-    })(owner);
+     },...overrides
+    })(request);
    }
    return {service,config,assertEffects,acquire,approve,setReview,quoteApproval,provision,collect,created,fixtureId,
-    providerFixture,espnPayload,quoteFixture,approvalPath,
+    providerFixture,espnPayload,quoteFixture,approvalPath,mapping,companionFixtureId,
+    retryClaimWithChange:change=>{retryChange=change;},didRetry:()=>retried&&retryChange===null,
     changeApproval:change=>{bindingApproval={...bindingApproval,...change};},
-    tamperBeforeBinding:work=>{tamperBeforeTx=work;},
+    tamperBeforeBinding:work=>{tamperBeforeTx=work;skipTransactions=selected?1:0;},
     advance:ms=>{clock+=ms;}
    };
   }
@@ -241,6 +265,14 @@ async function main(){
   await good.assertEffects([],0,0);
   say('Unauthorized discovery, acquisition and browser overrides leave quota 0/6 and no HTTP');
 
+  if(sameTipoff){
+   assert.ok(await db.runTransaction(tx=>readTrustedMapping({db,tx,authority:good.mapping.authority,fixtureId:good.fixtureId,now:NOW})));
+   for(const data of [{eventId:'401987655'},{pairs},{complete:true}]){
+    assert.equal(await good.service.loadPrivatePacket({...owner,data}),null);
+    assert.deepEqual(await good.service.bindSources({...owner,data}),{status:'DENIED'});
+   }
+   assert.throws(()=>makeOfflineSourceAcquisition({...good.config,mappingAuthority:{complete:true}}),TypeError);
+  }
   const packet=await good.acquire();
   const pPath=SOURCE+packet.provider.reference,ePath=ESPN+packet.espn.reference;
   const provider=await row(pPath),espn=await row(ePath);
@@ -249,7 +281,13 @@ async function main(){
   assert.equal(provider.records[0].participant1Name,good.providerFixture.participant1Name);
   assert.equal(espn.capturedAt,iso(NOW));
   assert.equal(espn.scoreboard.events[0].competitions[0].competitors[0].team.id,'13');
-  assert.equal(espn.scoreboard.events.length,good.espnPayload.events.length);
+  assert.deepEqual(espn.scoreboard,sanitizeScoreboard(good.espnPayload));
+  if(sameTipoff){
+   assert.equal(espn.scoreboard.events[0].date,espn.scoreboard.events[1].date);
+   assert.equal(packet.schemaVersion,2);
+   assert.equal(packet.selection.inventoryDigest,good.mapping.row.digest);
+   assert.equal(packet.selection.espnEventId,espn.scoreboard.events[0].id);
+  }
   assert.equal(await row(BINDING+good.fixtureId),undefined);
   assert.deepEqual(await good.service.reviewSources(owner),{status:'DENIED'});
   const forged=makeOfflineSourceAcquisition({...good.config,readApprovedBinding:()=>({
@@ -260,7 +298,9 @@ async function main(){
   assert.equal(await forged.loadPrivatePacket(owner),null);
   good.changeApproval({providerReference:'ODDSPAPI_FIXTURES_'+'0'.repeat(32)});
   assert.deepEqual(await good.service.bindSources(owner),{status:'DENIED'});
-  good.changeApproval({providerReference:packet.provider.reference});
+  good.changeApproval({providerReference:packet.provider.reference,espnReference:'ESPN_CAPTURE_'+'0'.repeat(32)});
+  assert.deepEqual(await good.service.bindSources(owner),{status:'DENIED'});
+  good.changeApproval({espnReference:packet.espn.reference});
   // Alter an unselected event after preview. The event-specific packet digest
   // stays identical, so the full custody pin must be checked in the bind transaction.
   good.tamperBeforeBinding(async()=>{
@@ -274,11 +314,27 @@ async function main(){
   await db.doc(ePath).set(espn);
   say('No acquisition pins, reference substitution and transaction-time full scoreboard tampering fail closed');
 
-  const review=await good.approve(packet);
+  if(sameTipoff){
+   assert.deepEqual(await good.service.bindSources(owner),{status:'STORED'});
+   const head=db.doc(good.mapping.headPath);
+   await head.update({revision:2});
+   good.setReview(packet);
+   assert.notEqual((await good.service.reviewSources(owner)).status,'APPROVED');
+   await head.set(good.mapping.head);
+   good.setReview(packet,'APPROVE',[{...pairs[0],espnTeamId:'14'},{...pairs[1],espnTeamId:'13'}]);
+   assert.equal((await good.service.reviewSources(owner)).status,'REVISION_CONFLICT');
+   assert.equal(await row(JOURNAL+good.fixtureId),undefined);
+   good.advance(1000);
+   good.setReview(packet);
+   const reviews=await Promise.all([good.service.reviewSources(owner),good.service.reviewSources(owner)]);
+   assert.equal(reviews.filter(result=>result.status==='APPROVED').length,1);
+  }
+  const review=sameTipoff?await row(JOURNAL+good.fixtureId+'/events/000001'):await good.approve(packet);
   const binding=await row(BINDING+good.fixtureId);
   assert.deepEqual(binding,{
-   schemaVersion:1,fixtureId:good.fixtureId,providerReference:packet.provider.reference,espnReference:packet.espn.reference,
-   providerDigest:packet.provider.snapshotDigest,espnDigest:packet.espn.digest,packetDigest:packet.packetDigest
+   schemaVersion:packet.schemaVersion,fixtureId:good.fixtureId,providerReference:packet.provider.reference,espnReference:packet.espn.reference,
+   providerDigest:packet.provider.snapshotDigest,espnDigest:packet.espn.digest,packetDigest:packet.packetDigest,
+   ...(sameTipoff?{selection:packet.selection}:{})
   });
   assert.deepEqual(await good.service.bindSources(owner),{status:'REPLAY_BLOCKED'});
   assert.deepEqual(await row(BINDING+good.fixtureId),binding);
@@ -290,6 +346,22 @@ async function main(){
    assert.deepEqual(await row(ESPN_REG+pair.espnTeamId),expected);
   }
   const intent=good.quoteApproval(review,packet);
+  if(sameTipoff){
+   const head=db.doc(good.mapping.headPath);
+   const eventPath=JOURNAL+good.companionFixtureId+'/events/000002';
+   await db.doc(eventPath).create({synthetic:true});owned.add(eventPath);
+   assert.deepEqual(await good.provision(intent),{status:'DENIED'});
+   await db.doc(eventPath).delete();
+   await head.delete();
+   assert.deepEqual(await good.provision(intent),{status:'DENIED'});
+   assert.equal(await row(INTENT_ROOT+intent.intentId),undefined);
+   await head.create(good.mapping.head);
+   const unrelated=PROVIDER_REG+'5030';
+   await db.doc(unrelated).create({schemaVersion:1,providerParticipantId:'5030',espnTeamId:'13',fixtureIds:[good.fixtureId]});
+   owned.add(unrelated);
+   assert.deepEqual(await good.provision(intent),{status:'DENIED'});
+   await db.doc(unrelated).delete();
+  }
   assert.deepEqual(await good.provision(intent),{status:'ISSUED'});
   const permit=await row(PERMIT_ROOT+intent.intentId);
   assert.deepEqual(await row(INTENT_ROOT+intent.intentId),{
@@ -299,7 +371,52 @@ async function main(){
   assert.equal(permit.sourcePacketDigest,binding.packetDigest);
   assert.deepEqual(await good.provision(intent),{status:'DENIED'});
   await good.assertEffects(['fixture','espn'],1,1);
-  assert.deepEqual(await good.collect(intent),{status:'LINKED_UNREVIEWED'});
+  if(sameTipoff){
+   const head=db.doc(good.mapping.headPath);
+   const bindingDoc=db.doc(BINDING+good.fixtureId);
+   const malformed={complete:true};
+   const foreignFixture=mappingFixture('synthetic-external-fixture',NOW,{scopeId:good.mapping.row.scopeId}).authority;
+   const foreignScope=mappingFixture(good.fixtureId,NOW,{scopeId:'synthetic-different-scope'}).authority;
+   const changedOrientation=good.mapping.authorityFor({homeProviderParticipantId:'5001'});
+   const changedExpectedEvent=good.mapping.authorityFor({expectedEventId:packet.espn.eventId});
+   const narrowerScope=good.mapping.authorityFor({expectedFixtureIds:[good.fixtureId]});
+   for(const mappingAuthority of [undefined,malformed,foreignFixture,foreignScope,changedOrientation,
+    changedExpectedEvent,narrowerScope]){
+    const newIntent={...intent,intentId:id()};
+    assert.deepEqual(await good.provision(newIntent,{mappingAuthority}),{status:'DENIED'});
+    assert.equal(await row(INTENT_ROOT+newIntent.intentId),undefined);
+    assert.deepEqual(await good.collect(intent,{mappingAuthority}),{status:'DENIED'});
+   }
+   for(const data of [{schemaVersion:1},{mappingAuthority:malformed},{eventId:'401987655'}])
+    assert.deepEqual(await good.collect(intent,{}, {...owner,data}),{status:'DENIED'});
+   for(const change of [{espnEventId:'401987655'},{inventoryRevision:2},{inventoryDigest:'0'.repeat(64)},
+    {inventoryScopeId:'synthetic-different-scope'},{inventoryExpiresAtMs:NOW+60000},
+    {homeProviderParticipantId:'5001'},{expectedEventId:packet.espn.eventId}]){
+    await bindingDoc.update({selection:{...binding.selection,...change}});
+    assert.deepEqual(await good.collect(intent),{status:'DENIED'});
+   }
+   await bindingDoc.set(binding);
+   await head.update({revision:2});
+   assert.deepEqual(await good.collect(intent),{status:'DENIED'});
+   await head.set(good.mapping.head);
+   for(const index of [0,1]){
+    const altered=structuredClone(espn.scoreboard);
+    altered.events[index].competitions[0].competitors[0].team.displayName='Synthetic Changed Team';
+    await db.doc(ePath).update({scoreboard:altered});
+    assert.deepEqual(await good.collect(intent),{status:'DENIED'});
+    await db.doc(ePath).set(espn);
+   }
+   say('Real provision and claim factories denied incompatible versions, authority pins, browser input and scoreboard substitutions');
+   good.retryClaimWithChange(()=>head.delete());
+   assert.deepEqual(await good.collect(intent),{status:'DENIED'});
+   assert.equal(good.didRetry(),true);
+   assert.equal((await row(PERMIT_ROOT+intent.intentId)).claimedAtMs,null);
+   await head.create(good.mapping.head);
+   await good.assertEffects(['fixture','espn'],1,1);
+   const claims=await Promise.all([good.collect(intent),good.collect(intent)]);
+   assert.deepEqual(claims.map(result=>result.status).sort(),['DENIED','LINKED_UNREVIEWED']);
+   console.log('LIMITATION: A raw Admin head delete and restore without a retirement marker reactivated the original unclaimed permit');
+  }else assert.deepEqual(await good.collect(intent),{status:'LINKED_UNREVIEWED'});
   await good.assertEffects(['fixture','espn','catalogue','odds'],3,3);
   assert.equal((await row(PERMIT_ROOT+intent.intentId)).claimedAtMs,permit.issuedAtMs);
   const quotePath=[...good.created].find(path=>path.startsWith(QUOTE_RECEIPT));
@@ -317,6 +434,78 @@ async function main(){
   await good.assertEffects(['fixture','espn','catalogue','odds'],3,3);
   say('Complete source-to-quote chain persisted 3/6 with fixture, ESPN, catalogue and odds HTTP exactly once, immutable evidence and no replay');
 
+  if(sameTipoff){
+   good.advance(1000);
+   good.setReview(packet,'REVOKE',null,1);
+   assert.deepEqual(await good.service.reviewSources(owner),{status:'REVOKED',revision:2});
+   for(const replacing of [false,true]){
+    const x=await scenario();
+    const selectedPacket=await x.acquire();
+    const approvedReview=await x.approve(selectedPacket);
+    const oldPermit=x.quoteApproval(approvedReview,selectedPacket);
+    assert.deepEqual(await x.provision(oldPermit),{status:'ISSUED'});
+    const head=db.doc(x.mapping.headPath);
+    const next=replacing?mappingFixture(x.fixtureId,NOW,{scopeId:x.mapping.row.scopeId,revision:2,
+     expectedFixtureIds:x.mapping.row.fixtureIds}):null;
+    if(next){await db.doc(next.revisionPath).create(next.row);owned.add(next.revisionPath);}
+    x.retryClaimWithChange(async()=>{
+     assert.equal(await retireTrustedMapping({db,authority:x.mapping.authority,
+      replacement:next?.authority??null,now:()=>NOW+1000}),true);
+     owned.add(x.mapping.retiredPath);
+     assert.deepEqual(await row(x.mapping.retiredPath),{schemaVersion:1,revision:1,
+      digest:x.mapping.row.digest,retiredAtMs:NOW+1000});
+     assert.deepEqual(await row(x.mapping.headPath),next?.head);
+     await head.set(x.mapping.head);
+    });
+    assert.deepEqual(await x.collect(oldPermit),{status:'DENIED'});
+    assert.equal(x.didRetry(),true);
+    assert.deepEqual(await x.collect(oldPermit),{status:'DENIED'});
+    assert.equal((await row(PERMIT_ROOT+oldPermit.intentId)).claimedAtMs,null);
+    await x.assertEffects(['fixture','espn'],1,1);
+    say(replacing?'Replacement and restored old head on claim retry stayed retired':'Revocation followed by head restoration stayed retired');
+    // Remove this isolated fixture's synthetic claims before the next scope.
+    for(const pair of pairs){
+     await db.doc(PROVIDER_REG+pair.providerParticipantId).delete();
+     await db.doc(ESPN_REG+pair.espnTeamId).delete();
+    }
+   }
+   for(const [mode,options] of [
+    ['missing',{mutate:row=>{row.forward.pop();}}],
+    ['wrong-identities',{mutate:row=>{row.forward[29].providerParticipantId='5999';}}],
+    ['reverse-conflict',{mutate:row=>{row.reverse[0].providerParticipantId='5002';}}],
+    ['same-teams',{}],['duplicate-event',{}],['wrong-home',{homeProviderParticipantId:'5002'}]
+   ]){
+    const x=await scenario(mode,0,options);
+    assert.deepEqual(await x.service.discoverProvider(owner),{status:'STORED_UNREVIEWED'});
+    assert.deepEqual(await x.service.captureEspn(owner),
+     {status:mode==='duplicate-event'?'ESPN_CAPTURE_UNAVAILABLE':'STORED'});
+    assert.equal(await x.service.loadPrivatePacket(owner),null);
+    await x.assertEffects(['fixture','espn'],1,1);
+    say(mode+' denied selection with one slot and no added HTTP');
+   }
+   const lost=await scenario('binding-lost');
+   const lostPacket=await lost.acquire();
+   assert.equal((await lost.service.bindSources(owner)).status,'STORE_UNAVAILABLE');
+   assert.equal((await lost.service.bindSources(owner)).status,'REPLAY_BLOCKED');
+   lost.setReview(lostPacket);
+   assert.equal((await lost.service.reviewSources(owner)).status,'DENIED');
+   assert.equal((await row(BINDING+lost.fixtureId)).packetDigest,lostPacket.packetDigest);
+   await lost.assertEffects(['fixture','espn'],1,1);
+   const legacy=await scenario('legacy-evidence');
+   const legacyPacket=await legacy.acquire();
+   assert.equal(legacyPacket.schemaVersion,1);
+   const legacyReview=await legacy.approve(legacyPacket);
+   const legacyIntent=legacy.quoteApproval(legacyReview,legacyPacket);
+   const pretendSelected=mappingFixture(legacy.fixtureId,NOW).authority;
+   assert.deepEqual(await legacy.provision(legacyIntent,{mappingAuthority:pretendSelected}),{status:'DENIED'});
+   assert.deepEqual(await legacy.provision(legacyIntent),{status:'ISSUED'});
+   assert.deepEqual(await legacy.collect(legacyIntent,{mappingAuthority:pretendSelected}),{status:'DENIED'});
+   assert.equal((await row(PERMIT_ROOT+legacyIntent.intentId)).claimedAtMs,null);
+   await legacy.assertEffects(['fixture','espn'],1,1);
+   say('Real selected provision and collection factories reject V1 evidence while legacy issuance remains compatible');
+   console.log('SAME_TIPOFF_EMULATOR_PASSED');
+   return;
+  }
   for(const [mode,initial,http,keys,slots,claimed] of [
    ['expired',0,[],0,0,false],['claim-lost',0,[],0,0,true],['quota-denial',6,[],0,6,true],
    ['quota-lost',0,[],0,1,true],['fixture-http',0,['fixture'],1,1,true],
