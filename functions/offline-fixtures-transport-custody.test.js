@@ -55,7 +55,7 @@ function fixtureTransport(opts={}) {
     return response;
   };
   const transport=makeOfflineFixedFixturesTransport({
-    getApiKey,fetchImpl,makeSignal:ms=>({syntheticTimeout:ms})
+    getApiKey,fetchImpl,makeSignal:ms=>Object.assign(AbortSignal.timeout(ms),{syntheticTimeout:ms})
   });
   return {transport,calls,secretReads:()=>secretReads};
 }
@@ -164,7 +164,7 @@ test("HTTP failures, bad JSON, wrong host and redirects fail closed without retr
 test("malformed or oversized stream never becomes a valid fixture result",async()=>{
   const t=makeOfflineFixedFixturesTransport({
     getApiKey:()=>"SYNTHETIC",
-    makeSignal:()=>({}),
+    makeSignal:()=>new AbortController().signal,
     fetchImpl:async()=>({
       ok:true,redirected:false,url:"",headers:{get:()=>null},
       body:{getReader:()=>({

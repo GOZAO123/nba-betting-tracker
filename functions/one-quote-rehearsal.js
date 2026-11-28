@@ -1408,7 +1408,7 @@ test("D22 backend-only ESPN reference handoff feeds D21 custody without browser 
   });
 
   const acquisition=makeOfflineFixedEspnScoreboardAcquisition({
-    db,now:()=>NOW,makeSignal:()=>({aborted:false}),
+    db,now:()=>NOW,makeSignal:ms=>AbortSignal.timeout(ms),
     fetchImpl:async (url,options)=>{
       fetchCalls++;
       assert.match(url,
@@ -1529,7 +1529,7 @@ test("D23 both private source references compose a single unreviewed D21 binding
       "provider document must be committed before its reference handoff");
 
     const espn=makeOfflineFixedEspnScoreboardAcquisition({
-      db,now:()=>NOW,makeSignal:()=>({aborted:false}),
+      db,now:()=>NOW,makeSignal:ms=>AbortSignal.timeout(ms),
       fetchImpl:async (url,options)=>{
         espnCalls++;
         assert.match(url,

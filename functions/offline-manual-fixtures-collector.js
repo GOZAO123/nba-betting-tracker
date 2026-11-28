@@ -12,6 +12,7 @@ const {extractOfflineFixtureTeamEvidence}=
 const {makeOfflineFixtureTeamEvidenceStore}=
   require("./offline-fixtures-evidence-firestore");
 
+const {isOfflineSharedBudgetReceipt}=require("./offline-identity-quota-firestore-reserve");
 const APPROVAL_PREFIX="_internal/fixtureTeamDiscovery/approvals/";
 const APPROVAL_RE=/^[a-f0-9]{32}$/;
 const TTL_MS=15*60*1000;
@@ -45,19 +46,31 @@ function makeOfflineManualFixturesCollector({
       throw fail("invalid-argument","Expected an empty request.");
 
     // A completely separate one-use approval, with no provisioning endpoint.
-    let db;
+    let db,window,expectedDay,requireLive,lastTick;
     try {
-      const tick=now();
-      if(!Number.isSafeInteger(tick) || tick<0) throw Error("Clock");
+      let latest=now();
+      if(!Number.isSafeInteger(latest)||latest<0)throw Error("Clock");
+      expectedDay=new Date(latest).toISOString().slice(0,10);
+      const midnight=(Math.floor(latest/86400000)+1)*86400000;
+      function clock(){
+        const tick=now();
+        if(!Number.isSafeInteger(tick)||tick<latest||tick>=midnight)throw Error("Clock");
+        latest=tick;
+        return tick;
+      }
       db=getDb();
       if(typeof db?.doc!=="function" ||
           typeof db?.runTransaction!=="function") throw Error("DB");
       const approval=db.doc(APPROVAL_PREFIX+approvalId);
       if(approval?.path!==APPROVAL_PREFIX+approvalId) throw Error("Path");
+      let prepared;
       const acquired=await db.runTransaction(async tx=>{
+        prepared=undefined;
+        clock();
         if(typeof tx?.get!=="function" ||
             typeof tx?.update!=="function") throw Error("Transaction");
         const snap=await tx.get(approval);
+        const tick=clock();
         const row=snap?.exists===true ? snap.data() : null;
         if(!row || typeof row!=="object" || Array.isArray(row) ||
             Object.keys(row).sort().join("|")!=="claimedAtMs|expiresAtMs|issuedAtMs" ||
@@ -67,26 +80,33 @@ function makeOfflineManualFixturesCollector({
             row.expiresAtMs<=tick ||
             row.expiresAtMs-row.issuedAtMs>TTL_MS) return false;
         tx.update(approval,{claimedAtMs:tick});
-        return true;
+        prepared=Object.freeze({claimedAtMs:tick,expiresAtMs:row.expiresAtMs});
+        return prepared;
       });
-      if(acquired!==true)
-        throw fail("failed-precondition","No usable discovery approval.");
-    } catch(error) {
-      if(error?.code==="failed-precondition") throw error;
+      if(prepared&&acquired===prepared){
+        window=prepared;
+        requireLive=()=>{
+          lastTick=clock();
+          const remaining=Math.min(window.expiresAtMs,midnight)-lastTick;
+          if(remaining<=0)throw Error("Discovery window closed");
+          return remaining;
+        };
+        requireLive();
+      }
+    } catch(_) {
       throw fail("unavailable","Discovery approval unavailable.");
     }
+
+    if(!window)throw fail("failed-precondition","No usable discovery approval.");
 
     // This approval is CONSUMED even if reservation or provider access fails.
     // Refuse mismatched/malformed reservation receipts before reading secrets.
     try {
-      const before=now();
-      if(!Number.isSafeInteger(before) || before<0)throw Error("Clock");
-      const expectedDay=new Date(before).toISOString().slice(0,10);
-      const committed=await reserve(1);
-      if(!committed || committed.utcDay!==expectedDay ||
-          !Number.isSafeInteger(committed.remaining) ||
-          committed.remaining<0 || committed.remaining>5)
+      requireLive();
+      const committed=await reserve(1,window);
+      if(!isOfflineSharedBudgetReceipt(committed,1,expectedDay))
         throw Error("Unverified quota receipt.");
+      requireLive();
     } catch(error) {
       throw fail(error?.code==="resource-exhausted" ?
         "resource-exhausted":"unavailable","Manual discovery quota unavailable.");
@@ -96,15 +116,15 @@ function makeOfflineManualFixturesCollector({
     try {
       // Exactly one fixed-host GET, no retries; key resolved only now.
       payload=await makeOfflineFixedFixturesTransport({
-        getApiKey,fetchImpl
+        getApiKey,fetchImpl,getRemainingMs:requireLive
       }).fetchFixtures();
     } catch(_) {
       throw fail("unavailable","Fixture provider attempt failed.");
     }
 
     try {
-      const tick=now();
-      if(!Number.isSafeInteger(tick) || tick<0)throw Error("Clock");
+      requireLive();
+      const tick=lastTick;
       const metadata=Object.freeze({
         reference:"ODDSPAPI_FIXTURES_"+randomBytes(16).toString("hex").toUpperCase(),
         capturedAt:new Date(tick).toISOString()
@@ -137,7 +157,7 @@ function makeOfflineManualFixturesCollector({
             source:"ODDSPAPI_V4_FIXTURES",
             reference:snapshot.reference,
             capturedAt:snapshot.capturedAt
-          }));
+          }),snapshot.digest);
           if(acknowledged!==true)
             return Object.freeze({
               status:"STORED_UNREVIEWED_HANDOFF_UNCONFIRMED"

@@ -14,7 +14,8 @@ const rehearsals = [
   'firestore-rules-rehearsal.cjs',
   'shared-budget-rehearsal.cjs',
   'fixed-transport-rehearsal.cjs',
-  'permit-provisioning-rehearsal.cjs'
+  'permit-provisioning-rehearsal.cjs',
+  'source-lifecycle-rehearsal.cjs'
 ];
 
 for (const rehearsal of rehearsals) {

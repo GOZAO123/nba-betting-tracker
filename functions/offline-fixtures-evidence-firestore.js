@@ -110,7 +110,9 @@ function makeOfflineFixtureTeamEvidenceStore({
       const path=PREFIX+safe.reference;
       const ref=db.doc(path);
       if(ref?.path!==path)throw Error("Invalid Admin path.");
-      return Object.freeze(await db.runTransaction(async tx=>{
+      let prepared;
+      const result=await db.runTransaction(async tx=>{
+        prepared=undefined;
         if(typeof tx?.get!=="function" || typeof tx?.create!=="function")
           throw Error("Invalid transaction.");
         const snap=await tx.get(ref);
@@ -120,8 +122,11 @@ function makeOfflineFixtureTeamEvidenceStore({
         await tx.create(ref,{
           ...safe,receivedAt:new Date(tick).toISOString()
         });
-        return {status:"STORED"};
-      }));
+        prepared=Object.freeze({status:"STORED"});
+        return prepared;
+      });
+      if(prepared&&result===prepared)return prepared;
+      return Object.freeze({status:result?.status==="REPLAY_BLOCKED"?"REPLAY_BLOCKED":"STORE_UNAVAILABLE"});
     } catch (_) {
       return Object.freeze({status:"STORE_UNAVAILABLE"});
     }

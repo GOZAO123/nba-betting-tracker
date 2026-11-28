@@ -8,7 +8,7 @@
 const {isDeepStrictEqual}=require("node:util");
 const {validateOfflineFixtureTeamEvidenceReceipt}=
   require("./offline-fixtures-evidence-firestore");
-const {sanitizeOfflineEspnScoreboard}=
+const {sanitizeOfflineEspnScoreboard,digestOfflineEspnScoreboard}=
   require("./offline-espn-scoreboard-custody");
 const {makeOfflineFixtureEspnReviewPacket}=
   require("./offline-fixture-espn-review-packet");
@@ -50,8 +50,15 @@ function makeOfflineTwoSourceBindingCustody({
        !ESPN.test(input.espnReference))
       return status("INVALID_REQUEST");
 
-    const clock=now();
-    if(!Number.isSafeInteger(clock)||clock<0)return status("INVALID_REQUEST");
+    let latest;
+    try {latest=now();}catch(_){return status("INVALID_REQUEST");}
+    if(!Number.isSafeInteger(latest)||latest<0)return status("INVALID_REQUEST");
+    function checkedClock(){
+      const current=now();
+      if(!Number.isSafeInteger(current)||current<latest)throw Error("Clock regression");
+      latest=current;
+      return current;
+    }
     // Authorization must come from the backend, not an input assertion.
     const proposal=Object.freeze({...input});
     try{
@@ -59,24 +66,28 @@ function makeOfflineTwoSourceBindingCustody({
         return status("DENIED");
     }catch(_){return status("DENIED");}
 
+    let prepared;
     try {
       const paths=[
-        ROOT+input.fixtureId,
-        PROVIDER_ROOT+input.providerReference,
-        ESPN_ROOT+input.espnReference
+        ROOT+proposal.fixtureId,
+        PROVIDER_ROOT+proposal.providerReference,
+        ESPN_ROOT+proposal.espnReference
       ];
       const refs=paths.map(path=>{
         const ref=db.doc(path);
         if(ref?.path!==path)throw Error("Invalid internal path");
         return ref;
       });
-      return status(await db.runTransaction(async tx=>{
+      const result=await db.runTransaction(async tx=>{
+        prepared=undefined;
+        checkedClock();
         if(typeof tx?.get!=="function"||typeof tx?.create!=="function")
           throw Error("Invalid Admin transaction");
         // Every source and the binding itself are read before ANY write.
         const [existing,provider,espn]=await Promise.all(
           refs.map(ref=>tx.get(ref))
         );
+        const clock=checkedClock();
         if(!existing||typeof existing.exists!=="boolean"||
            !provider||typeof provider.exists!=="boolean"||
            !espn||typeof espn.exists!=="boolean")
@@ -88,10 +99,10 @@ function makeOfflineTwoSourceBindingCustody({
            !validTime(p.receivedAt)||
            Date.parse(p.receivedAt)>clock||
            Date.parse(p.receivedAt)<Date.parse(p.capturedAt)||
-           p.reference!==input.providerReference||
+           p.reference!==proposal.providerReference||
            e.schemaVersion!==1||
            e.source!=="ESPN_NBA_SCOREBOARD"||
-           e.reference!==input.espnReference||
+           e.reference!==proposal.espnReference||
            !validTime(e.capturedAt)||
            Date.parse(e.capturedAt)>clock)
           return "SOURCE_UNAVAILABLE";
@@ -107,7 +118,7 @@ function makeOfflineTwoSourceBindingCustody({
           return "SOURCE_UNAVAILABLE";
 
         const packet=makeOfflineFixtureEspnReviewPacket({
-          fixtureId:input.fixtureId,
+          fixtureId:proposal.fixtureId,
           providerReceipt:receipt,
           espnScoreboard:e.scoreboard,
           espnMetadata:{
@@ -120,7 +131,7 @@ function makeOfflineTwoSourceBindingCustody({
         // frozen source digests came from protected trusted captures.
         // It MUST be idempotent/read-only for Firestore transaction retries.
         const proof=Object.freeze({
-          fixtureId:input.fixtureId,
+          fixtureId:proposal.fixtureId,
           providerReference:p.reference,
           providerDigest:packet.provider.snapshotDigest,
           espnReference:e.reference,
@@ -128,21 +139,31 @@ function makeOfflineTwoSourceBindingCustody({
           packetDigest:packet.packetDigest
         });
         try {
-          if(await attestSourceOrigins(token,proof)!==true)
+          const sources=Object.freeze({
+            providerCapturedAt:p.capturedAt,espnCapturedAt:e.capturedAt,
+            espnScoreboardDigest:digestOfflineEspnScoreboard(e.reference,e.capturedAt,normalized)
+          });
+          if(await attestSourceOrigins(token,proof,sources)!==true)
             return "SOURCE_UNAVAILABLE";
         }catch(_){return "SOURCE_UNAVAILABLE";}
 
+        const finished=checkedClock();
+        if(finished-Date.parse(p.capturedAt)>1800000||finished-Date.parse(e.capturedAt)>1800000||
+           Date.parse(packet.provider.startTime)<=finished+300000)return "SOURCE_UNAVAILABLE";
         tx.create(refs[0],{
           schemaVersion:1,
-          fixtureId:input.fixtureId,
+          fixtureId:proposal.fixtureId,
           providerReference:p.reference,
           espnReference:e.reference,
           providerDigest:packet.provider.snapshotDigest,
           espnDigest:packet.espn.digest,
           packetDigest:packet.packetDigest
         });
-        return "STORED";
-      },{maxAttempts:5}));
+        prepared=status("STORED");
+        return prepared;
+      },{maxAttempts:5});
+      if(prepared&&result===prepared)return prepared;
+      return status(["REPLAY_BLOCKED","SOURCE_UNAVAILABLE"].includes(result)?result:"STORE_UNAVAILABLE");
     }catch(_){return status("STORE_UNAVAILABLE");}
   }
 

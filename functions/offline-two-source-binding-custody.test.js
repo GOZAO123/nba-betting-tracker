@@ -273,3 +273,26 @@ test("D21 no production route, paid provider, browser writer or polling",()=>{
   assert.doesNotMatch(source,
     /onCall\s*\(|onSchedule\s*\(|\bfetch\s*\(|firebase-admin|firebase-functions|api\.oddspapi\.io|setInterval\s*\(/);
 });
+
+test("D21 async operator approval cannot switch the checked source references",async()=>{
+  const {provider,espn,packet}=makeSources();
+  const db=fakeDb({[PATHS.provider]:provider,[PATHS.espn]:espn});
+  const incoming={...SOURCE};
+  const custody=makeOfflineTwoSourceBindingCustody({
+    db,now:()=>NOW,
+    async authorizeBinding(candidate,proposal){
+      assert.equal(candidate,TOKEN);
+      assert.deepEqual(proposal,SOURCE);
+      await Promise.resolve();
+      incoming.providerReference="ODDSPAPI_FIXTURES_"+"0".repeat(32);
+      return true;
+    },
+    async attestSourceOrigins(candidate,proof,sources){
+      return candidate===TOKEN&&proof.providerReference===SOURCE.providerReference&&
+        proof.packetDigest===packet.packetDigest&&sources.providerCapturedAt===provider.capturedAt&&
+        sources.espnCapturedAt===espn.capturedAt&&/^[a-f0-9]{64}$/.test(sources.espnScoreboardDigest);
+    }
+  });
+  assert.deepEqual(await custody.bindSources(incoming,TOKEN),{status:"STORED"});
+  assert.equal(db.docs.get(PATHS.binding).providerReference,SOURCE.providerReference);
+});

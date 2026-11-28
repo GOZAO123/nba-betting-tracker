@@ -44,7 +44,7 @@ The launcher copies the repository rules to a fresh temporary directory and runs
 `demo-nba-quote-rehearsal`. It uses an isolated CLI home and keeps diagnostic
 logs in that directory. The runner checks the project, exact loopback
 addresses, disabled flag and service inventory before loading the SDK. The
-eight suites run sequentially with synthetic accounts, create-only seeds and
+nine suites run sequentially with synthetic accounts, create-only seeds and
 targeted cleanup. Check each suite's cleanup line and the emulator shutdown
 messages. The runner does not import or export emulator data.
 
@@ -121,6 +121,55 @@ ambiguous acknowledgement, evidence changes, expiration and revocation,
 and verifies the persisted quota and original private receipts. The rules
 rehearsal also checks four client identities across four operations on the
 new history path.
+
+## Independent source acquisition
+
+`makeOfflineSourceAcquisition` is a disconnected manual backend composition.
+It requires verified owner context, an empty request, a trusted fixture and
+start time, a separate single-use discovery approval, and two explicit HTTP
+adapters. Fixture discovery commits that approval and one reservation on the
+existing shared budget before credential access. ESPN uses its own fixed NBA
+scoreboard path, with the date selected in America/New_York. It uses no
+provider credential or budget. Each call is a separate manual operation.
+The source acquisition and review APIs have no production exports.
+
+The shared bounded HTTP helper preserves the fixed destination and response
+limits for each caller. It imposes a 35-second maximum on fixture discovery
+and a 12-second maximum on ESPN capture. Discovery also rechecks the claim
+deadline and UTC day before quota, credential access and HTTP. Waiting for
+HTTP, body reads, or cancellation is bounded. An underlying HTTP adapter
+must cooperate to cancel its own network work. Ambiguous or failed attempts
+are never retried or refunded.
+
+The ESPN acquisition still requires exactly one eligible regular-season
+pregame game within five minutes of the supplied start. It rejects ambiguous
+same-tipoff games and refuses explicit cancelled, postponed or contradictory
+pre-state statuses before normalization can discard those markers. The
+existing packet selector is time-based and the custody shape has no field
+for a reviewer-pinned event selection. Supporting ambiguous slates safely
+would require a separately reviewed selection and custody design.
+
+Private acknowledged source handoffs retain a source type, reference,
+capture timestamp and immutable digest in process memory. The binding
+transaction recomputes the provider snapshot digest, full normalized ESPN
+scoreboard digest, selected ESPN event digest and packet digest. Binding
+requires a separate approved packet and exact source references. A digest
+alone or a directly written record cannot restore the acquisition pins.
+Loss of process memory requires trusted recovery, and an ambiguous binding
+does not start reacquisition or approve review. No source is deleted when
+a later operation fails.
+
+A separate trusted mapping decision authorizes the existing source-bound
+journal and registry guard. Changing a previously established mapping is
+rejected. The time match alone cannot establish an initial team pairing
+and registry consistency cannot establish global coverage. After an
+acknowledged review, the existing provisioner still requires a separate
+exact quote approval, and collection must be invoked separately.
+
+The lifecycle rehearsal verifies one fixture request, one ESPN request,
+one catalogue request and one odds request, with three slots on the one
+shared provider budget. Every HTTP response is synthetic. The legacy
+rehearsal is still available independently.
 
 Release requires review of any production shared quota integration, genuine
 provider evidence, independent ESPN evidence, global mapping completeness,

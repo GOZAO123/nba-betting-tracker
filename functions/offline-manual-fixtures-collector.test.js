@@ -320,3 +320,32 @@ test("no production wiring, client exports, payment calls or scheduled work",()=
   assert.doesNotMatch(source,/https:\/\/api\.oddspapi\.io/);
   assert.doesNotMatch(source,/firebase-functions|firebase-admin/);
 });
+
+test("discovery clock is checked during the claim, before quota and after credential retrieval",async()=>{
+  for(const [mode,clockStart,deadline,expected] of [
+    ["claim",NOW,NOW+100,[0,0,0]],
+    ["quota",NOW,NOW+100,[1,0,0]],
+    ["credential",NOW,NOW+100,[1,1,0]],
+    ["midnight",Date.parse("2026-11-23T23:59:59.950Z"),Date.parse("2026-11-24T00:01:00Z"),[1,1,0]]
+  ]){
+    let time=clockStart,reservations=0,credentials=0,http=0;
+    const db=fakeDb(),transaction=db.runTransaction;
+    db.docs.set(APPROVAL_PATH,{issuedAtMs:clockStart-500,expiresAtMs:deadline,claimedAtMs:null});
+    db.runTransaction=async work=>{
+      const result=await transaction(work);
+      if(mode==="claim")time=deadline;
+      return result;
+    };
+    const run=makeOfflineManualFixturesCollector({
+      enabled:true,ownerUid:OWNER.auth.uid,approvalId:APPROVAL_ID,getDb:()=>db,now:()=>time,
+      async reserve(n){reservations++;assert.equal(n,1);if(mode==="quota")time=deadline;
+        return {utcDay:"2026-11-23",remaining:5};},
+      async getApiKey(){credentials++;if(mode==="credential")time=deadline;if(mode==="midnight")time+=50;return "SYNTHETIC_KEY";},
+      async fetchImpl(){http++;return Response.json([]);}
+    });
+    await assert.rejects(run(OWNER),{code:"unavailable"});
+    assert.deepEqual([reservations,credentials,http],expected);
+    assert.equal(db.docs.get(APPROVAL_PATH).claimedAtMs,clockStart);
+    assert.equal(stored(db).length,0);
+  }
+});

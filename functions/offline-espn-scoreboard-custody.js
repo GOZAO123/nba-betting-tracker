@@ -28,6 +28,9 @@ const safeName=x=>typeof x==="string" &&
   Buffer.byteLength(x,"utf8")<=160 ? x : null;
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 
+const digestOfflineEspnScoreboard=(reference,capturedAt,scoreboard)=>
+  hash(["ESPN_NBA_SCOREBOARD",reference,capturedAt,scoreboard]);
+
 function sanitizeOfflineEspnScoreboard(raw) {
   try {
     if(!object(raw)||!Array.isArray(raw.events)||
@@ -97,9 +100,7 @@ function makeOfflineEspnScoreboardCustody({
       return Object.freeze({status:"INVALID_CAPTURE"});
     const scoreboard=sanitizeOfflineEspnScoreboard(raw);
     if(!scoreboard)return Object.freeze({status:"INVALID_CAPTURE"});
-    const digest=hash([
-      "ESPN_NBA_SCOREBOARD",metadata.reference,metadata.capturedAt,scoreboard
-    ]);
+    const digest=digestOfflineEspnScoreboard(metadata.reference,metadata.capturedAt,scoreboard);
     let trusted=false;
     try {
       trusted=await attestCapture(token,Object.freeze({
@@ -114,7 +115,9 @@ function makeOfflineEspnScoreboardCustody({
       const location=ROOT+metadata.reference;
       const ref=db.doc(location);
       if(ref?.path!==location)return Object.freeze({status:"STORE_UNAVAILABLE"});
-      return Object.freeze(await db.runTransaction(async tx=>{
+      let prepared;
+      const result=await db.runTransaction(async tx=>{
+        prepared=undefined;
         if(typeof tx?.get!=="function"||typeof tx?.create!=="function")
           throw Error("Invalid transaction");
         const existing=await tx.get(ref);
@@ -128,11 +131,14 @@ function makeOfflineEspnScoreboardCustody({
           capturedAt:metadata.capturedAt,
           scoreboard
         });
-        return {status:"STORED"};
-      },{maxAttempts:5}));
+        prepared=Object.freeze({status:"STORED"});
+        return prepared;
+      },{maxAttempts:5});
+      if(prepared&&result===prepared)return prepared;
+      return Object.freeze({status:result?.status==="REPLAY_BLOCKED"?"REPLAY_BLOCKED":"STORE_UNAVAILABLE"});
     }catch(_){return Object.freeze({status:"STORE_UNAVAILABLE"});}
   }
   return Object.freeze({storeCapture});
 }
 module.exports={sanitizeOfflineEspnScoreboard,
-  makeOfflineEspnScoreboardCustody};
+  makeOfflineEspnScoreboardCustody,digestOfflineEspnScoreboard};

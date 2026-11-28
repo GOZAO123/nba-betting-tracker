@@ -64,7 +64,7 @@ function fakeDb(){
   };
   return db;
 }
-function setup({clock=()=>NOW,makeSignal=()=>({aborted:false}),
+function setup({clock=()=>NOW,makeSignal=ms=>AbortSignal.timeout(ms),
   reply,payloadOverride=payload(),db=fakeDb(),
   deliverPrivateReceipt=null}={}){
   const calls=[];
@@ -98,11 +98,12 @@ test("D20 successful manual ESPN acquisition is fixed-host, normalized, sanitize
   assert.equal(t.calls.length,1);
   assert.equal(t.calls[0].url,ENDPOINT);
   assert.deepEqual(Object.keys(t.calls[0].options).sort(),[
-    "cache","headers","method","redirect","signal"
+    "cache","credentials","headers","method","redirect","signal"
   ]);
   assert.equal(t.calls[0].options.method,"GET");
   assert.equal(t.calls[0].options.redirect,"error");
   assert.equal(t.calls[0].options.cache,"no-store");
+  assert.equal(t.calls[0].options.credentials,"omit");
   assert.deepEqual(t.calls[0].options.headers,{Accept:"application/json"});
   assert.equal(t.db.docs.size,1);
   const [loc,saved]=[...t.db.docs.entries()][0];
@@ -245,7 +246,7 @@ test("D20 provider and server errors are sanitized with no retries",async()=>{
 });
 
 test("D20 pre-aborted signal prevents the ESPN request",async()=>{
-  const t=setup({makeSignal:()=>({aborted:true})});
+  const t=setup({makeSignal:()=>AbortSignal.abort()});
   assert.deepEqual(await t.capture(),{status:"ESPN_CAPTURE_UNAVAILABLE"});
   assert.deepEqual(t.calls,[]);
   assert.deepEqual(t.db.ops,[]);
@@ -364,4 +365,108 @@ test("D20 source remains disconnected from production, no OddsPapi or automatic 
   assert.doesNotMatch(source,
     /firebase-admin|firebase-functions|api\.oddspapi\.io|onCall\s*\(|onSchedule\s*\(|setInterval\s*\(/);
   assert.match(source,/site\.api\.espn\.com/);
+});
+
+test("same-time distinct games and duplicate IDs cannot produce a private source",async()=>{
+  for(const candidates of [
+    [event(),event("401234568",0,{competitions:[{competitors:[
+      {homeAway:"home",team:{id:"200",displayName:"Different Home"}},
+      {homeAway:"away",team:{id:"201",displayName:"Different Away"}}
+    ]}]})],
+    [event(),event()],
+    [event("401234567",6*60000)],
+    [event("401234567",0,{competitions:[{competitors:[
+      {homeAway:"home",team:{displayName:"Missing Team ID"}},
+      {homeAway:"away",team:{id:"201",displayName:"Different Away"}}
+    ]}]})]
+  ]){
+    const t=setup({payloadOverride:payload(candidates)});
+    assert.deepEqual(await t.capture(),{status:"ESPN_CAPTURE_UNAVAILABLE"});
+    assert.equal(t.calls.length,1);
+    assert.equal(t.db.docs.size,0);
+  }
+});
+
+test("explicitly postponed or cancelled pre-state games cannot become scheduled evidence",async()=>{
+  for(const type of [
+    {state:"pre",name:"STATUS_POSTPONED",completed:false},
+    {state:"pre",name:"STATUS_CANCELED",completed:false},
+    {state:"pre",name:"STATUS_SCHEDULED",completed:true},
+    {state:"post",name:"STATUS_FINAL",completed:true},
+    {state:"in",name:"STATUS_IN_PROGRESS",completed:false}
+  ]){
+    const t=setup({payloadOverride:payload([event("401234567",0,{status:{type}})])});
+    assert.deepEqual(await t.capture(),{status:"ESPN_CAPTURE_UNAVAILABLE"});
+    assert.equal(t.db.docs.size,0);
+  }
+  const scheduled=setup({payloadOverride:payload([event("401234567",0,{
+    status:{type:{state:"pre",name:"STATUS_SCHEDULED",completed:false}}
+  })])});
+  assert.deepEqual(await scheduled.capture(),{status:"STORED"});
+});
+
+test("fatal UTF-8 decoding rejects a corrupted name even when JSON structure is otherwise valid",async()=>{
+  const text=JSON.stringify(payload()).replace("Synthetic East Team","Synthetic \uFFFD Team");
+  const bytes=Buffer.from(text);
+  const offset=bytes.indexOf(Buffer.from("\uFFFD"));
+  assert.ok(offset>=0);
+  bytes[offset]=255;
+  const t=setup({reply:url=>response(url,{},{
+    stream:new ReadableStream({start(c){c.enqueue(bytes);c.close();}})
+  })});
+  assert.deepEqual(await t.capture(),{status:"ESPN_CAPTURE_UNAVAILABLE"});
+  assert.equal(t.db.docs.size,0);
+});
+
+test("the ESPN timeout aborts cooperating HTTP and stops waiting for late headers", {timeout:1000},async()=>{
+  for(const late of [false,true]){
+    const controller=new AbortController();
+    let aborted=0,cancelled=0,finish;
+    const timer=setTimeout(()=>controller.abort(),25);
+    const t=setup({
+      makeSignal:ms=>{assert.equal(ms,12000);return controller.signal;},
+      reply:(url,{signal})=>new Promise((resolve,reject)=>{
+        finish=()=>resolve({body:{cancel(){cancelled++;}}});
+        signal.addEventListener("abort",()=>{
+          aborted++;
+          if(!late)reject(Error("synthetic HTTP abort"));
+        },{once:true});
+      })
+    });
+    try {assert.deepEqual(await t.capture(),{status:"ESPN_CAPTURE_UNAVAILABLE"});}
+    finally {clearTimeout(timer);}
+    if(late){finish();await new Promise(resolve=>setImmediate(resolve));}
+    assert.equal(aborted,1);
+    assert.equal(cancelled,Number(late));
+    assert.equal(t.calls.length,1);
+    assert.equal(t.db.docs.size,0);
+  }
+});
+
+test("stalled ESPN body and cancellation cannot prevent reader release or a sanitized timeout", {timeout:1000},async()=>{
+  const controller=new AbortController();
+  let reads=0,cancels=0,releases=0;
+  const never=()=>new Promise(()=>{});
+  const timer=setTimeout(()=>controller.abort(),25);
+  const t=setup({makeSignal:()=>controller.signal,reply:url=>response(url,{},{
+    stream:{getReader:()=>({
+      read(){reads++;return never();},cancel(){cancels++;return never();},releaseLock(){releases++;}
+    })}
+  })});
+  try {assert.deepEqual(await t.capture(),{status:"ESPN_CAPTURE_UNAVAILABLE"});}
+  finally {clearTimeout(timer);}
+  assert.deepEqual([reads,cancels,releases],[1,1,1]);
+  assert.equal(t.db.docs.size,0);
+});
+
+test("clock regression and late completion leave no ESPN document or acquisition pin",async()=>{
+  for(const delta of [-1,12000]){
+    let now=NOW,delivered=0;
+    const t=setup({clock:()=>now,reply:url=>{now+=delta;return response(url,payload());},
+      deliverPrivateReceipt:()=>{delivered++;return true;}});
+    assert.deepEqual(await t.capture(),{status:"ESPN_CAPTURE_UNAVAILABLE"});
+    assert.equal(t.db.docs.size,0);
+    assert.equal(delivered,0);
+    assert.equal(t.calls.length,1);
+  }
 });
