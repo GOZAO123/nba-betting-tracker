@@ -21,12 +21,14 @@ function makeFixtureBoundCollection({enabled=false,expectedFixtureId,scope,norma
   let reservationStarted=false,reserved=false,catalogue=null,catUsed=false,oddsUsed=false;
   try {
    const day=new Date(claim.window.claimedAtMs).toISOString().slice(0,10);
+   const utcEnd=Date.parse(day+'T00:00:00.000Z')+86400000;
+   const deadline=Math.min(claim.window.expiresAtMs,utcEnd);
    let latestTick=claim.window.claimedAtMs;
    function requireLiveClaim(){
     const tick=now();
-    if(!Number.isSafeInteger(tick)||tick<latestTick||tick>=claim.window.expiresAtMs||
-       new Date(tick).toISOString().slice(0,10)!==day)throw Error('Collection window closed');
+    if(!Number.isSafeInteger(tick)||tick<latestTick||tick>=deadline)throw Error('Collection window closed');
     latestTick=tick;
+    return deadline-tick;
    }
    const collector=makeOfflineLinkedQuoteCollector({enabled:true,ownerUid,db,now,trustedQuoteScope:pinned,readPrivateEvidence,waitBetweenRequests,
     async reserve(n){
@@ -38,8 +40,8 @@ function makeFixtureBoundCollection({enabled=false,expectedFixtureId,scope,norma
      requireLiveClaim();
      reserved=true;
     },
-    async fetchCatalogue(){if(!reserved||catUsed)throw Error('Catalogue unavailable');requireLiveClaim();catUsed=true;catalogue=structuredClone(await fetchCatalogue());return structuredClone(catalogue);},
-    async fetchOdds(){if(!reserved||!catalogue||oddsUsed)throw Error('League unavailable');requireLiveClaim();oddsUsed=true;const odds=structuredClone(await fetchOdds());const selection=resolveOfflineQuoteSelection(normalized,catalogue,odds);if(!selection||selection.fixtureId!==expectedFixtureId)throw Error('Authorized fixture/selection unavailable');return odds;}
+    async fetchCatalogue(){if(!reserved||catUsed)throw Error('Catalogue unavailable');requireLiveClaim();catUsed=true;catalogue=structuredClone(await fetchCatalogue(requireLiveClaim));return structuredClone(catalogue);},
+    async fetchOdds(){if(!reserved||!catalogue||oddsUsed)throw Error('League unavailable');requireLiveClaim();oddsUsed=true;const odds=structuredClone(await fetchOdds(requireLiveClaim));const selection=resolveOfflineQuoteSelection(normalized,catalogue,odds);if(!selection||selection.fixtureId!==expectedFixtureId)throw Error('Authorized fixture/selection unavailable');return odds;}
    });
    const result=await collector({auth:{uid:ownerUid,token:{email_verified:true}},data:{}});
    return Object.freeze({status:result==='LINKED_UNREVIEWED'?'LINKED_UNREVIEWED':'UNLINKED'});

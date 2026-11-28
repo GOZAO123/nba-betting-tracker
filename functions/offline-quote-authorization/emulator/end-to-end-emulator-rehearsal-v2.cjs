@@ -5,6 +5,7 @@ const assert=require("node:assert/strict");
 const {createHash,randomUUID}=require("node:crypto");
 
 const {makeFixtureBoundCollection}=require("../fixture-bound-collection.cjs");
+const {makeOfflineFixedTransportCollection}=require("../fixed-transport-collection.cjs");
 const {makeFixtureBoundAuthorization}=require("../fixture-bound-authorization.cjs");
 const {makeTransactionJournalReader}=require("../transaction-journal-reader.cjs");
 const {makeTransactionSourceReader}=require("../transaction-source-reader.cjs");
@@ -36,7 +37,7 @@ function setup(){
  return {docs,scope,e};
 }
 
-async function main(){
+async function main({fixedTransport=false}={}){
  await assertEmulatorsRunning();
  const {initializeApp,deleteApp}=require("firebase-admin/app");
  const {getAuth}=require("firebase-admin/auth");
@@ -104,16 +105,67 @@ async function main(){
    async fetchOdds(){trace.push('odds');return [structuredClone(odds)];},
    async readPrivateEvidence(p){assert.ok(safe(p));assert.ok(receipts.has(p));trace.push(QUOTE.test(p)?'quote-read':'team-read');return (await db.doc(p).get()).data();}
   };
-  const collect=makeFixtureBoundCollection(cfg);
+
+  const credential='SYNTHETIC_FIXED_TRANSPORT_EMULATOR_ONLY';
+  const effects={credentials:0,attempts:0};
+  const effectCounts=()=>[effects.credentials,effects.attempts];
+  const effectDelta=([keys,http])=>[effects.credentials-keys,effects.attempts-http];
+  let clock=NOW,transportMode=null;
+  function buildCollector(settings,permitPath=ap){
+   if(!fixedTransport)return makeFixtureBoundCollection(settings);
+   return makeOfflineFixedTransportCollection({
+    ...settings,now:()=>clock,
+    async getApiKey(){
+     effects.credentials++;
+     assert.equal((await db.doc(permitPath).get()).data().claimedAtMs,NOW);
+     assert.ok((await budget.get()).data().reserved>=2);
+     if(transportMode==='claim expires during credential lookup')clock=NOW+60000;
+     return credential;
+    },
+    async fetchImpl(target,options){
+     effects.attempts++;
+     const url=new URL(target);
+     const catalogue=url.pathname==='/v4/markets';
+     assert.equal(url.origin,'https://api.oddspapi.io');
+     assert.ok(catalogue||url.pathname==='/v4/odds-by-tournaments');
+     assert.ok(url.searchParams.get('apiKey')===credential,'expected synthetic credential');
+     url.searchParams.delete('apiKey');
+     assert.deepEqual(Object.fromEntries(url.searchParams),catalogue?{language:'en'}:
+      {tournamentIds:'132',bookmaker:'betano.pt',language:'en',verbosity:'3'});
+     assert.equal(options.method,'GET');
+     assert.equal(options.redirect,'error');
+     assert.equal(options.cache,'no-store');
+     assert.equal(options.credentials,'omit');
+     assert.deepEqual(options.headers,{Accept:'application/json'});
+     assert.ok(options.signal instanceof AbortSignal && !options.signal.aborted);
+     assert.ok(clock<NOW+60000);
+     assert.ok((await budget.get()).data().reserved>=2);
+     trace.push(catalogue?'catalogue':'odds');
+     if(catalogue){
+      if(transportMode==='catalogue HTTP failure')return new Response(null,{status:429});
+      return Response.json(transportMode==='catalogue invalid'?[]:catalog());
+     }
+     if(transportMode==='odds HTTP failure')return new Response(null,{status:500});
+     return Response.json([transportMode==='fixture substitution'?
+      {...odds,fixtureId:'synthetic-substitution'}:odds]);
+    },
+    async waitBetweenRequests(){
+     if(transportMode==='claim expires between requests')clock=NOW+60000;
+    }
+   });
+  }
+  const collect=buildCollector(cfg);
   for(const req of [other,unverified])assert.deepEqual(await collect(req),{status:'DENIED'});
-  assert.deepEqual(trace,[]);assert.equal(await claimed(),null);pass('Unauthorized identities cannot reserve or fetch');
+  assert.deepEqual(trace,[]);assert.equal(await claimed(),null);assert.equal((await budget.get()).data().reserved,0);assert.deepEqual(effectCounts(),[0,0]);pass('Unauthorized identities cannot reserve or fetch');
   const result=await collect(owner);console.log('COLLECTION_STATUS '+result.status);console.log('COLLECTION_TRACE '+JSON.stringify(trace));console.log('PERMIT_CONSUMED '+String((await claimed())===NOW));assert.deepEqual(result,{status:'LINKED_UNREVIEWED'});
   assert.deepEqual(trace,['claim','reserve','catalogue','odds','team-create','quote-create','quote-read','team-read']);assert.equal(receipts.size,2);assert.equal((await budget.get()).data().reserved,2);pass('Actual collector commits and links two private receipts');
+  if(fixedTransport)assert.deepEqual(effectCounts(),[2,2]);
   const qp=[...receipts].find(p=>QUOTE.test(p));const q=(await db.doc(qp).get()).data().quote;
   assert.equal(q.fixtureId,fixtureId);assert.equal(q.family,'PTS');assert.equal(q.line,20.5);
   for(const k of ['bookmakerVerified','espnPlayerVerified','autoLineSelected','captureAllowed'])assert.equal(q[k],false);
   for(const [side,id] of [['Over','92001'],['Under','92002']]){const original=odds.bookmakerOdds['betano.pt'].markets['91001'].outcomes[id].players['93001'];assert.equal(q.outcomes[side].price,original.price);assert.equal(q.outcomes[side].changedAt,original.changedAt);assert.equal(q.outcomes[side].mainLineFlag,original.mainLine);}
   pass('Original synthetic prices and timestamps preserved; verification flags false');
+  if(fixedTransport)for(const p of receipts)assert.equal(JSON.stringify((await db.doc(p).get()).data()).includes(credential),false);
   const prior=[...trace];assert.deepEqual(await collect(owner),{status:'DENIED'});assert.deepEqual(trace,prior);pass('Replay cannot reserve or fetch');
   // Reset only this synthetic permit for a separate failure scenario.
   await reset();trace.length=0;failure='quote-create';
@@ -121,6 +173,7 @@ async function main(){
 
   for(const mode of ['claim-lost','quota-abort','quota-lost','quota-fabricated']){
    await reset();await budget.set(counter(0));trace.length=0;failure=null;ackMode=mode;
+   const before=effectCounts();
    const expected=mode==='claim-lost'?'DENIED':'ATTEMPT_FAILED';
    assert.deepEqual(await collect(owner),{status:expected});
    assert.equal(await claimed(),NOW);
@@ -131,17 +184,20 @@ async function main(){
    assert.deepEqual(await collect(owner),{status:'DENIED'});
    assert.deepEqual(trace,priorTrace);
    assert.equal((await budget.get()).data().reserved,persisted);
+   assert.deepEqual(effectDelta(before),[0,0]);
    pass(mode+' blocks every fetch and replay; persisted quota '+persisted+'/6');
   }
   ackMode=null;
 
   await reset();await budget.set(counter(0));trace.length=0;
+  const beforeSame=effectCounts();
   const samePermit=await Promise.all(Array.from({length:4},()=>collect(owner)));
   assert.equal(samePermit.filter(x=>x.status==='LINKED_UNREVIEWED').length,1);
   assert.equal(samePermit.filter(x=>x.status==='DENIED').length,3);
   assert.equal((await budget.get()).data().reserved,2);
   for(const event of ['claim','reserve','catalogue','odds'])
    assert.equal(trace.filter(x=>x===event).length,1,event);
+  if(fixedTransport)assert.deepEqual(effectDelta(beforeSame),[2,2]);
   pass('Four requests with one permit produce one claim and two committed slots');
 
   const ids=Array.from({length:4},()=>randomUUID().replace(/-/g,''));
@@ -150,15 +206,16 @@ async function main(){
   for(const path of permits)extra.create(db.doc(path),s.docs.get(ap));
   await extra.commit();
   for(const path of permits){s.docs.set(path,s.docs.get(ap));paths.push(path);}
-  const collectors=ids.map((id,index)=>makeFixtureBoundCollection({
+  const collectors=ids.map((id,index)=>buildCollector({
    ...cfg,approvalId:id,db:guardedFor(permits[index])
-  }));
+  },permits[index]));
   for(const oneSlot of [[],[1,1]]){
    await budget.set(counter(0));
    const restore=db.batch();
    for(const path of permits)restore.update(db.doc(path),{claimedAtMs:null});
    await restore.commit();
    trace.length=0;
+   const before=effectCounts();
    const results=await Promise.all(collectors.map(run=>run(owner)).concat(
     oneSlot.map(amount=>makeOfflineSharedBudgetReservation({getFirestore:()=>db,now:()=>NOW})(amount).catch(()=>null))
    ));
@@ -171,16 +228,67 @@ async function main(){
    const single=results.slice(collectors.length).filter(Boolean).length;
    assert.deepEqual((await budget.get()).data(),counter(6));
    assert.equal(2*linked+single,6);
+   if(fixedTransport)assert.deepEqual(effectDelta(before),[2*linked,2*linked]);
    for(const [index,path] of permits.entries()){
     assert.equal((await db.doc(path).get()).data().claimedAtMs,NOW);
     assert.deepEqual(await collectors[index](owner),{status:'DENIED'});
    }
    pass('Concurrent distinct permits'+(oneSlot.length?' and one-slot callers':'')+' persisted exactly 6/6 with no excess fetches');
   }
-  console.log('END_TO_END_EMULATOR_PASSED');
+
+  if(fixedTransport){
+   const scenarios=[
+    ['expired permit',0,'DENIED',0,0,0],
+    ['exhausted quota',5,'ATTEMPT_FAILED',0,0,5],
+    ['catalogue HTTP failure',0,'ATTEMPT_FAILED',1,1,2],
+    ['odds HTTP failure',0,'ATTEMPT_FAILED',2,2,2],
+    ['catalogue invalid',0,'ATTEMPT_FAILED',1,1,2],
+    ['claim expires between requests',0,'ATTEMPT_FAILED',1,1,2],
+    ['claim expires during credential lookup',0,'ATTEMPT_FAILED',1,0,2],
+    ['fixture substitution',0,'ATTEMPT_FAILED',2,2,2]
+   ];
+   for(const [mode,initial,expected,keys,attempts,reserved] of scenarios){
+    clock=NOW;transportMode=mode;trace.length=0;
+    await db.doc(ap).set(s.docs.get(ap));
+    await budget.set(counter(initial));
+    if(mode==='expired permit')await db.doc(ap).update({expiresAtMs:NOW});
+    const before=effectCounts();
+    const saved=receipts.size;
+    assert.deepEqual(await collect(owner),{status:expected},mode);
+    assert.deepEqual(effectDelta(before),[keys,attempts],mode);
+    assert.equal((await budget.get()).data().reserved,reserved,mode);
+    assert.equal(await claimed(),expected==='DENIED'?null:NOW,mode);
+    assert.equal(receipts.size,saved,mode);
+    if(expected!=='DENIED'){
+     const replayBefore=effectCounts();
+     assert.deepEqual(await collect(owner),{status:'DENIED'});
+     assert.deepEqual(effectDelta(replayBefore),[0,0]);
+    }
+    pass(mode+' had '+keys+' credential reads, '+attempts+' HTTP attempts and '+reserved+'/6 persisted slots');
+   }
+   clock=NOW;transportMode=null;
+   await db.doc(ap).set(s.docs.get(ap));
+   await budget.set(counter(0));
+   const {makeOfflineSourceBoundGloballyGuardedReviewJournal}=require('../../offline-fixtures-atomic-source-review-journal.js');
+   const {eventDigest:ignored,...base}=s.e;
+   const revoke=event({...base,revision:2,action:'REVOKE',reviewedAt:iso(-1000),pairs:null});
+   const writer=makeOfflineSourceBoundGloballyGuardedReviewJournal({db});
+   assert.equal(await writer.appendDecision({fixtureId,expectedRevision:1,packetDigest:s.e.packetDigest,event:revoke}),true);
+   paths.push(rootJ+'/events/000002');
+   const before=effectCounts();
+   const saved=receipts.size;
+   assert.deepEqual(await collect(owner),{status:'DENIED'});
+   assert.deepEqual(effectDelta(before),[0,0]);
+   assert.equal((await budget.get()).data().reserved,0);
+   assert.equal(await claimed(),null);
+   assert.equal(receipts.size,saved);
+   pass('Committed revocation blocks quota, credentials and HTTP');
+  }
+  console.log(fixedTransport?'FIXED_TRANSPORT_EMULATOR_PASSED':'END_TO_END_EMULATOR_PASSED');
  }finally{
   try{if(seeded){const cleanup=db.batch();for(const p of [...paths,...receipts])cleanup.delete(db.doc(p));await cleanup.commit();console.log('Synthetic documents cleaned: '+(paths.length+receipts.size)+'/'+(paths.length+receipts.size));}}
   finally{try{for(const uid of users)await auth.deleteUser(uid);console.log('Synthetic users cleaned: '+users.length+'/'+users.length);}finally{await db.terminate();await deleteApp(app);}}
  }
 }
-main().catch(e=>{console.error('END_TO_END_EMULATOR_FAILED:',e.code||e.name||'UNKNOWN',e.message||'');process.exitCode=1;});
+module.exports={main};
+if(require.main===module)main().catch(e=>{console.error('END_TO_END_EMULATOR_FAILED:',e.code||e.name||'UNKNOWN',e.message||'');process.exitCode=1;});

@@ -44,7 +44,7 @@ The launcher copies the repository rules to a fresh temporary directory and runs
 `demo-nba-quote-rehearsal`. It uses an isolated CLI home and keeps diagnostic
 logs in that directory. The runner checks the project, exact loopback
 addresses, disabled flag and service inventory before loading the SDK. The
-six suites run sequentially with synthetic accounts, create-only seeds and
+seven suites run sequentially with synthetic accounts, create-only seeds and
 targeted cleanup. Check each suite's cleanup line and the emulator shutdown
 messages. The runner does not import or export emulator data.
 
@@ -62,6 +62,16 @@ also checks same-permit and distinct-permit concurrency and verifies the stored
 counter across a pre-commit abort and synthetic lost acknowledgements.
 The dedicated shared-budget suite covers the six-slot limit, mixed callers,
 counter validation, UTC rollover, and transaction retries.
+
+The fixed-transport rehearsal reuses the same fixture, Firestore claim and
+quota transactions, and evidence checks. It calls the repository HTTP helper
+with a synthetic credential and an explicit in-process HTTP implementation.
+The rehearsal counts credential reads and HTTP attempts separately, and
+checks the counter after authorization, quota and transport failures.
+The request deadline is the earliest of the claim expiry, UTC midnight and
+the 35-second transport limit. Cancellation is best effort for the underlying
+injected implementation. An ambiguous or failed request is never retried or
+refunded.
 
 Release requires review of any production shared quota integration, genuine
 provider evidence, independent ESPN evidence, global mapping completeness,

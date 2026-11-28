@@ -49,7 +49,7 @@ function setup(config={}) {
  };
  const transport=makeOfflineFixedOriginOddsPapiTransport({
    getApiKey:()=>{keys++;return config.key??KEY;},
-   fetchImpl,makeSignal:ms=>({syntheticTimeout:ms})
+   fetchImpl,makeSignal:ms=>Object.assign(AbortSignal.timeout(ms),{syntheticTimeout:ms})
  });
  return {transport,calls,getKeys:()=>keys};
 }
@@ -173,7 +173,7 @@ test("35.1D9 empty or nonstreamable response fails closed",async()=>{
 });
 test("35.1D9 malformed response stream and byte chunk are safely rejected",async()=>{
  const factory=makeOfflineFixedOriginOddsPapiTransport({
-   getApiKey:()=>KEY,makeSignal:()=>({}),
+   getApiKey:()=>KEY,makeSignal:()=>new AbortController().signal,
    fetchImpl:async()=>({ok:true,redirected:false,headers:{get:()=>null},
      body:{getReader:()=>({read:async()=>({done:false,value:"NOT_BYTES"}),
        cancel:async()=>{},releaseLock:()=>{}})}})
@@ -251,4 +251,147 @@ test("35.1D9 no production wiring or provider activity without a call",()=>{
  assert.doesNotMatch(production,/manual-odds-fixed-transport|makeOfflineFixedOriginOddsPapiTransport/);
  assert.doesNotMatch(src,/setInterval\(|onSchedule\(|onCall\(|firebase-admin|firebase-functions|globalThis\.fetch/);
  assert.doesNotMatch(rules,/teamEvidence|providerSnapshots/);
+});
+
+test("status, invalid lengths and UTF-8 fail closed at the injected response boundary", async () => {
+ for(const status of [429,500]){
+  let calls=0;
+  const transport=makeOfflineFixedOriginOddsPapiTransport({
+   getApiKey:()=>KEY,fetchImpl:async()=>{calls++;return new Response(null,{status});}
+  });
+  await assert.rejects(transport.fetchCatalogue(),/transport unavailable/);
+  assert.equal(calls,1);
+ }
+ for(const contentLength of ["", "-1", "1.5", "not-a-length", 64]){
+  const s=setup({contentLength});
+  await assert.rejects(s.transport.fetchCatalogue(),/transport unavailable/);
+  assert.equal(s.calls.length,1);
+ }
+ const badUtf8=setup({data:Uint8Array.of(91,0xc0,0xaf,93)});
+ await assert.rejects(badUtf8.transport.fetchCatalogue(),/transport unavailable/);
+});
+
+test("chunk-count bound cancels and releases the reader even when cancellation rejects", async () => {
+ let reads=0, cancelled=0, released=0;
+ const transport=makeOfflineFixedOriginOddsPapiTransport({
+  getApiKey:()=>KEY,
+  fetchImpl:async()=>({
+   ok:true,body:{getReader:()=>({
+    read:async()=>{reads++;return {done:false,value:Uint8Array.of(32)};},
+    cancel:async()=>{cancelled++;throw Error("Synthetic cancel failure");},
+    releaseLock(){released++;}
+   })}
+  })
+ });
+ await assert.rejects(transport.fetchOdds(),/transport unavailable/);
+ assert.deepEqual({reads,cancelled,released},{reads:8192,cancelled:1,released:1});
+});
+
+test("HTTP timeout reaches a cooperating fetch and stops after a single attempt", {timeout:1000}, async () => {
+ let calls=0, aborted=0, signal;
+ let timer;
+ const transport=makeOfflineFixedOriginOddsPapiTransport({
+  getApiKey:()=>KEY,
+  getRemainingMs:()=>25,
+  makeSignal(ms){
+   assert.equal(ms,25);
+   signal=AbortSignal.timeout(ms);
+   timer=setTimeout(()=>{},100);
+   return signal;
+  },
+  fetchImpl:(url,options)=>{
+   calls++;
+   assert.ok(options.signal instanceof AbortSignal);
+   return new Promise((resolve,reject)=>options.signal.addEventListener("abort",()=>{
+    aborted++;reject(Error("Synthetic HTTP abort"));
+   },{once:true}));
+  }
+ });
+ try { await assert.rejects(transport.fetchOdds(),/transport unavailable/); }
+ finally { clearTimeout(timer); }
+ assert.equal(calls,1);
+ assert.equal(aborted,1);
+ assert.equal(signal.aborted,true);
+});
+
+test("body timeout settles when read and cancel stall and releases the reader", {timeout:1000}, async () => {
+ const controller=new AbortController();
+ let reads=0,cancelled=0,released=0;
+ const timer=setTimeout(()=>controller.abort(),25);
+ const stillPending=()=>new Promise(()=>{});
+ const transport=makeOfflineFixedOriginOddsPapiTransport({
+  getApiKey:()=>KEY,makeSignal:()=>controller.signal,
+  fetchImpl:async()=>({
+   ok:true,body:{getReader:()=>({
+    read(){reads++;return stillPending();},
+    cancel(){cancelled++;return stillPending();},
+    releaseLock(){released++;}
+   })}
+  })
+ });
+ try { await assert.rejects(transport.fetchCatalogue(),/transport unavailable/); }
+ finally { clearTimeout(timer); }
+ assert.deepEqual({reads,cancelled,released},{reads:1,cancelled:1,released:1});
+});
+
+test("cooperating ReadableStream is unlocked after aborted body streaming", {timeout:1000}, async () => {
+ const controller=new AbortController();
+ let cancelled=0;
+ const body=new ReadableStream({cancel(){cancelled++;}});
+ const timer=setTimeout(()=>controller.abort(),25);
+ const transport=makeOfflineFixedOriginOddsPapiTransport({
+  getApiKey:()=>KEY,makeSignal:()=>controller.signal,
+  fetchImpl:async()=>new Response(body)
+ });
+ try { await assert.rejects(transport.fetchCatalogue(),/transport unavailable/); }
+ finally { clearTimeout(timer); }
+ assert.equal(cancelled,1);
+ assert.equal(body.locked,false);
+});
+
+test("a timeout that wins before HTTP headers cancels a late response when it arrives", {timeout:1000}, async () => {
+ const controller=new AbortController();
+ let deliver;
+ let cancelled=0;
+ let entered;
+ const started=new Promise(resolve=>{entered=resolve;});
+ const transport=makeOfflineFixedOriginOddsPapiTransport({
+  getApiKey:()=>KEY,makeSignal:()=>controller.signal,
+  fetchImpl:()=>new Promise(resolve=>{deliver=resolve;entered();})
+ });
+ const running=transport.fetchCatalogue();
+ const rejected=assert.rejects(running,/transport unavailable/);
+ await started;
+ controller.abort();
+ await rejected;
+ deliver({body:{cancel(){cancelled++;}}});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(cancelled,1);
+});
+
+test("expiration during request preparation stops the HTTP invocation", async () => {
+ let checks=0,calls=0;
+ const transport=makeOfflineFixedOriginOddsPapiTransport({
+  getApiKey:()=>KEY,
+  getRemainingMs:()=>++checks<4?1000:0,
+  fetchImpl:async()=>{calls++;return Response.json([]);}
+ });
+ await assert.rejects(transport.fetchCatalogue(),/transport unavailable/);
+ assert.equal(checks,4);
+ assert.equal(calls,0);
+});
+
+test("credential getter failures and invalid values are sanitized before HTTP", async () => {
+ for(const getApiKey of [
+  ()=>{throw Error(KEY);}, async()=>{throw Error(KEY);},
+  ()=>null, ()=>undefined, ()=>"A".repeat(257), ()=>"A\u007fB", ()=>"A\u0085B"
+ ]){
+  let calls=0;
+  const transport=makeOfflineFixedOriginOddsPapiTransport({
+   getApiKey,fetchImpl:async()=>{calls++;return Response.json([]);}
+  });
+  await assert.rejects(transport.fetchCatalogue(),error=>
+   error.message.includes("transport unavailable")&&!error.message.includes(KEY));
+  assert.equal(calls,0);
+ }
 });

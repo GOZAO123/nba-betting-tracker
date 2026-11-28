@@ -67,7 +67,7 @@ function fakeEnabled({blockQuota=false,failNetwork=false,failStore=false,
    },
    getFirestore:()=>{counts.db++;return db;},
    now:()=>NOW,
-   makeSignal:ms=>({deadline:ms}),
+   makeSignal:ms=>Object.assign(AbortSignal.timeout(ms),{deadline:ms}),
    waitBetweenRequests:async()=>{counts.cooldown++;},
    onFailure:()=>{},
    onEvidenceOutcome:signal=>counts.signals.push(signal)

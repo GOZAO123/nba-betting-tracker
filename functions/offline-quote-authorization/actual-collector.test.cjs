@@ -61,3 +61,178 @@ for(const [name,mutate] of [['disabled',x=>x.config.enabled=false],['wrong owner
 for(const [name,mutate,trace] of [['quota denial',x=>x.s.quotaFail=true,['claim','reserve']],['catalogue failure',x=>x.s.catFail=true,['claim','reserve','catalogue']],['odds failure',x=>x.s.oddsFail=true,['claim','reserve','catalogue','odds']],['substituted fixture',x=>x.odds.fixtureId='different',['claim','reserve','catalogue','odds']]])test(name,async()=>{const x=actual();mutate(x);assert.deepEqual(await x.run(),{status:'ATTEMPT_FAILED'});assert.deepEqual(x.trace,trace);assert.equal(x.privateDocs().length,0);assert.deepEqual(await x.run(),{status:'DENIED'});assert.deepEqual(x.trace,trace);assert.deepEqual(x.violations,[]);});
 for(const [name,flag,count] of [['fixture receipt commit failure','failTeam',0],['quote receipt commit failure','failQuote',1],['tampered linkage read','tamperLink',2]])test(name,async()=>{const x=actual();x.s[flag]=true;assert.deepEqual(await x.run(),{status:'UNLINKED'});assert.equal(x.privateDocs().length,count);assert.equal(x.trace.filter(t=>t==='odds').length,1);assert.deepEqual(await x.run(),{status:'DENIED'});assert.deepEqual(x.violations,[]);});
 test('successful collection replay cannot reserve or fetch again',async()=>{const x=actual();assert.equal((await x.run()).status,'LINKED_UNREVIEWED');const prior=[...x.trace];assert.equal((await x.run()).status,'DENIED');assert.deepEqual(x.trace,prior);assert.deepEqual(x.violations,[]);});
+
+const {makeOfflineFixedTransportCollection}=require('./fixed-transport-collection.cjs');
+const SYNTHETIC_KEY='SYNTHETIC_OFFLINE_FIXED_TRANSPORT_ONLY';
+const providerPaths=['/v4/markets','/v4/odds-by-tournaments'];
+
+function fixedTransport(){
+ const x=actual();
+ const effects={credentials:0,http:[]};
+ const options={...x.config,
+  getApiKey(){
+   assert.equal(x.s.docs.get(ap).claimedAtMs,NOW);
+   assert.ok(x.s.docs.get(BUDGET_PATH)?.reserved>=2,'quota must be committed before credential access');
+   effects.credentials++;
+   return SYNTHETIC_KEY;
+  },
+  async fetchImpl(target,settings){
+   const url=new URL(target);
+   const index=effects.http.length;
+   assert.equal(url.origin,'https://api.oddspapi.io');
+   assert.equal(url.pathname,providerPaths[index]);
+   assert.ok(url.searchParams.get('apiKey')===SYNTHETIC_KEY,'expected synthetic credential');
+   url.searchParams.delete('apiKey');
+   assert.deepEqual(Object.fromEntries(url.searchParams),index===0?{language:'en'}:
+    {tournamentIds:'132',bookmaker:'betano.pt',language:'en',verbosity:'3'});
+   assert.equal(settings.method,'GET');
+   assert.equal(settings.redirect,'error');
+   assert.equal(settings.cache,'no-store');
+   assert.equal(settings.credentials,'omit');
+   assert.deepEqual(settings.headers,{Accept:'application/json'});
+   assert.ok(settings.signal instanceof AbortSignal && !settings.signal.aborted);
+   assert.ok(x.s.docs.get(BUDGET_PATH)?.reserved>=2,'quota must be committed before HTTP');
+   effects.http.push(url.pathname);
+   if(index===0&&x.s.invalidCatalogue)return Response.json([]);
+   if(index===x.s.httpFailure)return new Response(null,{status:503});
+   return Response.json(index===0?catalog():[x.odds]);
+  }
+ };
+ return {...x,effects,options,run:()=>makeOfflineFixedTransportCollection(options)(x.s.request)};
+}
+
+test('fixed transport commits quota before credentials, calls exactly two endpoints and preserves evidence',async()=>{
+ const x=fixedTransport();
+ const run=makeOfflineFixedTransportCollection(x.options);
+ assert.deepEqual(x.effects,{credentials:0,http:[]});
+ assert.deepEqual(await run(x.s.request),{status:'LINKED_UNREVIEWED'});
+ assert.deepEqual(x.effects,{credentials:2,http:providerPaths});
+ assert.equal(x.s.docs.get(BUDGET_PATH).reserved,2);
+ const [fixturePath,quotePath]=x.s.writes.slice(-2);
+ assert.ok(TEAM.test(fixturePath)&&QUOTE.test(quotePath));
+ const stored=x.s.docs.get(quotePath).quote;
+ for(const [side,id] of [['Over','92001'],['Under','92002']]){
+  const original=x.odds.bookmakerOdds['betano.pt'].markets['91001'].outcomes[id].players['93001'];
+  assert.equal(stored.outcomes[side].price,original.price);
+  assert.equal(stored.outcomes[side].changedAt,original.changedAt);
+ }
+ for(const key of ['bookmakerVerified','espnPlayerVerified','captureAllowed'])assert.equal(stored[key],false);
+ assert.equal(JSON.stringify(x.privateDocs()).includes(SYNTHETIC_KEY),false);
+ assert.deepEqual(await run(x.s.request),{status:'DENIED'});
+ assert.deepEqual(x.effects,{credentials:2,http:providerPaths});
+});
+
+test('disabled fixed transport stays inert and enabled mode has no default fetch',async()=>{
+ const x=fixedTransport();
+ const disabled=makeOfflineFixedTransportCollection({
+  enabled:false,get getApiKey(){throw Error('disabled getter read');},
+  get fetchImpl(){throw Error('disabled fetch read');}
+ });
+ assert.deepEqual(await disabled(x.s.request),{status:'DENIED'});
+ assert.throws(()=>makeOfflineFixedTransportCollection({...x.options,fetchImpl:undefined}),
+  /Missing trusted provider transport dependencies/);
+ assert.deepEqual(x.effects,{credentials:0,http:[]});
+ assert.equal(x.s.docs.has(BUDGET_PATH),false);
+});
+
+for(const [label,mutate] of [
+ ['wrong owner',x=>x.s.request.auth.uid='other'],
+ ['unverified owner',x=>x.s.request.auth.token.email_verified=false],
+ ['expired permit',x=>x.s.clock=NOW+60000],
+ ['invalid permit',x=>x.s.docs.get(ap).scopeDigest='0'.repeat(64)],
+ ['browser transport overrides',x=>x.s.request.data={
+  origin:'https://example.invalid',path:'/unexpected',headers:{Authorization:'synthetic'},
+  apiKey:'BROWSER_SYNTHETIC',tournamentIds:'1'
+ }]
+]){
+ test('fixed transport denies '+label+' before quota, credential or HTTP',async()=>{
+  const x=fixedTransport();mutate(x);
+  assert.deepEqual(await x.run(),{status:'DENIED'});
+  assert.deepEqual(x.effects,{credentials:0,http:[]});
+  assert.equal(x.s.docs.has(BUDGET_PATH),false);
+ });
+}
+
+for(const [mode,committed] of [['claim-lost',0],['quota-lost',2],['quota-fabricated',2],['quota-exhausted',5]]){
+ test('fixed transport denies '+mode+' without credential or HTTP',async()=>{
+  const x=fixedTransport();
+  const db=x.options.db;
+  x.options.db={...db,async runTransaction(work,options){
+   const result=await db.runTransaction(work,options);
+   if((mode==='claim-lost'&&result?.claimedAtMs===NOW)||(mode==='quota-lost'&&options?.maxAttempts===5))
+    throw Error(SYNTHETIC_KEY);
+   if(mode==='quota-fabricated'&&options?.maxAttempts===5)return {...result};
+   return result;
+  }};
+  if(mode==='quota-exhausted')x.s.docs.set(BUDGET_PATH,{utcDay:iso(0).slice(0,10),reserved:5,limit:6});
+  assert.deepEqual(await x.run(),{status:mode==='claim-lost'?'DENIED':'ATTEMPT_FAILED'});
+  assert.equal(x.s.docs.get(ap).claimedAtMs,NOW);
+  assert.equal(x.s.docs.get(BUDGET_PATH)?.reserved??0,committed);
+  assert.deepEqual(x.effects,{credentials:0,http:[]});
+  assert.deepEqual(await x.run(),{status:'DENIED'});
+ });
+}
+
+for(const [mode,configure,count] of [
+ ['catalogue HTTP error',x=>x.s.httpFailure=0,1],
+ ['odds HTTP error',x=>x.s.httpFailure=1,2],
+ ['invalid catalogue',x=>x.s.invalidCatalogue=true,1],
+ ['substituted fixture',x=>x.odds.fixtureId='synthetic-substitute',2],
+ ['substituted player',x=>{
+  for(const row of Object.values(x.odds.bookmakerOdds['betano.pt'].markets['91001'].outcomes))
+   for(const player of Object.values(row.players))player.playerName='Different Player';
+ },2],
+ ['missing authorized line',x=>x.options.fetchImpl=async(target,options)=>{
+  const url=new URL(target);
+  x.effects.http.push(url.pathname);
+  return Response.json(url.pathname===providerPaths[0]?catalog().map(m=>({...m,handicap:99.5})):[x.odds]);
+ },2],
+ ['unavailable authorized family',x=>x.options.fetchImpl=async(target,options)=>{
+  const url=new URL(target);
+  x.effects.http.push(url.pathname);
+  return Response.json(url.pathname===providerPaths[0]?catalog().map(m=>({...m,marketName:'Over Under Player Assists (incl. overtime)'})):[x.odds]);
+ },2]
+]){
+ test('fixed transport refuses '+mode+' without evidence or refund',async()=>{
+  const x=fixedTransport();configure(x);
+  assert.deepEqual(await x.run(),{status:'ATTEMPT_FAILED'});
+  assert.deepEqual(x.effects,{credentials:count,http:providerPaths.slice(0,count)});
+  assert.equal(x.s.docs.get(BUDGET_PATH).reserved,2);
+  assert.deepEqual(x.privateDocs(),[]);
+  assert.deepEqual(await x.run(),{status:'DENIED'});
+ });
+}
+
+test('expiry during asynchronous credential lookup prevents HTTP execution',async()=>{
+ const x=fixedTransport();
+ const getter=x.options.getApiKey;
+ x.options.getApiKey=async()=>{
+  const credential=getter();
+  await Promise.resolve();
+  x.s.clock=NOW+60000;
+  return credential;
+ };
+ assert.deepEqual(await x.run(),{status:'ATTEMPT_FAILED'});
+ assert.deepEqual(x.effects,{credentials:1,http:[]});
+ assert.equal(x.s.docs.get(BUDGET_PATH).reserved,2);
+ assert.deepEqual(x.privateDocs(),[]);
+});
+
+test('expiry between the catalogue and odds requests prevents a second credential read',async()=>{
+ const x=fixedTransport();
+ x.options.waitBetweenRequests=async()=>{x.s.clock=NOW+60000;};
+ assert.deepEqual(await x.run(),{status:'ATTEMPT_FAILED'});
+ assert.deepEqual(x.effects,{credentials:1,http:[providerPaths[0]]});
+ assert.equal(x.s.docs.get(BUDGET_PATH).reserved,2);
+ assert.deepEqual(x.privateDocs(),[]);
+});
+
+test('concurrent same-permit calls produce a single pair of HTTP attempts',async()=>{
+ const x=fixedTransport();
+ const run=makeOfflineFixedTransportCollection(x.options);
+ const results=await Promise.all(Array.from({length:4},()=>run(x.s.request)));
+ assert.equal(results.filter(r=>r.status==='LINKED_UNREVIEWED').length,1);
+ assert.equal(results.filter(r=>r.status==='DENIED').length,3);
+ assert.deepEqual(x.effects,{credentials:2,http:providerPaths});
+ assert.equal(x.s.docs.get(BUDGET_PATH).reserved,2);
+});

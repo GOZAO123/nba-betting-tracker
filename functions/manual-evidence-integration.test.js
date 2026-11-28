@@ -85,7 +85,7 @@ function setup(config={}) {
       return fakeStreamResponse(isCatalogue ? (config.catalogue??CATALOGUE)
         : (config.odds??odds()),url);
     },
-    makeSignal:ms=>({syntheticAbortAfterMs:ms}),
+    makeSignal:ms=>Object.assign(AbortSignal.timeout(ms),{syntheticAbortAfterMs:ms}),
     waitBetweenRequests:async()=>{calls.cooldowns++;},
     onFailure:reason=>calls.failures.push(reason),
     onEvidenceOutcome:status=>calls.monitor.push(status)

@@ -12,7 +12,8 @@ const rehearsals = [
   'end-to-end-emulator-rehearsal-v2.cjs',
   'collector-failure-matrix.cjs',
   'firestore-rules-rehearsal.cjs',
-  'shared-budget-rehearsal.cjs'
+  'shared-budget-rehearsal.cjs',
+  'fixed-transport-rehearsal.cjs'
 ];
 
 for (const rehearsal of rehearsals) {
