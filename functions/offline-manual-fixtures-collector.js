@@ -20,7 +20,7 @@ const fail=(code,message)=>Object.assign(new Error(message),{code});
 
 function makeOfflineManualFixturesCollector({
   enabled=false,ownerUid,approvalId,getDb,reserve,
-  getApiKey,fetchImpl,now=Date.now,
+  getApiKey,fetchImpl,now=Date.now,checkCurrent,claimDispatch,elapsedNow,makeSignal,
   deliverPrivateReceipt=null
 }={}) {
   if(enabled!==true) {
@@ -116,7 +116,7 @@ function makeOfflineManualFixturesCollector({
     try {
       // Exactly one fixed-host GET, no retries; key resolved only now.
       payload=await makeOfflineFixedFixturesTransport({
-        getApiKey,fetchImpl,getRemainingMs:requireLive
+        getApiKey,fetchImpl,getRemainingMs:requireLive,checkCurrent,claimDispatch,elapsedNow,makeSignal
       }).fetchFixtures();
     } catch(_) {
       throw fail("unavailable","Fixture provider attempt failed.");

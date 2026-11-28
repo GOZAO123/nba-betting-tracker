@@ -53,7 +53,7 @@ function makeProtectedQuotaAttempt({quotaAuthority,attemptId,getFirestore,now=Da
   const service=pinned.get(quotaAuthority);
   if(!service||!attemptValid(attemptId)||typeof getFirestore!=="function"||typeof now!=="function")throw failed();
   const mirror=makeOfflineSharedBudgetReservation({getFirestore,now,mirrorIndependent:true});
-  let started=false,authorized=false,day,latest,expires=Infinity;
+  let started=false,authorized=false,day,latest,expires=Infinity,remainingDispatches=0;
   function requireCurrentClock(){
     const tick=now();
     if(instant(tick).slice(0,10)!==day||tick<latest||tick>=expires)throw failed();
@@ -88,6 +88,7 @@ function makeProtectedQuotaAttempt({quotaAuthority,attemptId,getFirestore,now=Da
     if(!isOfflineSharedBudgetReceipt(accounted,amount,day))throw failed();
     requireCurrentClock();
     authorized=true;
+    remainingDispatches=amount;
     return accounted;
   }
 
@@ -98,7 +99,12 @@ function makeProtectedQuotaAttempt({quotaAuthority,attemptId,getFirestore,now=Da
     if(current!==true)throw failed();
     return requireCurrentClock();
   }
-  return Object.freeze({reserve,checkDispatch});
+  function claimDispatch(){
+    if(!authorized||remainingDispatches===0)throw failed();
+    requireCurrentClock();
+    remainingDispatches--;
+  }
+  return Object.freeze({reserve,checkDispatch,claimDispatch,remainingMs:requireCurrentClock});
 }
 
 module.exports={BUDGET_ID,makeOfflineQuotaAuthority,hasOfflineQuotaAuthority,makeProtectedQuotaAttempt};

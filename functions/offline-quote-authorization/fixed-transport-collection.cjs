@@ -7,25 +7,18 @@ const {makeFixtureBoundCollection} = require('./fixture-bound-collection.cjs');
 // adapters explicitly, with no default fetch implementation.
 function makeOfflineFixedTransportCollection(config = {}) {
   if (config.enabled !== true) return makeFixtureBoundCollection();
-  const {getApiKey, fetchImpl, ...collection} = config;
+  const {getApiKey, fetchImpl, elapsedNow, makeSignal, ...collection} = config;
   if (typeof getApiKey !== 'function' || typeof fetchImpl !== 'function') {
     throw new TypeError('Missing trusted provider transport dependencies.');
   }
-  function transport(getRemainingMs, checkCurrent) {
-    return makeOfflineFixedOriginOddsPapiTransport({
-      getRemainingMs,
-      getApiKey:checkCurrent?async()=>{await checkCurrent();return getApiKey();}:getApiKey,
-      fetchImpl:checkCurrent?async(target,options)=>{
-        await checkCurrent();
-        if(options.signal?.aborted)throw Error('Request window closed');
-        return fetchImpl(target,options);
-      }:fetchImpl
-    });
+  function transport(getRemainingMs,checkCurrent,claimDispatch) {
+    return makeOfflineFixedOriginOddsPapiTransport({getApiKey,fetchImpl,elapsedNow,makeSignal,
+      getRemainingMs,checkCurrent,claimDispatch});
   }
   return makeFixtureBoundCollection({
     ...collection,
-    fetchCatalogue: (getRemainingMs,checkCurrent) => transport(getRemainingMs,checkCurrent).fetchCatalogue(),
-    fetchOdds: (getRemainingMs,checkCurrent) => transport(getRemainingMs,checkCurrent).fetchOdds()
+    fetchCatalogue: (...gates) => transport(...gates).fetchCatalogue(),
+    fetchOdds: (...gates) => transport(...gates).fetchOdds()
   });
 }
 

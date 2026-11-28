@@ -35,7 +35,7 @@ function makeOfflineSourceAcquisition(config={}) {
   });
   const {db,ownerUid,discoveryApprovalId,fixtureId,fixtureStartMs,now=Date.now,
     getApiKey,providerFetch,espnFetch,readApprovedBinding,readApprovedReview,mappingAuthority,durableCustody,signSource,recoveryFence,
-    quotaAuthority,requireProtectedQuota=false}=config;
+    quotaAuthority,requireProtectedQuota=false,elapsedNow,makeSignal}=config;
   const selected=mappingAuthority!==undefined;
   if(selected&&!hasTrustedMappingAuthority(mappingAuthority))
     throw new TypeError("Trusted mapping approval required.");
@@ -90,12 +90,9 @@ function makeOfflineSourceAcquisition(config={}) {
       await checkGeneration();
       return (protectedAttempt?.reserve??reserve)(...args);
     }:reserve,
-    getApiKey:checkProvider?async()=>{await requireProviderDispatch();return getApiKey();}:getApiKey,
-    fetchImpl:checkProvider?async(url,options)=>{
-      await requireProviderDispatch();
-      if(options.signal?.aborted)throw Error("Discovery window closed");
-      return providerFetch(url,options);
-    }:providerFetch,
+    getApiKey,fetchImpl:providerFetch,elapsedNow,makeSignal,
+    checkCurrent:checkProvider?requireProviderDispatch:undefined,
+    claimDispatch:protectedAttempt?.claimDispatch,
     deliverPrivateReceipt(receipt,digest){
       if(providerPin)return false;
       providerPin=pin(receipt,digest,PROVIDER_SOURCE);

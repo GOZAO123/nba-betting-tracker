@@ -25,7 +25,8 @@ const {rehearseFenced}=require('./recovery-fencing-rehearsal.cjs');
 const {makeOfflineQuotaAuthority}=require('../../offline-protected-quota');
 const {makeSimulatedQuotaAuthority}=require('../../offline-quota-rehearsal-fixture');
 const {rehearseProtectedQuota}=require('./quota-restoration-rehearsal.cjs');
-const quotaMode=process.argv[2]==='--quota-restoration';
+const unifiedMode=process.argv[2]==='--unified-transport';
+const quotaMode=process.argv[2]==='--quota-restoration'||unifiedMode;
 const fencedMode=process.argv[2]==='--recovery-fencing'||quotaMode;
 const durableMode=process.argv[2]==='--durable-custody'||fencedMode;
 const sameTipoff=process.argv[2]==='--same-tipoff'||durableMode;
@@ -490,7 +491,7 @@ async function main(){
   const good=await scenario();
   if(quotaMode){
    await rehearseProtectedQuota({good,db,row,owner,owned,budget,counter,say,now:NOW,sharedQuota,
-    setQuotaClock:tick=>{quotaClock=tick;},paths:{BINDING,SOURCE,ESPN,JOURNAL,PROVIDER_REG,ESPN_REG,TEAM_RECEIPT,QUOTE_RECEIPT}});
+    unifiedMode,setQuotaClock:tick=>{quotaClock=tick;},paths:{BINDING,SOURCE,ESPN,JOURNAL,PROVIDER_REG,ESPN_REG,TEAM_RECEIPT,QUOTE_RECEIPT}});
    return;
   }
   if(fencedMode){

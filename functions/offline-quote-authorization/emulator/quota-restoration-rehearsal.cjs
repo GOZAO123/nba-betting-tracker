@@ -4,6 +4,10 @@ const {readFileSync}=require('node:fs');
 const {runInThisContext}=require('node:vm');
 const {resolve}=require('node:path');
 const {makeFeasibilityRunner}=require('../../odds-feasibility');
+const {makeProtectedLegacyFeasibility}=require('../../offline-protected-legacy-feasibility');
+const {makeOfflineFixedOriginOddsPapiTransport}=require('../../manual-odds-fixed-transport');
+const {createServer}=require('node:http');
+const {once}=require('node:events');
 const {makeOfflineQuotaAuthority,makeProtectedQuotaAttempt}=require('../../offline-protected-quota');
 const {makeSimulatedQuotaAuthority}=require('../../offline-quota-rehearsal-fixture');
 const {PERMIT_ROOT}=require('../scope-bound-approval.cjs');
@@ -31,7 +35,7 @@ function legacyReservation(getFirestore,now){
  return bind(adapter,class extends Date{constructor(...args){super(...(args.length?args:[now()]));}},LegacyError);
 }
 
-async function rehearseProtectedQuota({good,db,row,owner,budget,counter,say,now,sharedQuota,setQuotaClock,paths}){
+async function rehearseProtectedQuota({good,db,row,owner,budget,counter,say,now,sharedQuota,setQuotaClock,paths,unifiedMode}){
  const {BINDING,SOURCE,ESPN,JOURNAL,PROVIDER_REG,ESPN_REG,TEAM_RECEIPT,QUOTE_RECEIPT}=paths;
  const day=new Date(now).toISOString().slice(0,10);
  const midnight=Date.parse(day+'T00:00:00.000Z')+86400000;
@@ -91,7 +95,19 @@ async function rehearseProtectedQuota({good,db,row,owner,budget,counter,say,now,
  await assert.rejects(attempt('legacy:skewed-worker',{clock:()=>now}).reserve(1));
  assert.equal(sharedQuota.snapshot().reserved,3);
  const legacyAttempt=attempt('legacy:feasibility:cool');
- const legacy=makeFeasibilityRunner({ownerUid:owner.auth.uid,reserve:legacyAttempt.reserve,now:()=>now+1000,
+ const legacy=unifiedMode?makeProtectedLegacyFeasibility({enabled:true,ownerUid:owner.auth.uid,
+  quotaAuthority:makeOfflineQuotaAuthority({authority:sharedQuota.authority}),getFirestore:()=>db,
+  readAttemptId:()=> 'cool',now:()=>now+1000,
+  getApiKey(){legacyCredentials++;return 'SYNTHETIC_LEGACY_ONLY';},
+  async fetchImpl(target,options){
+   const url=new URL(target);
+   assert.equal(url.origin,'https://api.oddspapi.io');
+   assert.equal(url.pathname,'/v4/odds-by-tournaments');
+   assert.equal(options.redirect,'error');
+   legacyHttp++;
+   return Response.json([good.quoteFixture]);
+  }
+ }):makeFeasibilityRunner({ownerUid:owner.auth.uid,reserve:legacyAttempt.reserve,now:()=>now+1000,
   async fetchOdds(){
    await legacyAttempt.checkDispatch();
    legacyCredentials++;
@@ -206,7 +222,47 @@ async function rehearseProtectedQuota({good,db,row,owner,budget,counter,say,now,
  setQuotaClock(midnight+86400000);
  await assert.rejects(firstTomorrow.checkDispatch());
  say('New UTC day retained identity replay protection, SDK retry did not repeat independent reservation, and outages burned confirmed slots');
- console.log('QUOTA_RESTORATION_EMULATOR_PASSED');
+ if(unifiedMode){
+  await rehearseLoopbackCancellation();
+  console.log('UNIFIED_TRANSPORT_EMULATOR_PASSED');
+ }else console.log('QUOTA_RESTORATION_EMULATOR_PASSED');
 }
 
 module.exports={rehearseProtectedQuota};
+
+async function rehearseLoopbackCancellation(){
+ // The synthetic adapter rewrites the exact approved test request to
+ // loopback. No provider hostname or credential reaches this listener.
+ const arrived=Promise.withResolvers(),closed=Promise.withResolvers();
+ const server=createServer((request,response)=>{
+  arrived.resolve(request.url);
+  response.once('close',()=>closed.resolve());
+ });
+ const controller=new AbortController();
+ const watchdog=AbortSignal.timeout(5000);
+ function waiting(promise){
+  return Promise.race([promise,once(watchdog,'abort').then(()=>{throw Error('Loopback cancellation deadline');})]);
+ }
+ try{
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const transport=makeOfflineFixedOriginOddsPapiTransport({
+   getApiKey:()=> 'SYNTHETIC_LOOPBACK_ONLY',checkCurrent:async()=>{},
+   makeSignal:()=>AbortSignal.any([controller.signal,watchdog]),
+   fetchImpl(target,options){
+    assert.equal(new URL(target).hostname,'api.oddspapi.io');
+    return fetch('http://127.0.0.1:'+server.address().port+'/cancel',options);
+   }
+  });
+  const rejected=assert.rejects(transport.fetchOdds());
+  assert.equal(await waiting(arrived.promise),'/cancel');
+  controller.abort();
+  await rejected;
+  await waiting(closed.promise);
+  console.log('PASS: Native AbortSignal closed the loopback request before response headers');
+ }finally{
+  controller.abort();
+  server.closeAllConnections();
+  await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));
+ }
+}

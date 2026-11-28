@@ -50,7 +50,7 @@ function makeFixtureBoundCollection({enabled=false,expectedFixtureId,scope,norma
    async function runTransport(fetch){
     if(recoveryFence===undefined&&!protectedAttempt)return fetch(requireLiveClaim);
     await requireDispatch();
-    return fetch(requireLiveClaim,requireDispatch);
+    return fetch(requireLiveClaim,requireDispatch,protectedAttempt?.claimDispatch);
    }
    const collector=makeOfflineLinkedQuoteCollector({enabled:true,ownerUid,db,now,trustedQuoteScope:pinned,readPrivateEvidence,waitBetweenRequests,
     async reserve(n){

@@ -19,7 +19,7 @@ function discard(start) {
   try { void Promise.resolve(start()).catch(() => {}); } catch (_) { /* best effort */ }
 }
 
-async function safeJsonStream(response, expectedUrl, limit, signal, strictResponse) {
+async function safeJsonStream(response, expectedUrl, limit, signal, strictResponse, checkDeadline) {
   let reader;
   let done = false;
   try {
@@ -27,6 +27,7 @@ async function safeJsonStream(response, expectedUrl, limit, signal, strictRespon
     // A rejected redirect must not be accepted even if the injected fetch
     // returns an apparently successful response at another URL.
     if (!response || response.ok !== true || response.redirected === true ||
+        (response.status!==undefined&&(!Number.isInteger(response.status)||response.status<200||response.status>=300)) ||
         (strictResponse ? response.redirected !== false || response.url !== expectedUrl :
           response.url !== undefined && response.url !== "" && response.url !== expectedUrl) ||
         !response.body || typeof response.body.getReader !== "function")
@@ -43,6 +44,7 @@ async function safeJsonStream(response, expectedUrl, limit, signal, strictRespon
     const decoder = new TextDecoder("utf-8", {fatal:true});
     let bytes = 0, chunks = 0, text = "";
     while (!done) {
+      checkDeadline();
       if (++chunks > MAX_CHUNKS) throw new Error("Provider response chunk limit.");
       const item = await untilAbort(signal, () => reader.read());
       if (!item || typeof item.done !== "boolean")
@@ -56,6 +58,7 @@ async function safeJsonStream(response, expectedUrl, limit, signal, strictRespon
       text += decoder.decode(value, {stream:true});
     }
     signal.throwIfAborted();
+    checkDeadline();
     text += decoder.decode();
     const parsed = JSON.parse(text);
     if (parsed === null || typeof parsed !== "object")
@@ -71,60 +74,85 @@ async function safeJsonStream(response, expectedUrl, limit, signal, strictRespon
 }
 
 function makeBoundedJsonRequest({
-  getApiKey,fetchImpl,makeSignal=ms=>AbortSignal.timeout(ms),getRemainingMs,timeoutMs,strictResponse=false
+  getApiKey,fetchImpl,makeSignal=ms=>AbortSignal.timeout(ms),getRemainingMs,timeoutMs,strictResponse=false,
+  elapsedNow=()=>performance.now(),validateTarget,claimDispatch,checkCurrent
 }={}) {
-  if ([fetchImpl,makeSignal].some(fn=>typeof fn!=="function") ||
+  if ([fetchImpl,makeSignal,elapsedNow].some(fn=>typeof fn!=="function") ||
+    [validateTarget,claimDispatch,checkCurrent].some(fn=>fn!==undefined&&typeof fn!=="function") ||
+    !Number.isSafeInteger(timeoutMs)||timeoutMs<=0||
     (getApiKey!==undefined&&typeof getApiKey!=="function") ||
     (getRemainingMs !== undefined && typeof getRemainingMs !== "function"))
     throw new TypeError("Missing trusted provider transport dependencies.");
 
-  function timeoutForWindow() {
-    if (getRemainingMs === undefined) return timeoutMs;
-    const remaining = getRemainingMs();
-    if (!Number.isSafeInteger(remaining) || remaining <= 0)
-    throw new Error("Provider request window closed.");
-    return Math.min(timeoutMs, remaining);
+  function timeoutForWindow(elapsed){
+    const remaining=getRemainingMs===undefined?elapsed:getRemainingMs();
+    if(!Number.isSafeInteger(remaining)||remaining<=0||!Number.isSafeInteger(elapsed)||elapsed<=0)
+      throw new Error("Provider request window closed.");
+    return Math.min(remaining,elapsed);
   }
 
   return async function request(url,limit) {
-    const initialSignal = makeSignal(timeoutForWindow());
+    const raw=typeof url==="string"?url:url.href;
+    if(validateTarget&&!validateTarget(raw))throw Error("Unapproved provider destination.");
+    const targetUrl=new URL(raw);
+    const started=elapsedNow();
+    let last=started;
+    function checkDeadline(){
+      const elapsed=elapsedNow();
+      if(!Number.isFinite(started)||!Number.isFinite(elapsed)||elapsed<last)
+        throw Error("Invalid elapsed transport clock.");
+      last=elapsed;
+      return timeoutForWindow(Math.ceil(timeoutMs-(elapsed-started)));
+    }
+    const controller=claimDispatch||checkCurrent?new AbortController():null;
+    const timer=makeSignal(timeoutForWindow(timeoutMs));
+    const initialSignal=controller&&timer instanceof AbortSignal?AbortSignal.any([timer,controller.signal]):timer;
     if (!(initialSignal instanceof AbortSignal))
       throw new Error("Invalid transport cancellation signal.");
     // Credential lookup is deferred until a permitted invocation and shares
     // the request's time budget.
-    if (getApiKey!==undefined) {
-      const key=await untilAbort(initialSignal,()=>{
-        timeoutForWindow();
-        return getApiKey();
-      });
-      if(typeof key!=="string"||!key||key.length>256||/[\u0000-\u001f\u007f-\u009f]/.test(key))
-        throw Error("Missing protected provider credential.");
-      url.searchParams.set("apiKey",key);
-    }
-    const target = url.toString();
-    // Keep the original timer and tighten it to the remaining authorization
-    // window in case the trusted wall clock advanced during preparation.
-    const signal = getRemainingMs === undefined ? initialSignal : AbortSignal.any([
-      initialSignal, AbortSignal.timeout(timeoutForWindow())
-    ]);
-    const options = Object.freeze({
-      method:"GET",redirect:"error",cache:"no-store",credentials:"omit",
-      headers:Object.freeze({Accept:"application/json"}),
-      signal
-    });
-    const response = await untilAbort(signal, async () => {
-      timeoutForWindow();
-      signal.throwIfAborted();
-      const incoming = await fetchImpl(target, options);
-      if (signal.aborted) {
-        discard(() => incoming?.body?.cancel());
+    try {
+      initialSignal.throwIfAborted();
+      checkDeadline();
+      if(claimDispatch)claimDispatch();
+      async function gated(signal,action){
+        if(checkCurrent)await checkCurrent();
+        checkDeadline();
         signal.throwIfAborted();
+        return action();
       }
-      return incoming;
-    });
-    const payload = await safeJsonStream(response, target, limit, signal, strictResponse);
-    timeoutForWindow();
-    return payload;
+      if (getApiKey!==undefined) {
+        const key=await untilAbort(initialSignal,()=>gated(initialSignal,getApiKey));
+        if(typeof key!=="string"||!key||key.length>256||/[\u0000-\u001f\u007f-\u009f]/.test(key))
+          throw Error("Missing protected provider credential.");
+        targetUrl.searchParams.set("apiKey",key);
+      }
+      const target = targetUrl.toString();
+      // Keep the original timer and tighten it to the remaining authorization
+      // window in case the trusted wall clock advanced during preparation.
+      const signal = getRemainingMs === undefined ? initialSignal : AbortSignal.any([
+        initialSignal, AbortSignal.timeout(checkDeadline())
+      ]);
+      const options = Object.freeze({
+        method:"GET",redirect:"error",cache:"no-store",credentials:"omit",
+        headers:Object.freeze({Accept:"application/json"}),
+        signal
+      });
+      const response = await untilAbort(signal, async () => {
+        const incoming=await gated(signal,()=>fetchImpl(target,options));
+        if (signal.aborted) {
+          discard(() => incoming?.body?.cancel());
+          signal.throwIfAborted();
+        }
+        return incoming;
+      });
+      const payload=await safeJsonStream(response,target,limit,signal,strictResponse,checkDeadline);
+      checkDeadline();
+      return payload;
+    }catch(error){
+      controller?.abort();
+      throw error;
+    }
   };
 }
 
