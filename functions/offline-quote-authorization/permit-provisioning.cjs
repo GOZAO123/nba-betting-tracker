@@ -4,16 +4,12 @@
 const {makeScopeBoundApprovalSchema,PERMIT_ROOT,isApprovalId}=require('./scope-bound-approval.cjs');
 const {checkedReviewDb,isReviewFixtureId,makeVerifiedReviewLoader}=require('./verified-review-loader.cjs');
 
-const INTENT_ROOT='_internal/oneQuoteCollection/issuanceIntents/';
+const {INTENT_ROOT,INTENT_FIELDS,custodyScope,readApprovedCustodyIntent,signEnvelope,issuanceBody}=require('./durable-custody.cjs');
 const DENIED=Object.freeze({status:'DENIED'});
 const ISSUED=Object.freeze({status:'ISSUED'});
 const DAY_MS=86400000;
 const MAX_LIFETIME_MS=900000;
 const LAST_SUPPORTED_MS=Date.parse('9999-12-31T23:59:59.999Z');
-const INTENT_FIELDS=[
- 'schemaVersion','intentId','fixtureId','scope','reviewRevision','reviewEventDigest',
- 'sourcePacketDigest','approvedAtMs','intentExpiresAtMs','maxPermitLifetimeMs'
-];
 const SCOPE_FIELDS=['participant1Id','participant2Id','startTime','playerName','family','line'];
 const isTime=value=>Number.isSafeInteger(value)&&value>=0&&value<=LAST_SUPPORTED_MS;
 const isDigest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -42,12 +38,15 @@ function snapshotIntent(value,normalize){
 function makeScopeBoundPermitProvisioner(config={}){
  if(config.enabled!==true)return async()=>DENIED;
  const {ownerUid,db,readApprovedIntent,normalizeOfflineQuoteScope,
-  makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,now=Date.now}=config;
+  makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,signIssuance,now=Date.now}=config;
  if(typeof ownerUid!=='string'||!ownerUid||typeof readApprovedIntent!=='function'||typeof now!=='function')
   throw new TypeError('Trusted operator and owner configuration required');
+ const durable=durableCustody!==undefined;
+ if((durable&&(custodyScope(durableCustody)===null||mappingAuthority===undefined||typeof signIssuance!=='function'))||
+    (!durable&&signIssuance!==undefined))throw TypeError('Trusted durable issuer and mapping required');
  const checkedDb=checkedReviewDb(db);
- const schema=makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope);
- const loadReview=makeVerifiedReviewLoader({db:checkedDb,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority});
+ const schema=makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope,durable?2:1);
+ const loadReview=makeVerifiedReviewLoader({db:checkedDb,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody});
 
  let lastObserved=-1;
  function readClock(){
@@ -70,7 +69,9 @@ function makeScopeBoundPermitProvisioner(config={}){
 
    // Trusted operator supplies all fields and a stable ID. No browser data or
    // identity object is forwarded to the operator boundary.
-   const intent=snapshotIntent(await readApprovedIntent(),normalizeOfflineQuoteScope);
+   const approved=await readApprovedIntent();
+   const approval=durable?structuredClone(approved):null;
+   const intent=snapshotIntent(durable?readApprovedCustodyIntent(durableCustody,approval):approved,normalizeOfflineQuoteScope);
    if(!intent)return DENIED;
    function intentIsCurrent(at){
     return intent.approvedAtMs<=at&&at<intent.intentExpiresAtMs;
@@ -102,10 +103,13 @@ function makeScopeBoundPermitProvisioner(config={}){
     );
     const permit=schema.create(intent.scope,review,issuedAtMs,expiresAtMs);
     if(!permit)return null;
-    tx.create(permitRef,permit);
-    tx.create(historyRef,Object.freeze({
+    const historyRecord=durable?signEnvelope(durableCustody,'PERMIT_ISSUANCE',
+     issuanceBody(intent.intentId,permit,approval),signIssuance):{
      schemaVersion:1,scopeDigest:permit.scopeDigest,issuedAtMs,expiresAtMs
-    }));
+    };
+    if(!historyRecord||(durable&&tick()>=expiresAtMs))return null;
+    tx.create(permitRef,permit);
+    tx.create(historyRef,historyRecord);
     prepared=permit;
     return permit;
    });

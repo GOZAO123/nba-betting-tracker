@@ -16,7 +16,8 @@ const rehearsals = [
   'fixed-transport-rehearsal.cjs',
   'permit-provisioning-rehearsal.cjs',
   'source-lifecycle-rehearsal.cjs',
-  ['source-lifecycle-rehearsal.cjs','--same-tipoff']
+  ['source-lifecycle-rehearsal.cjs','--same-tipoff'],
+  ['source-lifecycle-rehearsal.cjs','--durable-custody']
 ];
 
 for (const rehearsal of rehearsals) {

@@ -3,7 +3,7 @@
 const {makeFixtureBoundAuthorization}=require('./fixture-bound-authorization.cjs');
 const {makeOfflineSharedBudgetReservation,isOfflineSharedBudgetReceipt}=require('../offline-identity-quota-firestore-reserve.js');
 const fields=['participant1Id','participant2Id','startTime','playerName','family','line'];
-function makeFixtureBoundCollection({enabled=false,expectedFixtureId,scope,normalizeOfflineQuoteScope,resolveOfflineQuoteSelection,makeOfflineLinkedQuoteCollector,db,ownerUid,approvalId,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,now=Date.now,fetchCatalogue,fetchOdds,readPrivateEvidence,waitBetweenRequests=async()=>{}}={}){
+function makeFixtureBoundCollection({enabled=false,expectedFixtureId,scope,normalizeOfflineQuoteScope,resolveOfflineQuoteSelection,makeOfflineLinkedQuoteCollector,db,ownerUid,approvalId,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,now=Date.now,fetchCatalogue,fetchOdds,readPrivateEvidence,waitBetweenRequests=async()=>{}}={}){
  const denied=()=>Object.freeze({status:'DENIED'});
  if(enabled!==true)return async()=>denied();
  if(!scope||Object.getPrototypeOf(scope)!==Object.prototype||Reflect.ownKeys(scope).length!==fields.length||!fields.every(k=>Object.hasOwn(scope,k)&&Object.hasOwn(Object.getOwnPropertyDescriptor(scope,k),'value')&&['string','number'].includes(typeof scope[k])))throw TypeError('Invalid scope');
@@ -11,7 +11,7 @@ function makeFixtureBoundCollection({enabled=false,expectedFixtureId,scope,norma
  if([normalizeOfflineQuoteScope,resolveOfflineQuoteSelection,makeOfflineLinkedQuoteCollector,fetchCatalogue,fetchOdds,readPrivateEvidence,waitBetweenRequests].some(f=>typeof f!=='function'))throw TypeError('Trusted dependencies required');
  const normalized=normalizeOfflineQuoteScope(pinned);
  if(!normalized)throw TypeError('Invalid scope');
- const authorize=makeFixtureBoundAuthorization({enabled:true,expectedFixtureId,scope:pinned,normalizeOfflineQuoteScope,db,ownerUid,approvalId,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,now,includeClaimWindow:true});
+ const authorize=makeFixtureBoundAuthorization({enabled:true,expectedFixtureId,scope:pinned,normalizeOfflineQuoteScope,db,ownerUid,approvalId,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,now,includeClaimWindow:true});
  const reserve=makeOfflineSharedBudgetReservation({getFirestore:()=>db,now});
  return async request=>{
   const claim=await authorize(request);

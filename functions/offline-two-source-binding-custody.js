@@ -13,7 +13,8 @@ const {sanitizeOfflineEspnScoreboard,digestOfflineEspnScoreboard}=
 const {makeOfflineFixtureEspnReviewPacket}=
   require("./offline-fixture-espn-review-packet");
 
-const {loadSelectedEvidence}=require("./offline-selected-event-evidence");
+const {loadSelectedEvidence,sourceProvenanceBody}=require("./offline-selected-event-evidence");
+const {signEnvelope}=require("./offline-quote-authorization/durable-custody.cjs");
 
 const ROOT="_internal/teamReview/sourceBindings/";
 const PROVIDER_ROOT="_internal/teamEvidence/fixtureTeamSnapshots/";
@@ -34,7 +35,7 @@ const validTime=x=>typeof x==="string"&&UTC.test(x)&&
 const status=x=>Object.freeze({status:x});
 
 function makeOfflineTwoSourceBindingCustody({
-  db,authorizeBinding,attestSourceOrigins,now=Date.now,mappingAuthority
+  db,authorizeBinding,attestSourceOrigins,now=Date.now,mappingAuthority,durableCustody,signSource
 }={}){
   if(typeof db?.doc!=="function"||
      typeof db?.runTransaction!=="function"||
@@ -128,8 +129,9 @@ function makeOfflineTwoSourceBindingCustody({
           },
           now:clock
         };
+        if(durableCustody!==undefined&&mappingAuthority===undefined)return "SOURCE_UNAVAILABLE";
         const packet=mappingAuthority===undefined?makeOfflineFixtureEspnReviewPacket(input):
-          await loadSelectedEvidence({db,tx,authority:mappingAuthority,input});
+          await loadSelectedEvidence({db,tx,authority:mappingAuthority,input,durableCustody});
         if(!packet)return "SOURCE_UNAVAILABLE";
         // The verifier MUST independently attest that these particular
         // frozen source digests came from protected trusted captures.
@@ -151,11 +153,7 @@ function makeOfflineTwoSourceBindingCustody({
             return "SOURCE_UNAVAILABLE";
         }catch(_){return "SOURCE_UNAVAILABLE";}
 
-        const finished=checkedClock();
-        if(finished-Date.parse(p.capturedAt)>1800000||finished-Date.parse(e.capturedAt)>1800000||
-           Date.parse(packet.provider.startTime)<=finished+300000||
-           finished>=(packet.selection?.inventoryExpiresAtMs??Infinity))return "SOURCE_UNAVAILABLE";
-        tx.create(refs[0],{
+        const binding={
           schemaVersion:packet.schemaVersion,
           fixtureId:proposal.fixtureId,
           providerReference:p.reference,
@@ -163,8 +161,17 @@ function makeOfflineTwoSourceBindingCustody({
           providerDigest:packet.provider.snapshotDigest,
           espnDigest:packet.espn.digest,
           packetDigest:packet.packetDigest,
-          ...(packet.selection?{selection:packet.selection}:{})
-        });
+          ...(packet.selection?{selection:packet.selection}:{}),
+          ...(packet.schemaVersion===3?{custodyScopeId:packet.custodyScopeId}:{})
+        };
+        const provenance=durableCustody===undefined?null:signEnvelope(durableCustody,"SOURCE_BINDING",
+          sourceProvenanceBody(binding,packet,p.receivedAt),signSource);
+        if(durableCustody!==undefined&&!provenance)return "SOURCE_UNAVAILABLE";
+        const finished=checkedClock();
+        if(finished-Date.parse(p.capturedAt)>1800000||finished-Date.parse(e.capturedAt)>1800000||
+           Date.parse(packet.provider.startTime)<=finished+300000||
+           finished>=(packet.selection?.inventoryExpiresAtMs??Infinity))return "SOURCE_UNAVAILABLE";
+        tx.create(refs[0],{...binding,...(provenance?{provenance}:{})});
         prepared=status("STORED");
         return prepared;
       },{maxAttempts:5});

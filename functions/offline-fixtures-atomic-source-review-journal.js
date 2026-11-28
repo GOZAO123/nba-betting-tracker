@@ -12,7 +12,7 @@ const {makeOfflineGlobalIdGuard}=
 const {makeOfflineFixtureEspnReviewPacket}=
   require("./offline-fixture-espn-review-packet");
 
-const {loadSelectedEvidence,bindingMatchesPacket}=require("./offline-selected-event-evidence");
+const {loadSelectedEvidence,bindingMatchesProvenance,sourceBindingVersion}=require("./offline-selected-event-evidence");
 
 const BINDINGS="_internal/teamReview/sourceBindings/";
 const PROVIDERS="_internal/teamEvidence/fixtureTeamSnapshots/";
@@ -33,9 +33,12 @@ const pathRef=(db,path)=>{
   return ref;
 };
 
-function validateBinding(row,fixtureId,selected) {
-  return exact(row,selected?[...BIND_KEYS,"selection"]:BIND_KEYS) &&
-    row.schemaVersion===(selected?2:1) && row.fixtureId===fixtureId &&
+function validateBinding(row,fixtureId,version) {
+  const keys=[...BIND_KEYS];
+  if(version>=2)keys.push("selection");
+  if(version===3)keys.push("custodyScopeId","provenance");
+  return exact(row,keys) &&
+    row.schemaVersion===version && row.fixtureId===fixtureId &&
     typeof row.providerReference==="string" &&
     PROVIDER_REF.test(row.providerReference) &&
     typeof row.espnReference==="string" &&
@@ -78,11 +81,12 @@ function checkSourcePairing(pairs,packet) {
 // Source binding references must be created by a separate authenticated
 // backend custody operation, never by the browser. This wrapper does not
 // provision any of those docs or import any Firebase SDK.
-function makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority,now=Date.now}={}) {
+function makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority,durableCustody,now=Date.now}={}) {
   if(typeof db?.doc!=="function" ||
      typeof db?.runTransaction!=="function" ||
      typeof db?.getAll!=="function")
     throw new TypeError("Trusted Admin Firestore dependencies required.");
+  const version=sourceBindingVersion(mappingAuthority,durableCustody);
   const idGuard=makeOfflineGlobalIdGuard(db);
   const sourceGuard=async ({tx,fixtureId,event,previousEvent})=>{
     if(typeof fixtureId!=="string" || !FIXTURE.test(fixtureId) ||
@@ -96,7 +100,7 @@ function makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority
     const bindingSnap=await tx.get(bindingRef);
     if(!bindingSnap?.exists)return false;
     const binding=bindingSnap.data();
-    if(!validateBinding(binding,fixtureId,mappingAuthority!==undefined) ||
+    if(!validateBinding(binding,fixtureId,version) ||
        binding.packetDigest!==event.packetDigest)return false;
 
     const providerRef=pathRef(db,PROVIDERS+binding.providerReference);
@@ -105,9 +109,8 @@ function makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority
       tx.get(providerRef),tx.get(espnRef)
     ]);
     if(!pSnap?.exists||!eSnap?.exists)return false;
-    const providerReceipt=validateProvider(
-      pSnap.data(),binding.providerReference
-    );
+    const providerSource=pSnap.data();
+    const providerReceipt=validateProvider(providerSource,binding.providerReference);
     const espnSource=eSnap.data();
     if(!providerReceipt ||
        !validateEspn(espnSource,binding.espnReference))return false;
@@ -126,7 +129,7 @@ function makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority
     };
     const pairs=event.action==="REVOKE"?previousEvent?.pairs:event.pairs;
     const packet=mappingAuthority===undefined?makeOfflineFixtureEspnReviewPacket(input):
-      await loadSelectedEvidence({db,tx,authority:mappingAuthority,input,pairs});
+      await loadSelectedEvidence({db,tx,authority:mappingAuthority,input,pairs,durableCustody});
     if(packet?.selection){
       const finished=now();
       if(!Number.isSafeInteger(finished)||finished<tick||
@@ -135,7 +138,7 @@ function makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority
          finished-Date.parse(packet.espn.capturedAt)>1800000||
          finished>=Date.parse(packet.provider.startTime)-300000)return false;
     }
-    return bindingMatchesPacket(binding,packet) &&
+    return bindingMatchesProvenance(binding,packet,providerSource.receivedAt,durableCustody) &&
       packet.packetDigest===event.packetDigest &&
       (event.action==="APPROVE" ?
         checkSourcePairing(event.pairs,packet) :

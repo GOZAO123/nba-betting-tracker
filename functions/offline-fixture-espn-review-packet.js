@@ -34,7 +34,7 @@ const freeze=o=>Object.freeze(o);
 // loader and independent fixed-host ESPN transport in future wiring.
 // Even valid hashes cannot authenticate a browser-supplied receipt or ESPN
 // payload. This helper deliberately returns NO D4 authorization object.
-function makeOfflineFixtureEspnReviewPacket(input, mapping) {
+function makeOfflineFixtureEspnReviewPacket(input, mapping, custodyScopeId=null) {
   try {
     if(!exact(input,["fixtureId","providerReceipt","espnScoreboard",
       "espnMetadata","now"]) ||
@@ -135,12 +135,15 @@ function makeOfflineFixtureEspnReviewPacket(input, mapping) {
       home:freeze({teamId:espn.homeTeamId,displayName:homeName}),
       away:freeze({teamId:espn.awayTeamId,displayName:awayName})
     });
+    if(custodyScopeId!==null&&(!selection||typeof custodyScopeId!=="string"||
+       !/^[A-Za-z0-9_-]{1,80}$/.test(custodyScopeId)))return null;
     const base={
-      schemaVersion:selection?2:1,
+      schemaVersion:custodyScopeId!==null?3:selection?2:1,
       status:"EVIDENCE_READY_FOR_MANUAL_REVIEW",
       reviewRequired:true,
       provider,espn:espnRecord,
       ...(selection?{selection}:{}),
+      ...(custodyScopeId!==null?{custodyScopeId}:{}),
       reviewedPairs:null,
       approved:false
     };

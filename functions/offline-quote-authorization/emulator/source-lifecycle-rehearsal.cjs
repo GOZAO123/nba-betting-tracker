@@ -1,11 +1,13 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {randomUUID}=require('node:crypto');
-const {PROJECT,AUTH,assertDemoEnvironment,assertEmulatorsRunning}=require('./environment.cjs');
+const {randomUUID,generateKeyPairSync,createPublicKey,sign}=require('node:crypto');
+const {PROJECT,AUTH,FIRESTORE,assertDemoEnvironment,assertEmulatorsRunning}=require('./environment.cjs');
 assertDemoEnvironment();
 const {makeOfflineSourceAcquisition}=require('../../offline-source-acquisition');
 const {makeScopeBoundPermitProvisioner,INTENT_ROOT}=require('../permit-provisioning.cjs');
-const {PERMIT_ROOT}=require('../scope-bound-approval.cjs');
+const {PERMIT_ROOT,makeScopeBoundApprovalSchema}=require('../scope-bound-approval.cjs');
+const {makeFixtureBoundAuthorization}=require('../fixture-bound-authorization.cjs');
+const {makeOfflineCustodyVerifier,signEnvelope,approvalBody,readEnvelope}=require('../durable-custody.cjs');
 const {makeOfflineFixedTransportCollection}=require('../fixed-transport-collection.cjs');
 const {makeOfflineLinkedQuoteCollector}=require('../../offline-one-quote-approval');
 const {normalizeOfflineQuoteScope,resolveOfflineQuoteSelection}=require('../../provider-player-quote-snapshot');
@@ -17,7 +19,8 @@ const {fixture,catalog}=require('../../one-quote-rehearsal-fixtures');
 
 const {mappingFixture}=require('../../offline-mapping-rehearsal-fixtures.cjs');
 const {readTrustedMapping,retireTrustedMapping}=require('../../offline-trusted-mapping-inventory');
-const sameTipoff=process.argv[2]==='--same-tipoff';
+const durableMode=process.argv[2]==='--durable-custody';
+const sameTipoff=process.argv[2]==='--same-tipoff'||durableMode;
 const NOW=Date.parse('2026-11-23T16:00:00.000Z');
 const START=NOW+10800000;
 const iso=ms=>new Date(ms).toISOString();
@@ -43,6 +46,168 @@ function scoreboardEvent(eventId='401987654',start=START,ids=['13','14']){
   ]}]};
 }
 
+
+async function rehearseDurable({good,db,row,owner,idToken,owned,say}){
+ const packet=await good.acquire();
+ assert.equal(packet.schemaVersion,3);
+ assert.equal(good.espnPayload.events[0].date,good.espnPayload.events[1].date);
+ const bindingPath=BINDING+good.fixtureId;
+ const providerPath=SOURCE+packet.provider.reference,espnPath=ESPN+packet.espn.reference;
+ const provider=await row(providerPath),espn=await row(espnPath);
+ const mutated=structuredClone(espn);
+ mutated.scoreboard.events[1].competitions[0].competitors[0].team.displayName='Synthetic Tampered Team';
+ await db.doc(espnPath).set(mutated);
+ assert.equal((await good.service.bindSources(owner)).status,'SOURCE_UNAVAILABLE');
+ assert.equal(await row(bindingPath),undefined);
+ await db.doc(espnPath).set(espn);
+ const binds=await Promise.all([good.service.bindSources(owner),good.service.bindSources(owner)]);
+ assert.deepEqual(binds.map(result=>result.status).sort(),['REPLAY_BLOCKED','STORED']);
+ const binding=await row(bindingPath);
+ assert.equal(binding.schemaVersion,3);
+ assert.equal(binding.packetDigest,packet.packetDigest);
+ assert.ok(readEnvelope(good.restoreVerifier(),'SOURCE_BINDING',binding.provenance));
+ assert.deepEqual(espn.scoreboard,sanitizeScoreboard(good.espnPayload));
+
+ good.advance(1000);
+ good.setReview(packet);
+ const forgedBinding={...binding,provenance:{...binding.provenance,signature:'A'.repeat(86)}};
+ await db.doc(bindingPath).set(forgedBinding);
+ assert.notEqual((await good.service.reviewSources(owner)).status,'APPROVED');
+ assert.equal(await row(JOURNAL+good.fixtureId),undefined);
+ await db.doc(bindingPath).set(binding);
+ assert.deepEqual(await good.service.reviewSources(owner),{status:'APPROVED',revision:1});
+ const review=await row(JOURNAL+good.fixtureId+'/events/000001');
+ const intent=good.quoteApproval(review,packet);
+ const missingId=good.quoteApproval(review,packet);
+ const denied={status:'DENIED'};
+ assert.deepEqual(await good.provision(missingId,{readApprovedIntent:async()=>missingId}),denied);
+ const tamperedApproval=good.signedApproval(missingId);
+ tamperedApproval.body.intent={...missingId,scope:{...missingId.scope,line:21.5}};
+ assert.deepEqual(await good.provision(missingId,{readApprovedIntent:async()=>tamperedApproval}),denied);
+ good.abortNextIssuance();
+ assert.deepEqual(await good.provision(missingId),denied);
+ assert.equal(await row(PERMIT_ROOT+missingId.intentId),undefined);
+ assert.equal(await row(INTENT_ROOT+missingId.intentId),undefined);
+ const issued=await Promise.all([good.provision(intent),good.provision(intent)]);
+ assert.deepEqual(issued.map(result=>result.status).sort(),['DENIED','ISSUED']);
+ const retireIntent=good.quoteApproval(review,packet);
+ assert.deepEqual(await good.provision(retireIntent),{status:'ISSUED'});
+ const permitPath=PERMIT_ROOT+intent.intentId,historyPath=INTENT_ROOT+intent.intentId;
+ const permit=await row(permitPath),history=await row(historyPath);
+ assert.equal(permit.schemaVersion,2);
+ const issuance=readEnvelope(good.restoreVerifier(),'PERMIT_ISSUANCE',history);
+ assert.deepEqual(issuance.permit,permit);
+ assert.deepEqual(issuance.approval.body.intent,intent);
+
+ good.restart();
+ assert.equal(good.service,null);
+ say('Signed binding, operator intent and atomic issuance persisted and verified with freshly pinned public keys');
+ async function denyCollection(overrides={},request=owner,decision=intent){
+  assert.deepEqual(await good.collect(decision,overrides,request),denied);
+  assert.equal((await row(permitPath)).claimedAtMs,null);
+  await good.assertEffects(['fixture','espn'],1,1);
+ }
+
+ for(const overrides of [
+  {durableCustody:undefined},{durableCustody:{}},{mappingAuthority:undefined},
+  {durableCustody:good.restoreVerifier('synthetic-other-scope')},
+  {expectedFixtureId:'synthetic-different-fixture'},
+  {scope:{...intent.scope,line:21.5}}
+ ])await denyCollection(overrides);
+ await denyCollection({}, {...owner,data:{schemaVersion:1}});
+ await denyCollection({}, {...owner,data:{custodyScopeId:'fake'}});
+ await db.doc(bindingPath).set(forgedBinding);
+ await denyCollection();
+ const {provenance,custodyScopeId,...downlevel}=binding;
+ await db.doc(bindingPath).set({...downlevel,schemaVersion:2});
+ const legacyPermit=makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope).create(intent.scope,{
+  fixtureId:intent.fixtureId,reviewRevision:intent.reviewRevision,reviewEventDigest:intent.reviewEventDigest,
+  sourcePacketDigest:intent.sourcePacketDigest,participant1Id:intent.scope.participant1Id,
+  participant2Id:intent.scope.participant2Id,startTime:START,validUntilMs:permit.expiresAtMs
+ },permit.issuedAtMs,permit.expiresAtMs);
+ assert.ok(legacyPermit);
+ await db.doc(permitPath).set(legacyPermit);
+ await denyCollection({durableCustody:undefined});
+ await denyCollection();
+ await db.doc(permitPath).set(permit);
+ await db.doc(bindingPath).delete();
+ await denyCollection();
+ await db.doc(bindingPath).set(binding);
+
+ await db.doc(espnPath).set(mutated);
+ await denyCollection();
+ await db.doc(espnPath).set(espn);
+ await db.doc(providerPath).set({...provider,receivedAt:iso(NOW+1)});
+ await denyCollection();
+ await db.doc(providerPath).set(provider);
+
+ await db.doc(historyPath).delete();
+ await denyCollection();
+ await db.doc(historyPath).set(await row(INTENT_ROOT+retireIntent.intentId));
+ await denyCollection();
+ await db.doc(historyPath).set(history);
+
+ const forgedId='e'.repeat(32);
+ await db.doc(PERMIT_ROOT+forgedId).create(permit);owned.add(PERMIT_ROOT+forgedId);
+ await denyCollection({},owner,{...intent,intentId:forgedId});
+ assert.equal((await row(PERMIT_ROOT+forgedId)).claimedAtMs,null);
+
+ for(const path of [bindingPath,historyPath]){
+  const url='http://'+FIRESTORE+'/v1/projects/'+PROJECT+'/databases/(default)/documents/'+path;
+  for(const method of ['GET','PATCH','DELETE']){
+   const response=await fetch(url,{method,headers:{Authorization:'Bearer '+idToken,'Content-Type':'application/json'},
+    ...(method==='PATCH'?{body:JSON.stringify({fields:{marker:{stringValue:'synthetic-browser'}}})}:{}),
+    redirect:'error',signal:AbortSignal.timeout(10000)});
+   assert.equal(response.status,403);
+  }
+ }
+ good.retryClaimWithChange(()=>db.doc(historyPath).delete());
+ await denyCollection();
+ assert.equal(good.didRetry(),true);
+ await db.doc(historyPath).set(history);
+ say('Missing, forged, downgraded or substituted custody records left permits unclaimed without quota, credentials or HTTP');
+
+ const collected=await Promise.all([good.collect(intent),good.collect(intent)]);
+ assert.deepEqual(collected.map(result=>result.status).sort(),['DENIED','LINKED_UNREVIEWED']);
+ await good.assertEffects(['fixture','espn','catalogue','odds'],3,3);
+ assert.deepEqual(await good.collect(intent),denied);
+ assert.deepEqual(await row(historyPath),history);
+ assert.deepEqual(await row(bindingPath),binding);
+ assert.deepEqual(await row(providerPath),provider);
+ assert.deepEqual(await row(espnPath),espn);
+ const receiptPaths=[...good.created].filter(path=>path.startsWith(TEAM_RECEIPT)||path.startsWith(QUOTE_RECEIPT));
+ assert.equal(receiptPaths.length,2);
+ const quote=(await row(receiptPaths.find(path=>path.startsWith(QUOTE_RECEIPT)))).quote;
+ for(const [side,outcomeId] of [['Over','92001'],['Under','92002']]){
+  const original=good.quoteFixture.bookmakerOdds['betano.pt'].markets['91001'].outcomes[outcomeId].players['93001'];
+  assert.equal(quote.outcomes[side].price,original.price);
+  assert.equal(quote.outcomes[side].changedAt,original.changedAt);
+ }
+ for(const flag of ['bookmakerVerified','espnPlayerVerified','captureAllowed'])assert.equal(quote[flag],false);
+ say('Durable restart returned LINKED_UNREVIEWED with 3/6 budget, four injected HTTP attempts and immutable private receipts');
+
+ // This isolation-only raw Admin restoration models a consistent backup
+ // rollback. Use the authorization gate directly so no transport can run.
+ await db.doc(permitPath).set(permit);
+ assert.equal((await good.authorizeOnly(intent)).status,'CLAIMED');
+ console.log('LIMITATION: Consistent Admin restoration made a claimed permit usable at the claim gate');
+
+ const next=mappingFixture(good.fixtureId,NOW,{scopeId:good.mapping.row.scopeId,revision:2,
+  expectedFixtureIds:good.mapping.row.fixtureIds});
+ await db.doc(next.revisionPath).create(next.row);owned.add(next.revisionPath);
+ assert.equal(await retireTrustedMapping({db,authority:good.mapping.authorityFor(),
+  replacement:next.authority,now:()=>NOW+1000}),true);
+ owned.add(good.mapping.retiredPath);
+ assert.deepEqual(await good.collect(retireIntent),denied);
+ assert.deepEqual(await good.collect(retireIntent,{mappingAuthority:next.authority}),denied);
+ await db.doc(good.mapping.headPath).set(good.mapping.head);
+ assert.deepEqual(await good.collect(retireIntent),denied);
+ assert.equal((await row(PERMIT_ROOT+retireIntent.intentId)).claimedAtMs,null);
+ await good.assertEffects(['fixture','espn','catalogue','odds'],3,3);
+ say('Retired mapping denied a different unclaimed permit before and after head restoration');
+ console.log('DURABLE_CUSTODY_EMULATOR_PASSED');
+}
+
 async function main(){
  await assertEmulatorsRunning();
  const {initializeApp,deleteApp}=require('firebase-admin/app');
@@ -64,7 +229,8 @@ async function main(){
    headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password,returnSecureToken:true})
   });
   assert.equal(login.ok,true);
-  const decoded=await auth.verifyIdToken((await login.json()).idToken);
+  const {idToken}=await login.json();
+  const decoded=await auth.verifyIdToken(idToken);
   assert.equal(decoded.uid,uid);assert.equal(decoded.aud,PROJECT);assert.equal(decoded.email_verified,true);
   const owner={auth:{uid,token:{email_verified:true}},data:{}};
   await budget.create(counter(0));
@@ -86,7 +252,17 @@ async function main(){
      assert.deepEqual(await row(path),value);
     }
    }
-   const mappingAuthority=mapping?.authority;
+   let mappingAuthority=mapping?.authority;
+   let signingKeys=durableMode?Array.from({length:3},()=>generateKeyPairSync('ed25519')):null;
+   const bundledPublicKeys=signingKeys?.map(key=>key.publicKey.export({type:'spki',format:'pem'}));
+   function restoreVerifier(scopeId='synthetic-'+fixtureId){
+    if(!bundledPublicKeys)return undefined;
+    const [sourcePublicKey,operatorPublicKey,issuerPublicKey]=bundledPublicKeys.map(key=>createPublicKey(key));
+    return makeOfflineCustodyVerifier({scopeId,sourcePublicKey,operatorPublicKey,issuerPublicKey});
+   }
+   let durableCustody=restoreVerifier();
+   const signer=index=>bytes=>sign(null,bytes,signingKeys[index].privateKey);
+   let abortIssuance=false;
    const created=new Set(),http=[];
    let keys=0,clock=NOW,bindingApproval=null,reviewApproval=null,tamperBeforeTx=null,skipTransactions=0;
    let retryChange=null,retried=false;
@@ -120,6 +296,10 @@ async function main(){
        update:(ref,value)=>track('update',ref,value),set:(ref,value)=>track('set',ref,value),
        delete:ref=>track('delete',ref)
       });
+      if(abortIssuance&&pending.some(([kind,path])=>kind==='create'&&path.startsWith(INTENT_ROOT))){
+       abortIssuance=false;
+       throw Error('Synthetic abort after permit and history writes were queued');
+      }
       if(retryChange&&pending.some(([kind,path])=>kind==='update'&&path.startsWith(PERMIT_ROOT))){
        retried=true;
        throw Object.assign(Error('Synthetic retryable commit failure'),{code:10});
@@ -151,6 +331,7 @@ async function main(){
 
    const config={
     enabled:true,db:guarded,ownerUid:uid,discoveryApprovalId:approvalId,fixtureId,fixtureStartMs:START,now:()=>clock,mappingAuthority,
+    ...(durableMode?{durableCustody,signSource:signer(0)}:{}),
     async getApiKey(){
      keys++;
      assert.equal((await row(approvalPath)).claimedAtMs,NOW);
@@ -182,7 +363,7 @@ async function main(){
     async readApprovedBinding(...args){assert.deepEqual(args,[]);return bindingApproval;},
     async readApprovedReview(...args){assert.deepEqual(args,[]);return reviewApproval;}
    };
-   const service=makeOfflineSourceAcquisition(config);
+   let service=makeOfflineSourceAcquisition(config);
    function assertEffects(expected,secretCount,slots){
     assert.deepEqual(http,expected,mode);assert.equal(keys,secretCount,mode);
     return budget.get().then(snapshot=>assert.equal(snapshot.data().reserved,slots,mode));
@@ -221,18 +402,25 @@ async function main(){
      approvedAtMs:clock,intentExpiresAtMs:clock+120000,maxPermitLifetimeMs:60000
     };
    }
+   function signedApproval(decision){
+    return signEnvelope(durableCustody,'OPERATOR_INTENT',approvalBody(decision),signer(1));
+   }
    function provision(decision,overrides={}){
     return makeScopeBoundPermitProvisioner({
      enabled:true,ownerUid:uid,db:guarded,now:()=>clock,normalizeOfflineQuoteScope,
-     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,readApprovedIntent:async()=>decision,...overrides
+     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody,
+     ...(durableMode?{signIssuance:signer(2)}:{}),
+     readApprovedIntent:async()=>durableMode?signedApproval(decision):decision,...overrides
     })(owner);
+   }
+   function authorizationConfig(decision){
+    return {enabled:true,db:guarded,ownerUid:uid,approvalId:decision.intentId,
+     expectedFixtureId:fixtureId,scope:decision.scope,now:()=>clock,normalizeOfflineQuoteScope,
+     makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody};
    }
    function collect(decision,overrides={},request=owner){
     return makeOfflineFixedTransportCollection({
-     enabled:true,db:guarded,ownerUid:uid,approvalId:decision.intentId,
-     expectedFixtureId:fixtureId,scope:decision.scope,now:()=>clock,
-     normalizeOfflineQuoteScope,resolveOfflineQuoteSelection,makeOfflineFixtureReviewJournal,
-     makePacket,sanitizeScoreboard,mappingAuthority,makeOfflineLinkedQuoteCollector,
+     ...authorizationConfig(decision),resolveOfflineQuoteSelection,makeOfflineLinkedQuoteCollector,
      async readPrivateEvidence(path){assert.ok(created.has(path));return row(path);},
      async getApiKey(){
       keys++;assert.equal((await budget.get()).data().reserved,initial+3);
@@ -248,7 +436,15 @@ async function main(){
      },...overrides
     })(request);
    }
-   return {service,config,assertEffects,acquire,approve,setReview,quoteApproval,provision,collect,created,fixtureId,
+   return {get service(){return service;},config,assertEffects,acquire,approve,setReview,quoteApproval,provision,collect,created,fixtureId,
+    signedApproval,restoreVerifier,abortNextIssuance:()=>{abortIssuance=true;},
+    authorizeOnly:decision=>makeFixtureBoundAuthorization(authorizationConfig(decision))(owner),
+    restart(){
+     signingKeys=null;service=null;
+     delete config.signSource;delete config.durableCustody;delete config.mappingAuthority;
+     mapping.authority=null;
+     mappingAuthority=mapping.authorityFor();durableCustody=restoreVerifier();
+    },
     providerFixture,espnPayload,quoteFixture,approvalPath,mapping,companionFixtureId,
     retryClaimWithChange:change=>{retryChange=change;},didRetry:()=>retried&&retryChange===null,
     changeApproval:change=>{bindingApproval={...bindingApproval,...change};},
@@ -258,6 +454,10 @@ async function main(){
   }
 
   const good=await scenario();
+  if(durableMode){
+   await rehearseDurable({good,db,row,owner,idToken,owned,say});
+   return;
+  }
   assert.deepEqual(await good.service.discoverProvider({...owner,data:{fixtureId:'browser-override'}}),{status:'DENIED'});
   assert.deepEqual(await good.service.discoverProvider({...owner,auth:{...owner.auth,uid:'synthetic-other'}}),{status:'DENIED'});
   assert.deepEqual(await good.service.captureEspn({...owner,auth:{...owner.auth,token:{email_verified:false}}}),{status:'DENIED'});

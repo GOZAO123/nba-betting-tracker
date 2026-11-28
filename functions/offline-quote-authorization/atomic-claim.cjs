@@ -2,14 +2,16 @@
 // Disconnected transaction adapter. Trusted review loader MUST read and validate
 // all required evidence using the supplied transaction. No production wiring.
 const {PERMIT_ROOT,isApprovalId,makeScopeBoundApprovalSchema}=require('./scope-bound-approval.cjs');
+const {INTENT_ROOT,matchesDurableIssuance}=require('./durable-custody.cjs');
 const fields=['participant1Id','participant2Id','startTime','playerName','family','line'];
-function makeAtomicClaim({enabled=false,ownerUid,approvalId,scope,normalizeOfflineQuoteScope,db,loadVerifiedReviewInTransaction,now=Date.now,includeClaimWindow=false}={}) {
+function makeAtomicClaim({enabled=false,ownerUid,approvalId,scope,normalizeOfflineQuoteScope,db,loadVerifiedReviewInTransaction,now=Date.now,includeClaimWindow=false,durableCustody}={}) {
  const deny=()=>Object.freeze({status:'DENIED'});
  if(enabled!==true)return async()=>deny();
  if(typeof ownerUid!=='string'||!ownerUid||!isApprovalId(approvalId)||typeof db?.doc!=='function'||typeof db?.runTransaction!=='function'||typeof loadVerifiedReviewInTransaction!=='function'||typeof now!=='function')throw TypeError('Invalid trusted configuration');
  if(!scope||Object.getPrototypeOf(scope)!==Object.prototype||Reflect.ownKeys(scope).length!==fields.length||!fields.every(k=>Object.hasOwn(scope,k)&&Object.hasOwn(Object.getOwnPropertyDescriptor(scope,k),'value')&&['string','number'].includes(typeof scope[k])))throw TypeError('Invalid scope');
  const pinned=Object.freeze({...scope});
- const schema=makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope);
+ const durable=durableCustody!==undefined;
+ const schema=makeScopeBoundApprovalSchema(normalizeOfflineQuoteScope,durable?2:1);
  if(!normalizeOfflineQuoteScope(pinned))throw TypeError('Invalid scope');
  return async request=>{
   try {
@@ -22,8 +24,10 @@ function makeAtomicClaim({enabled=false,ownerUid,approvalId,scope,normalizeOffli
     if(!record||typeof record.fixtureId!=='string'||!/^[A-Za-z0-9._:-]{1,120}$/.test(record.fixtureId)||record.claimedAtMs!==null)return false;
     // The injected loader is not itself proof of genuine source origin or completeness.
     const review=await loadVerifiedReviewInTransaction(tx,record.fixtureId);
+    const history=durable?(await tx.get(db.doc(INTENT_ROOT+approvalId))).data():null;
     const tick=now();
-    if(!schema.matches(record,pinned,review,tick))return false;
+    if(!schema.matches(record,pinned,review,tick)||
+       (durable&&!matchesDurableIssuance({custody:durableCustody,history,permitId:approvalId,permit:record,scope:pinned,now:tick})))return false;
     tx.update(ref,{claimedAtMs:tick});
     prepared=Object.freeze({claimedAtMs:tick,expiresAtMs:record.expiresAtMs});
     return prepared;

@@ -27,9 +27,9 @@ function checkedReviewDb(db) {
  };
 }
 
-function makeVerifiedReviewLoader({db,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority}) {
+function makeVerifiedReviewLoader({db,makeOfflineFixtureReviewJournal,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody}) {
  const journal=makeTransactionJournalReader({db,makeOfflineFixtureReviewJournal});
- const source=makeTransactionSourceReader({db,makePacket,sanitizeScoreboard,mappingAuthority});
+ const source=makeTransactionSourceReader({db,makePacket,sanitizeScoreboard,mappingAuthority,durableCustody});
  return async function loadVerifiedReview(tx,fixtureId,now){
   if(!isReviewFixtureId(fixtureId))return null;
   const review=await journal(tx,fixtureId);

@@ -13,6 +13,7 @@ const {makeOfflineSharedBudgetReservation}=require("./offline-identity-quota-fir
 
 const {hasTrustedMappingAuthority}=require("./offline-trusted-mapping-inventory");
 const {loadSelectedEvidence}=require("./offline-selected-event-evidence");
+const {custodyScope}=require("./offline-quote-authorization/durable-custody.cjs");
 
 const PROVIDER_SOURCE="ODDSPAPI_V4_FIXTURES";
 const ESPN_SOURCE="ESPN_NBA_SCOREBOARD";
@@ -31,10 +32,13 @@ function makeOfflineSourceAcquisition(config={}) {
     loadPrivatePacket:async()=>null,bindSources:async()=>DENIED,reviewSources:async()=>DENIED
   });
   const {db,ownerUid,discoveryApprovalId,fixtureId,fixtureStartMs,now=Date.now,
-    getApiKey,providerFetch,espnFetch,readApprovedBinding,readApprovedReview,mappingAuthority}=config;
+    getApiKey,providerFetch,espnFetch,readApprovedBinding,readApprovedReview,mappingAuthority,durableCustody,signSource}=config;
   const selected=mappingAuthority!==undefined;
   if(selected&&!hasTrustedMappingAuthority(mappingAuthority))
     throw new TypeError("Trusted mapping approval required.");
+  if((durableCustody!==undefined&&(!selected||custodyScope(durableCustody)===null||typeof signSource!=="function"))||
+     (durableCustody===undefined&&signSource!==undefined))
+    throw new TypeError("Trusted durable source signer and mapping required.");
   if(typeof ownerUid!=="string"||!ownerUid||typeof fixtureId!=="string"||
      !/^[A-Za-z0-9._:-]{1,120}$/.test(fixtureId)||[".",".."].includes(fixtureId)||
      !Number.isSafeInteger(fixtureStartMs)||fixtureStartMs<0||
@@ -43,7 +47,7 @@ function makeOfflineSourceAcquisition(config={}) {
     throw new TypeError("Trusted source acquisition configuration required.");
   const startTime=new Date(fixtureStartMs).toISOString();
   const reserve=makeOfflineSharedBudgetReservation({getFirestore:()=>db,now});
-  const journal=makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority,now});
+  const journal=makeOfflineSourceBoundGloballyGuardedReviewJournal({db,mappingAuthority,durableCustody,now});
   let providerPin,espnPin,boundPacket,espnAttempted=false;
 
   function verified(request){
@@ -105,7 +109,7 @@ function makeOfflineSourceAcquisition(config={}) {
 
   function buildPacket(input){
     if(!selected)return makeOfflineFixtureEspnReviewPacket(input);
-    return db.runTransaction(tx=>loadSelectedEvidence({db,tx,authority:mappingAuthority,input}));
+    return db.runTransaction(tx=>loadSelectedEvidence({db,tx,authority:mappingAuthority,input,durableCustody}));
   }
 
   async function loadPacket(){
@@ -127,7 +131,7 @@ function makeOfflineSourceAcquisition(config={}) {
       if(packet?.packetDigest!==packetDigest)return UNAVAILABLE;
       const token=Object.freeze({});
       const binder=makeOfflineTwoSourceBindingCustody({
-        db,now,mappingAuthority,
+        db,now,mappingAuthority,durableCustody,signSource,
         authorizeBinding:(candidate,proposal)=>candidate===token&&
           proposal.fixtureId===fixtureId&&proposal.providerReference===providerReference&&
           proposal.espnReference===espnReference,
