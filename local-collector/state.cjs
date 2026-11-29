@@ -9,8 +9,12 @@ const {performance} = require('node:perf_hooks');
 const {canonical, parse, plainPath, readBounded, requireThat, sha} = require('./format.cjs');
 const {PLANS} = require('./transport.cjs');
 const {validateIntent} = require('./selection.cjs');
+const {requireOperationalRelease} = require('./release-fence.cjs');
 
 const CAP = 6;
+const SYNTHETIC_ID = 0x4e424137;
+const GENUINE_ID = 0x4e424147;
+const genuineDirectory = 'NBA-52D73-genuine-disabled';
 const DAY = 86400000;
 const WINDOW = 120000;
 const GAP = 36 * 3600000;
@@ -142,7 +146,7 @@ function processStopped(pid) {
   }
 }
 
-function initialize(location, now = Date.now(), precreated = false) {
+function initializeState(location, now, precreated, synthetic) {
   requireThat(validTime(now), 'INVALID_CLOCK');
   const folder = path.resolve(location);
   plainPath(path.dirname(folder), true);
@@ -157,16 +161,25 @@ function initialize(location, now = Date.now(), precreated = false) {
   const db = openDb(dbPath, false);
   try {
     const cp = atomic(db, () => {
-      db.exec(SCHEMA.join(';\n') + '; PRAGMA user_version=1; PRAGMA application_id=0x4e424137;');
+      db.exec(SCHEMA.join(';\n') + '; PRAGMA user_version=1; PRAGMA application_id=' + (synthetic ? SYNTHETIC_ID : GENUINE_ID) + ';');
       db.prepare("INSERT INTO installation VALUES (?,1,1,?,'DISABLED',0)").run(randomUUID(), now);
-      return remember(db, 'INITIALIZED', {syntheticOnly: true});
+      return remember(db, 'INITIALIZED', {syntheticOnly: synthetic});
     });
     publish(db, folder, cp, () => {});
     return cp;
   } finally { db.close(); }
 }
 
-function openState(location, options = {}) {
+function initialize(location, now = Date.now(), precreated = false) {
+  return initializeState(location, now, precreated, true);
+}
+
+function initializeGenuine(location, now = Date.now(), precreated = false) {
+  requireThat(path.basename(path.resolve(location)) === genuineDirectory, 'GENUINE_STATE_DIRECTORY_REQUIRED');
+  return initializeState(location, now, precreated, false);
+}
+
+function openInstallation(location, options, synthetic) {
   const folder = plainPath(location, true);
   const db = openDb(path.join(folder, 'collector.sqlite'), true);
   const wall = options.wall ?? Date.now;
@@ -190,7 +203,8 @@ function openState(location, options = {}) {
   const currentActive = () => get("SELECT * FROM operation WHERE status IN ('RESERVED','ACTIVE')");
   try {
     requireThat(get('PRAGMA user_version').user_version === 1 &&
-      get('PRAGMA application_id').application_id === 0x4e424137 &&
+      get('PRAGMA application_id').application_id === (synthetic ? SYNTHETIC_ID : GENUINE_ID) &&
+      get('SELECT detail FROM journal WHERE revision=1 AND kind=\'INITIALIZED\'')?.detail === canonical({syntheticOnly: synthetic}) &&
       db.prepare('PRAGMA integrity_check(1)').all().every(row => row.integrity_check === 'ok') &&
       db.prepare('PRAGMA foreign_key_check').all().length === 0, 'SQLITE_INTEGRITY');
   } catch (error) {
@@ -285,10 +299,11 @@ function openState(location, options = {}) {
 
   function refreshAllowance(snapshot, now) {
     requireThat(snapshot && Object.keys(snapshot).sort().join('|') === 'account|asOf|expires|period|remaining|synthetic' &&
-      snapshot.synthetic === true && snapshot.account === 'synthetic-free' &&
+      snapshot.synthetic === synthetic && snapshot.account === (synthetic ? 'synthetic-free' : 'genuine-free') &&
       snapshot.period === period(now) && snapshot.asOf === now &&
       Number.isInteger(snapshot.remaining) && snapshot.remaining >= 0 &&
-      snapshot.remaining <= 250 && snapshot.expires === allowanceExpiry(now), 'INVALID_ALLOWANCE_SNAPSHOT');
+      snapshot.remaining <= 250 && (synthetic ? snapshot.expires === allowanceExpiry(now) :
+        validTime(snapshot.expires) && snapshot.expires > now && snapshot.expires <= allowanceExpiry(now)), 'INVALID_ALLOWANCE_SNAPSHOT');
     const old = get('SELECT * FROM allowance WHERE period=?', snapshot.period);
     const available = old ? Math.min(snapshot.remaining, old.baseline - old.debit) : snapshot.remaining;
     const revision = get('SELECT revision FROM installation').revision + 1;
@@ -300,7 +315,7 @@ function openState(location, options = {}) {
   }
 
   function activate(confirmed, snapshot) {
-    requireThat(confirmed === 'ACTIVATE SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
+    requireThat(synthetic && confirmed === 'ACTIVATE SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
     return mutate('ACTIVATED', (m, now) => {
       requireThat(m.mode === 'DISABLED' && !m.quarantine && !currentActive(), 'ACTIVATION_DENIED');
       const audit = refreshAllowance(snapshot(now), now);
@@ -309,8 +324,24 @@ function openState(location, options = {}) {
     });
   }
 
+  function armGenuine(confirmed, packet) {
+    requireOperationalRelease();
+    requireThat(!synthetic && confirmed === 'ARM APPROVED GENUINE TRIAL', 'OWNER_CONFIRMATION_REQUIRED');
+    return mutate('GENUINE_ARMED', (m, now) => {
+      const {verifyOperationalIntake} = require('./operational-intake.cjs');
+      const approved = verifyOperationalIntake(packet, false, now);
+      requireThat(m.mode === 'DISABLED' && !m.quarantine && approved.approval.installationId === m.id,
+        'OPERATIONAL_INSTALLATION_MISMATCH');
+      const audit = refreshAllowance({synthetic:false, account:'genuine-free', period:period(now),
+        asOf:now, expires:Math.min(approved.limits.expiresAt,allowanceExpiry(now)),
+        remaining:approved.limits.remaining}, now);
+      run("UPDATE installation SET mode='ENABLED', generation=generation+1");
+      return {audit:{...audit,attestation:approved.limits.evidenceDigest},value:audit};
+    });
+  }
+
   function updateAllowance(confirmed, snapshot) {
-    requireThat(confirmed === 'REFRESH SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
+    requireThat(synthetic && confirmed === 'REFRESH SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
     return mutate('ALLOWANCE_REFRESHED', (m, now) => {
       requireThat(m.mode === 'ENABLED' && !m.quarantine && !currentActive(), 'ALLOWANCE_UPDATE_DENIED');
       const audit = refreshAllowance(snapshot(now), now);
@@ -318,10 +349,11 @@ function openState(location, options = {}) {
     });
   }
 
-  function reserve(approval, intent, confirmed) {
-    requireThat(confirmed === 'RUN SYNTHETIC' && uuid.test(approval) && intent?.synthetic === true &&
+  function reserve(approval, intent, confirmed, limits = null) {
+    if (!synthetic) requireOperationalRelease();
+    requireThat(confirmed === (synthetic ? 'RUN SYNTHETIC' : 'RUN APPROVED GENUINE TRIAL') && uuid.test(approval) && intent?.synthetic === synthetic &&
       Object.hasOwn(PLANS, intent.mode), 'INVALID_APPROVAL');
-    validateIntent(intent);
+    validateIntent(intent, synthetic);
     return mutate('RESERVED', (m, now) => {
       requireThat(m.mode === 'ENABLED' && !m.quarantine, 'COLLECTOR_DISABLED_OR_SEALED');
       requireThat(!get('SELECT id FROM operation WHERE approval=?', approval), 'DUPLICATE_APPROVAL');
@@ -337,10 +369,20 @@ function openState(location, options = {}) {
         (intent.mode === 'fresh' ? intent.espnApproval === true : intent.espnApproval === false),
       'APPROVAL_OR_UTC_WINDOW');
       const expiry = Math.min(intent.expiry, intent.start - 300000, end - 35000);
+      if (limits) requireThat(Number.isInteger(limits.remaining) && limits.remaining >= slots &&
+        Number.isInteger(limits.carryIn) && limits.carryIn >= 0 && limits.carryIn <= CAP &&
+        validTime(limits.expiresAt) && limits.expiresAt >= expiry && digest.test(limits.evidenceDigest), 'OPERATIONAL_QUOTA_ATTESTATION');
       const p = get('SELECT * FROM allowance WHERE period=?', period(now));
       requireThat(p && now >= p.as_of && now < p.expires && p.baseline - p.debit >= slots,
         'SUBSCRIPTION_HEADROOM_UNKNOWN_OR_INSUFFICIENT');
       run('INSERT OR IGNORE INTO daily(day,reserved) VALUES (?,0)', d);
+      if (limits) {
+        const existing = get('SELECT conservative FROM daily WHERE day=?', d).conservative;
+        const extra = Math.max(0, limits.carryIn - existing);
+        requireThat(run('UPDATE daily SET reserved=reserved+?,conservative=conservative+? WHERE day=? AND reserved+?<=?',
+          extra, extra, d, extra, CAP).changes === 1, 'DAILY_CAP');
+        requireThat(limits.remaining - p.debit >= slots, 'OPERATIONAL_SUBSCRIPTION_HEADROOM');
+      }
       requireThat(run('UPDATE daily SET reserved=reserved+? WHERE day=? AND reserved+?<=?',
         slots, d, slots, CAP).changes === 1, 'DAILY_CAP');
       run('UPDATE allowance SET debit=debit+? WHERE period=?', slots, p.period);
@@ -351,7 +393,7 @@ function openState(location, options = {}) {
       for (const [ordinal, profile] of plan.entries()) {
         run("INSERT INTO permit VALUES (?,?,?,?,'ISSUED',NULL)", randomUUID(), id, ordinal, profile);
       }
-      return {audit: {id, slots, utcDay: d, scopeDigest: sha(scope)}, value: id};
+      return {audit: {id, slots, utcDay: d, scopeDigest: sha(scope), ...(limits ? {attestation: limits.evidenceDigest} : {})}, value: id};
     });
   }
 
@@ -503,7 +545,7 @@ function openState(location, options = {}) {
       requireThat(final === Boolean(observation), 'EVIDENCE_SEQUENCE_MISMATCH');
       run("UPDATE permit SET status='CONFIRMED', outcome=? WHERE id=?", sourceDigest, slot.id);
       if (final) {
-        requireThat(canonical(observation.scope) === op.scope && observation.sources.odds === sourceDigest,
+        requireThat(observation.synthetic === synthetic && canonical(observation.scope) === op.scope && observation.sources.odds === sourceDigest,
           'EVIDENCE_SCOPE_MISMATCH');
         const body = canonical(observation);
         run('INSERT INTO observation VALUES (?,?,?)', id, body, sha(body));
@@ -531,7 +573,7 @@ function openState(location, options = {}) {
   }
 
   function fail(id, reason = 'MOCK_RESULT_INVALID', responseDigest = null) {
-    requireThat(['MOCK_RESULT_INVALID', 'MOCK_TIMEOUT', 'MOCK_REJECTED'].includes(reason) &&
+    requireThat(['MOCK_RESULT_INVALID', 'MOCK_TIMEOUT', 'MOCK_REJECTED', 'OPERATIONAL_VALIDATION_FAILED'].includes(reason) &&
       (responseDigest === null || digest.test(responseDigest)), 'INVALID_FAILURE_CATEGORY');
     grant = null;
     detached = null;
@@ -585,7 +627,7 @@ function openState(location, options = {}) {
       const rows = scan(db);
       const day = asDay(now);
       const p = rows.allowance.find(row => row.period === period(now) && now >= row.as_of && now < row.expires);
-      return {rows, status: {syntheticOnly: true, installation: m.mode, utcDay: day,
+      return {rows, status: {syntheticOnly: synthetic, installation: m.mode, utcDay: day,
         reserved: rows.daily.find(row => row.day === day)?.reserved ?? 0,
         cap: CAP, active: currentActive()?.id ?? null, headroom: p ? p.baseline - p.debit : null,
         snapshotAsOf: p?.as_of ?? null, snapshotExpires: p?.expires ?? null,
@@ -593,7 +635,22 @@ function openState(location, options = {}) {
     });
   }
 
-  return {activate, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
+  function watchFence(id, notify) {
+    const watcher = fs.watch(folder, {persistent: false}, (_, name) => {
+      if (name != null && name.toString() !== 'checkpoint.json') return;
+      try {
+        protectedRead(() => {
+          stateMatch();
+          const m = meta();
+          assertExecutor(id, m, tick(m.wall));
+        });
+      } catch { notify(); }
+    });
+    watcher.on('error', notify);
+    return () => watcher.close();
+  }
+
+  return {classification: synthetic ? 'SYNTHETIC' : 'GENUINE', watchFence, activate, armGenuine, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
     prepareDetached, recover, reserve, seal, updateAllowance};
 }
 
@@ -602,4 +659,13 @@ function syntheticSnapshot(now, remaining = 250) {
     expires: allowanceExpiry(now), remaining};
 }
 
-module.exports = {asDay, initialize, openState, syntheticSnapshot};
+function openState(location, options = {}) {
+  return openInstallation(location, options, true);
+}
+
+function openGenuineState(location, options = {}) {
+  requireThat(path.basename(path.resolve(location)) === genuineDirectory, 'GENUINE_STATE_DIRECTORY_REQUIRED');
+  return openInstallation(location, options, false);
+}
+
+module.exports = {asDay, initialize, initializeGenuine, openState, openGenuineState, syntheticSnapshot};

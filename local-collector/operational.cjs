@@ -1,0 +1,97 @@
+'use strict';
+
+const {requireThat} = require('./format.cjs');
+const {verifyOperationalIntake} = require('./operational-intake.cjs');
+const {runCredential} = require('./run-credential.cjs');
+const {createHttpsCandidate} = require('./offline-https.cjs');
+const {readHiddenCredential} = require('./credential-input.cjs');
+const {requestProduction} = require('./node-https-boundary.cjs');
+const {requireOperationalRelease} = require('./release-fence.cjs');
+const {binding, catalogueMatch, observation} = require('./selection.cjs');
+const {PLANS} = require('./transport.cjs');
+
+async function execute(state, packet, synthetic, confirmed, {now, readHidden, request, signal: outer}) {
+  requireThat(state.classification === (synthetic ? 'SYNTHETIC' : 'GENUINE') &&
+    confirmed === (synthetic ? 'RUN OPERATIONAL REHEARSAL' : 'RUN APPROVED GENUINE TRIAL'),
+  'OPERATIONAL_CONFIRMATION_REQUIRED');
+  const p = verifyOperationalIntake(structuredClone(packet), synthetic, now());
+  const current = state.read();
+  requireThat(current.status.installation === 'ENABLED' &&
+    current.rows.installation[0].id === p.approval.installationId, 'OPERATIONAL_INSTALLATION_MISMATCH');
+  const local = new AbortController();
+  const signal = outer ? AbortSignal.any([outer, local.signal]) : local.signal;
+  requireThat(!signal.aborted, 'OPERATIONAL_RUN_STOPPED');
+  const id = state.reserve(p.approval.id, p.scope,
+    synthetic ? 'RUN SYNTHETIC' : 'RUN APPROVED GENUINE TRIAL', p.limits);
+  const credential = runCredential(readHidden, signal);
+  let closeWatcher = () => {};
+  let timer;
+  let fixtures;
+  let catalogue;
+  let bound = p.bound;
+  const requested = [];
+  try {
+    closeWatcher = state.watchFence(id, () => local.abort());
+    timer = setTimeout(() => local.abort(), Math.max(1, p.limits.expiresAt - now()));
+    for (const [ordinal, profile] of PLANS[p.scope.mode].entries()) {
+      requireThat(!signal.aborted && now() < p.limits.expiresAt, 'OPERATIONAL_RUN_STOPPED');
+      const grant = state.burn(id, ordinal, profile);
+      const admission = state.prepareDetached(grant);
+      const adapter = createHttpsCandidate({request(options, receive) {
+        requested.push(profile);
+        return request(profile, p.scope.start, options, receive);
+      }});
+      const attempt = await adapter({profile, fixtureStart: p.scope.start, admission, signal,
+        getCredential: profile === 'scoreboard' ? undefined : credential.copy});
+      if (attempt.status !== 'CONFIRMED_RESPONSE') {
+        return {synthetic, id, status: attempt.status, recoveryRequired: Boolean(attempt.recoveryRequired), requested};
+      }
+      const parsed = attempt.parsed;
+      let saved;
+      try {
+        requireThat(!signal.aborted && now() < p.limits.expiresAt, 'OPERATIONAL_RUN_STOPPED');
+        if (profile === 'fixtures') fixtures = parsed;
+        if (profile === 'scoreboard') {
+          const captured = now();
+          bound = binding(p.scope, fixtures, parsed, p.mapping, captured, captured);
+        }
+        if (profile === 'catalogue') {
+          catalogueMatch(p.scope, parsed);
+          catalogue = parsed;
+        }
+        if (profile === 'odds') {
+          requireThat(now() - bound.capturedAt <= 300000, 'BOUND_EVIDENCE_STALE');
+          saved = observation(p.scope, catalogue, parsed, bound, p.receipt, now());
+        }
+      } catch {
+        try { state.fail(id, 'OPERATIONAL_VALIDATION_FAILED', parsed.digest); }
+        catch { return {synthetic, id, status: 'AMBIGUOUS', recoveryRequired: true, requested}; }
+        return {synthetic, id, status: 'RESPONSE_REJECTED', requested};
+      }
+      state.confirm(id, ordinal, parsed.digest, saved);
+    }
+    return {synthetic, id, status: 'COMPLETE', requested};
+  } catch {
+    return {synthetic, id, status: 'RECOVERY_REQUIRED', requested};
+  } finally {
+    local.abort();
+    credential.close();
+    clearTimeout(timer);
+    closeWatcher();
+  }
+}
+
+function runOperationalRehearsal(state, packet, confirmed, {request, readHidden, now = Date.now, signal} = {}) {
+  requireThat(typeof request === 'function' && typeof readHidden === 'function', 'SYNTHETIC_INTERFACES_REQUIRED');
+  return execute(state, packet, true, confirmed, {now, readHidden, request, signal});
+}
+
+function runGenuineTrial(state, packet, confirmed, signal) {
+  requireOperationalRelease();
+  return execute(state, packet, false, confirmed, {
+    now: Date.now, signal, request: requestProduction,
+    readHidden: abort => readHiddenCredential(process.stdin, process.stdout, abort)
+  });
+}
+
+module.exports = {runOperationalRehearsal, runGenuineTrial};

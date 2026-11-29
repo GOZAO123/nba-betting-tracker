@@ -33,3 +33,11 @@ The CLI remains synthetic-only. The credential input helper accepts bounded visi
 The detached HTTPS candidate accepts only the reviewed fixed profiles and an explicitly injected Node HTTPS-compatible boundary. This patch supplies synthetic test boundaries only. A durable start marker precedes I/O, no SQLite transaction spans the asynchronous response, and sealing fences future admissions without recalling a started request.
 
 New synthetic observations include exact selected source excerpts. The offline verifier checks semantic consistency and rejects rehashed contradictions. Prior synthetic exports remain readable. The verifier cannot establish provider authenticity or prove bookmaker verification from a hash.
+
+## Step 52D.73 operational composition
+
+Run `node operational-cli.cjs` to view the blocked genuine status. All activation options are denied, and the existing mock CLI is unchanged. No configuration can open the release fence. A separate SQLite application identity and genesis marker protect genuine/synthetic separation. The synthetic operational harness demonstrates both fixed envelopes with a per-run fake credential and one short-lived copy for each admitted provider request.
+
+Before any future genuine operation, independently review and authorize the operational release change and obtain a qualifying genuine packet. The packet binds the owner, installation, exact fixture/player/market, source evidence, estimated-model requirements, current eligibility and cutover proofs. Genuine evidence explicitly states OddsPapi-reported Betano PT observation and bookmaker verification UNVERIFIED.
+
+Run the added qualifications with `node --no-warnings --experimental-test-isolation=none --require ./test/offline-guard.cjs --test ./test/operational.test.cjs`. The companion review outside the repository contains the proposed cutover and owner readiness checks.

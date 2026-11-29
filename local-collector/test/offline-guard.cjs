@@ -102,4 +102,12 @@ function enableInteractiveAcl(parent) {
   Module.syncBuiltinESMExports();
 }
 
-module.exports = {checkSyntheticAcl, count: () => attempts, enableInteractiveAcl, startFakeDpapi, startWorker};
+function releaseProbe(operational) {
+  const entry = path.join(__dirname, '..', operational ? 'operational-cli.cjs' : 'cli.cjs');
+  return originalSpawnSync(process.execPath, ['--no-warnings', '--require', guardPath, entry,
+    '--live', '--profile=https://invalid.invalid', '--now', '--release=true'],
+  {encoding:'utf8', timeout:5000, maxBuffer:4096, shell:false, windowsHide:true,
+    env:{...childEnv(), ODDSPAPI_ENABLED:'true', LIVE_ENABLE:'1'}});
+}
+
+module.exports = {checkSyntheticAcl, count: () => attempts, enableInteractiveAcl, releaseProbe, startFakeDpapi, startWorker};

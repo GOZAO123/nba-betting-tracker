@@ -138,14 +138,14 @@ function verifyQuote(value, scope, captured) {
   'SOURCE_EXCERPT_MISMATCH');
 }
 
-function verifyObservation(entry, op, scope, permits) {
+function verifyObservation(entry, op, scope, permits, synthetic = true) {
   const {body: value, digest} = entry;
   const fields = ['schemaVersion','synthetic','kind','bookmakerVerification','scope','capturedAt','bound',
     'identity','playerReceipt','quote','outcomeId','lexical','sources'];
-  requireThat(exact(entry, ['body','digest']) && [1,2].includes(value?.schemaVersion) &&
+  requireThat(exact(entry, ['body','digest']) && (synthetic ? [1,2].includes(value?.schemaVersion) : value?.schemaVersion === 2) &&
     exact(value, value.schemaVersion === 2 ? [...fields, 'witness'] : fields) &&
-    sha(canonical(value)) === digest && value.synthetic === true &&
-    value.kind === 'SYNTHETIC_PLAYER_PROP_TEST_OBSERVATION' &&
+    sha(canonical(value)) === digest && value.synthetic === synthetic &&
+    value.kind === (synthetic ? 'SYNTHETIC_PLAYER_PROP_TEST_OBSERVATION' : 'ODDSPAPI_REPORTED_BETANO_PT_OBSERVATION') &&
     value.bookmakerVerification === 'UNVERIFIED' && equal(value.scope, scope),
   'INVALID_OBSERVATION');
   const captured = timestamp(value.capturedAt);

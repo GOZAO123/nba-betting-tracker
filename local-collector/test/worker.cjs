@@ -27,6 +27,28 @@ async function main() {
     process.stdout.write(JSON.stringify({attempts: guard.count()}) + '\n');
     return;
   }
+  if (input.action === 'operational-crash') {
+    const {runOperationalRehearsal} = require('../operational.cjs');
+    const {packetFor, injectedRequest} = require('./operational-fixture.cjs');
+    const {randomBytes} = require('node:crypto');
+    let calls = 0;
+    const authority = openState(input.folder, {wall: () => input.now, elapsed: () => 0,
+      fault(phase) {
+        if (phase === input.phase) pauseForKill(phase, calls);
+      }});
+    try {
+      const installId = authority.read().rows.installation[0].id;
+      const {packet,fixture} = packetFor('fresh',input.now,installId);
+      await runOperationalRehearsal(authority,packet,'RUN OPERATIONAL REHEARSAL',{
+        now:()=>input.now,readHidden:()=>Buffer.from(randomBytes(24).toString('hex')),
+        request:injectedRequest(fixture,{onRequest() {
+          calls++;
+          if (input.phase === 'ASYNC_SOCKET_START') pauseForKill(input.phase,calls);
+        }})
+      });
+    } finally { authority.close(); }
+    return;
+  }
   const scenario = syntheticFixture('fresh', input.now);
   const state = openState(input.folder, {
     wall: () => input.now, elapsed: () => 0,

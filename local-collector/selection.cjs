@@ -14,15 +14,16 @@ const stable = /^[a-z0-9][a-z0-9._-]{0,47}$/;
 const ISO = ms => new Date(ms).toISOString();
 const signature = value => sha(canonical(value));
 
-function validateIntent(scope) {
+function validateIntent(scope, synthetic = true) {
   requireThat(exact(scope, ['synthetic', 'mode', 'approvedAt', 'expiry', 'start', 'espnApproval', 'fixtureId',
     'eventId', 'participants', 'espnTeams', 'providerPlayerId', 'espnAthleteId', 'playerTeam',
     'bookmaker', 'marketId', 'family', 'period', 'line', 'side', 'mappingRevision', 'model', 'playerReceiptDigest',
     'boundDigest']), 'INVALID_SCOPE_FIELDS');
-  requireThat(scope.synthetic === true && ['fresh', 'bound'].includes(scope.mode) &&
+  requireThat(scope.synthetic === synthetic && ['fresh', 'bound'].includes(scope.mode) &&
     (scope.mode === 'fresh' ? scope.espnApproval === true && scope.boundDigest === null :
       scope.espnApproval === false && hex.test(scope.boundDigest)) &&
-    typeof scope.fixtureId === 'string' && /^synthetic-[a-z0-9-]{1,40}$/.test(scope.fixtureId) &&
+    typeof scope.fixtureId === 'string' && (synthetic ? /^synthetic-[a-z0-9-]{1,40}$/.test(scope.fixtureId) :
+      /^[a-zA-Z0-9._:-]{1,120}$/.test(scope.fixtureId) && !/synthetic|rehearsal/i.test(scope.fixtureId)) &&
     Array.isArray(scope.participants) && scope.participants.length === 2 &&
     Array.isArray(scope.espnTeams) && scope.espnTeams.length === 2 &&
     [...scope.participants, ...scope.espnTeams, scope.eventId, scope.providerPlayerId, scope.espnAthleteId,
@@ -40,7 +41,7 @@ function validateIntent(scope) {
     requireThat(model.status === 'UNAVAILABLE', 'INVALID_MODEL');
   } else {
     requireThat(exact(model, ['status', 'version', 'estimate', 'inputs', 'inputDigest']) &&
-      model.status === 'FROZEN_SYNTHETIC' && typeof model.version === 'string' && stable.test(model.version) &&
+      model.status === (synthetic ? 'FROZEN_SYNTHETIC' : 'FROZEN_REVIEWED') && typeof model.version === 'string' && stable.test(model.version) &&
       typeof model.estimate === 'number' && model.estimate >= 0 && model.estimate <= 1 &&
       model.inputs && typeof model.inputs === 'object' && !Array.isArray(model.inputs) &&
       Object.keys(model.inputs).length >= 1 && Object.keys(model.inputs).length <= 32 &&
@@ -65,7 +66,7 @@ function normalizeScoreboard(data) {
   return sanitizeOfflineEspnScoreboard({events});
 }
 
-function binding(scope, fixtures, scoreboard, mapping, now, capturedAt) {
+function checkedMapping(scope, mapping) {
   requireThat(exact(mapping, ['revisionName', 'pairs']) && typeof mapping.revisionName === 'string' &&
     stable.test(mapping.revisionName) && scope.mappingRevision === signature(mapping) &&
     Array.isArray(mapping.pairs) && mapping.pairs.length === 2 &&
@@ -73,6 +74,10 @@ function binding(scope, fixtures, scoreboard, mapping, now, capturedAt) {
       row.providerParticipantId === scope.participants[index] && row.espnTeamId === scope.espnTeams[index] &&
       ['home', 'away'].includes(row.homeAway)) && mapping.pairs[0].homeAway !== mapping.pairs[1].homeAway,
   'MAPPING_MISMATCH');
+}
+
+function binding(scope, fixtures, scoreboard, mapping, now, capturedAt) {
+  checkedMapping(scope, mapping);
   requireThat(Number.isSafeInteger(capturedAt) && capturedAt <= now && now - capturedAt <= 300000 &&
     now < scope.start - 300000, 'BOUND_EVIDENCE_STALE');
 
@@ -148,7 +153,7 @@ function observation(scope, catalogue, odds, bound, receipt, now) {
   requireThat(typeof witness.catalogue === 'string' && typeof witness.selected === 'string',
     'ORIGINAL_SOURCE_EXCERPT_UNAVAILABLE');
   return {
-    schemaVersion: 2, synthetic: true, kind: 'SYNTHETIC_PLAYER_PROP_TEST_OBSERVATION',
+    schemaVersion: 2, synthetic: scope.synthetic, kind: scope.synthetic ? 'SYNTHETIC_PLAYER_PROP_TEST_OBSERVATION' : 'ODDSPAPI_REPORTED_BETANO_PT_OBSERVATION',
     bookmakerVerification: 'UNVERIFIED', scope, capturedAt: ISO(now), bound, identity: match,
     playerReceipt: receipt, quote, outcomeId, lexical, witness,
     sources: {catalogue: catalogue.digest, odds: odds.digest,
@@ -156,4 +161,4 @@ function observation(scope, catalogue, odds, bound, receipt, now) {
   };
 }
 
-module.exports = {binding, catalogueMatch, checkedPlayer, observation, signature, validateIntent};
+module.exports = {binding, catalogueMatch, checkedMapping, checkedPlayer, observation, signature, validateIntent};

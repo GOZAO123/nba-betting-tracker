@@ -113,9 +113,11 @@
       "scope": "collector"
     },
     "state.cjs": {
-      "sha256": "3cd280dfb7e27dde6c75866ceb7e9279b7e281d9d5082455b2dc3e4bda8d0879",
+      "sha256": "f7dd7d4b12ce37baa2da8c41544b0cff237bf4c85610b301693110c1d90eb97f",
       "imports": [
         "./format.cjs",
+        "./operational-intake.cjs",
+        "./release-fence.cjs",
         "./selection.cjs",
         "./transport.cjs",
         "node:crypto",
@@ -128,7 +130,7 @@
       "scope": "collector"
     },
     "selection.cjs": {
-      "sha256": "d8fd739959e238574902f8cf3451eac4ee62ccd1116aa763901a8a5a9321314b",
+      "sha256": "ac52fca075759281f7ba6e292ef7721977162c5aff5157aa183a065364bfaf2a",
       "imports": [
         "./format.cjs",
         "./reviewed/espn-scoreboard.cjs",
@@ -160,7 +162,7 @@
       "scope": "collector"
     },
     "evidence.cjs": {
-      "sha256": "d3db7016ba28d3a3f772f885ed021ef334ba356541a7d721580f5ee7f4733b35",
+      "sha256": "8f32f23e5fdd3dd0d4c13e22afab0594b6a587e73154a75dd684d040bae1e062",
       "imports": [
         "./evidence-semantics.cjs",
         "./format.cjs",
@@ -192,7 +194,7 @@
       "scope": "test-only"
     },
     "test/offline-guard.cjs": {
-      "sha256": "759df81e5415c7c415b68c6ac9e07a697d71ebf93914fe68ca096494935c428a",
+      "sha256": "3094bff78f01b5aa33a0e6ffa358a145aa68d6aabed68427e3b14413812ffd7a",
       "imports": [
         "../windows-acl.cjs",
         "node:child_process",
@@ -214,12 +216,15 @@
       "scope": "test-only"
     },
     "test/worker.cjs": {
-      "sha256": "a8c7dfb581a34d549339aae2491f40ab6c5e0d6dfb59f552305268cf991aede7",
+      "sha256": "d47ed150d413f54a6da23c1159a6c0c2922a3088e8c64ce01a40877af475c66c",
       "imports": [
         "../collector.cjs",
         "../fixture.cjs",
+        "../operational.cjs",
         "../state.cjs",
         "./offline-guard.cjs",
+        "./operational-fixture.cjs",
+        "node:crypto",
         "node:fs"
       ],
       "scope": "test-only"
@@ -292,7 +297,7 @@
       "scope": "detached candidate"
     },
     "evidence-semantics.cjs": {
-      "sha256": "b0a1024e590b624821d5e076d45867a2b30d9b455ca65587373e6123febe3dce",
+      "sha256": "8e3d64fae116725f7dac3e21a2c098b8aeaf4c1480c592fe30e86919d2550838",
       "imports": [
         "./format.cjs",
         "./reviewed/espn-scoreboard.cjs",
@@ -378,6 +383,116 @@
         "node:test"
       ],
       "scope": "test-only"
+    },
+    "node-https-boundary.cjs": {
+      "sha256": "075c6e888edd2a39d8173fae182a1635833d6b253b0a42ec1ace1a0d85400ffd",
+      "imports": [
+        "./format.cjs",
+        "./release-fence.cjs",
+        "./transport.cjs",
+        "node:https",
+        "node:inspector",
+        "node:tls"
+      ],
+      "scope": "gated-collector"
+    },
+    "operational-cli.cjs": {
+      "sha256": "cedebe90c7a832289353fec605f96832a5738100ae43d6e0a78d80ced407451c",
+      "imports": [
+        "./release-fence.cjs"
+      ],
+      "scope": "gated-collector"
+    },
+    "operational-intake.cjs": {
+      "sha256": "e3ff9980e824dffc33f962096b17adb96771c17116c1e1aea3c74fbd666cb349",
+      "imports": [
+        "./format.cjs",
+        "./reviewed/provider-player-quote-snapshot",
+        "./selection.cjs",
+        "./transport.cjs"
+      ],
+      "scope": "gated-collector"
+    },
+    "operational.cjs": {
+      "sha256": "bd70c405c3934a6e9af96259503df93bcb1a127ec972269013a3843c18c85da7",
+      "imports": [
+        "./credential-input.cjs",
+        "./format.cjs",
+        "./node-https-boundary.cjs",
+        "./offline-https.cjs",
+        "./operational-intake.cjs",
+        "./release-fence.cjs",
+        "./run-credential.cjs",
+        "./selection.cjs",
+        "./transport.cjs"
+      ],
+      "scope": "gated-collector"
+    },
+    "release-fence.cjs": {
+      "sha256": "387f68631f21ca74aa818297dcda6d6069960b5e5703bd0af72792d449c444fa",
+      "imports": [],
+      "scope": "gated-collector"
+    },
+    "run-credential.cjs": {
+      "sha256": "1d04f27fa69c9900d970120bf2a2c9339c0877f654da898821fce8684444ebfc",
+      "imports": [
+        "./credential-input.cjs",
+        "./format.cjs"
+      ],
+      "scope": "gated-collector"
+    },
+    "test/make-operational-review.cjs": {
+      "sha256": "a32e78e3c95ba96097e4f3563357eb56dad34d7611f15580c641f5e85fc1bed9",
+      "imports": [
+        "../evidence.cjs",
+        "../operational.cjs",
+        "../state.cjs",
+        "./offline-guard.cjs",
+        "./operational-fixture.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path"
+      ],
+      "scope": "test-only"
+    },
+    "test/operational-fixture.cjs": {
+      "sha256": "09e8249801fb738c16965abd176f1d7893de95d740591d087128bce8ce7d69e9",
+      "imports": [
+        "../fixture.cjs",
+        "../format.cjs",
+        "../operational-intake.cjs",
+        "../selection.cjs",
+        "node:crypto",
+        "node:events",
+        "node:stream"
+      ],
+      "scope": "test-only"
+    },
+    "test/operational.test.cjs": {
+      "sha256": "66de3bacfd45f1de683ba95f3777e55fea54f7606147686e090391c0ee1aa43b",
+      "imports": [
+        "../evidence.cjs",
+        "../format.cjs",
+        "../node-https-boundary.cjs",
+        "../operational-intake.cjs",
+        "../operational.cjs",
+        "../run-credential.cjs",
+        "../state.cjs",
+        "../transport.cjs",
+        "./offline-guard.cjs",
+        "./operational-fixture.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:sqlite",
+        "node:test",
+        "node:tls"
+      ],
+      "scope": "test-only"
     }
   },
   "platformProcesses": {
@@ -390,5 +505,12 @@
     "sourcePolicy": "Pinned operational profiles unchanged; new adapter has no default connector and no CLI callers.",
     "evidence": "Prior donor modules retained; new semantic joins revalidate the saved normalized source and selected raw evidence excerpts.",
     "console": "Node TTY hidden input is qualified with synthetic data only and never wired to the mock CLI."
+  },
+  "step52D73": {
+    "parent": "cfd1ada5fc32fd5f63a8751e4557b77c2d92dd1d",
+    "operationalDonor": "7d14e9fd52c2657b1172012efa058b391b0cee7c",
+    "runtime": "Windows Node v22.23.4, no third-party packages",
+    "release": "Hard-denied before CLI option parsing, state mutation, real credential acquisition, or real HTTPS transport.",
+    "sourceReuse": "Exact prior profile, identity and evidence paths retained. New composition adds strict intake, separate SQLite identity, per-run key lease and private Node HTTPS preparation."
   }
 }

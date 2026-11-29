@@ -8,13 +8,14 @@ const {PLANS} = require('./transport.cjs');
 
 const LIMIT = 20 << 20;
 const LABEL = 'SYNTHETIC OFFLINE TEST DATA — EXCLUDED FROM GENUINE RESEARCH';
+const GENUINE_LABEL = 'OddsPapi-reported Betano PT observation';
 const hex = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const {verifyObservation, verifyPermitLifecycle} = require('./evidence-semantics.cjs');
 
 function verify(bundle) {
   requireThat(exact(bundle, ['version', 'synthetic', 'label', 'content', 'digest']) &&
-    bundle.version === 1 && bundle.synthetic === true && bundle.label === LABEL &&
+    bundle.version === 1 && typeof bundle.synthetic === 'boolean' && bundle.label === (bundle.synthetic ? LABEL : GENUINE_LABEL) &&
     sha(canonical(bundle.content)) === bundle.digest, 'INVALID_EXPORT_DIGEST');
   const {installation, daily, attempts} = bundle.content;
   requireThat(exact(bundle.content, ['installation', 'daily', 'attempts']) && uuid.test(installation) &&
@@ -26,7 +27,7 @@ function verify(bundle) {
   let active = 0;
   for (const entry of attempts) {
     const {operation: op, scope, slots, observation} = entry;
-    validateIntent(scope);
+    validateIntent(scope, bundle.synthetic);
     requireThat(exact(entry, ['operation', 'scope', 'slots', 'observation']) &&
       exact(op, ['id','approval','mode','day','period','slots','generation','expiry','status']) &&
       typeof op.id === 'string' && typeof op.approval === 'string' &&
@@ -55,10 +56,11 @@ function verify(bundle) {
       permits.add(slot.id);
     }
     verifyPermitLifecycle(op, slots);
-    if (observation) verifyObservation(observation, op, scope, slots);
+    if (observation) verifyObservation(observation, op, scope, slots, bundle.synthetic);
     totals.set(op.day, (totals.get(op.day) ?? 0) + op.slots);
   }
 
+  requireThat(bundle.synthetic || attempts.some(entry => entry.observation !== null), 'GENUINE_OBSERVATION_UNAVAILABLE');
   requireThat(active <= 1, 'MULTIPLE_ACTIVE_OPERATIONS');
   const seenDays = new Set();
   for (const day of daily) {
@@ -70,12 +72,14 @@ function verify(bundle) {
     seenDays.add(day.day);
   }
   requireThat([...totals.keys()].every(day => seenDays.has(day)), 'MISSING_EXPORT_QUOTA');
-  return {synthetic: true, digest: bundle.digest, attempts: attempts.length,
+  return {synthetic: bundle.synthetic, digest: bundle.digest, attempts: attempts.length,
     observations: attempts.filter(entry => entry.observation).length};
 }
 
 function exportBundle(state, file) {
-  const {rows} = state.read();
+  const {rows, status} = state.read();
+  const synthetic = status.syntheticOnly;
+  requireThat(synthetic || rows.observation.length > 0, 'GENUINE_OBSERVATION_UNAVAILABLE');
   const content = {
     installation: rows.installation[0].id,
     daily: rows.daily,
@@ -89,7 +93,7 @@ function exportBundle(state, file) {
       };
     })
   };
-  const bundle = {version: 1, synthetic: true, label: LABEL, content, digest: signature(content)};
+  const bundle = {version: 1, synthetic, label: synthetic ? LABEL : GENUINE_LABEL, content, digest: signature(content)};
   const checked = verify(bundle);
   const bytes = Buffer.from(canonical(bundle) + '\n');
   requireThat(bytes.length <= LIMIT, 'EXPORT_TOO_LARGE');
