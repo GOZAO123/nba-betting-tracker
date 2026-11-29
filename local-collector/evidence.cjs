@@ -67,13 +67,18 @@ function verify(bundle) {
       const confirmed = slots.filter(slot => slot.status === 'CONFIRMED');
       requireThat(Array.isArray(entry.sources) && entry.sources.length === confirmed.length, 'INVALID_SOURCE_ARCHIVE');
       let retainedCatalogue;
+      const resolved = {...scope,providerPlayerId:null};
       for (const [index, saved] of entry.sources.entries()) {
         const slot = confirmed[index];
         requireThat(exact(saved,['ordinal','record']) && saved.ordinal === slot.ordinal, 'INVALID_SOURCE_ARCHIVE');
         const parsed = validateSourceRecord(saved.record,scope,slot.profile,slot.outcome,op.expiry);
-        if (slot.profile === 'catalogue') retainedCatalogue = parsed;
+        if (slot.profile === 'fixtures') Object.assign(resolved,saved.record.candidate);
+        if (slot.profile === 'catalogue') {
+          retainedCatalogue = parsed;
+          if (scope.mode === 'bootstrap') resolved.marketId = saved.record.candidate;
+        }
         if (slot.profile === 'odds' && retainedCatalogue) {
-          requireThat(canonical(identifyUnreviewed(scope,retainedCatalogue,parsed,saved.record.capturedAt)) ===
+          requireThat(canonical(identifyUnreviewed(scope.mode === 'bootstrap' ? resolved : scope,retainedCatalogue,parsed,saved.record.capturedAt)) ===
             canonical(saved.record.candidate), 'INVALID_SOURCE_CANDIDATE');
         }
       }

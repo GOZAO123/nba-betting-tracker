@@ -11,16 +11,17 @@ const protectedServices = ['oddsBackendStatus','ledgerCaptureProspective','ledge
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const fresh = (value,now) => Number.isSafeInteger(value) && value <= now && now-value < 900000;
 
-function verifyIsolation(c, synthetic, scope, now, approval, subscription, callers) {
-  requireThat(synthetic === true && exact(c,['policy','class','history','snapshot','quota','acceptance',
+function verifyIsolation(c, synthetic, scope, now, approval, subscription, callers, authorityCutoff) {
+  requireThat((synthetic === true || authorityCutoff) && exact(c,['policy','class','history','snapshot','quota','acceptance',
     'verifiedAt','reconciledThrough','dailyCarryIn']) && c.policy === policy &&
-    c.class === 'SYNTHETIC_REHEARSAL', 'ISOLATION_POLICY_UNAVAILABLE');
+    c.class === (synthetic ? 'SYNTHETIC_REHEARSAL' : 'OWNER_REVIEWED_GENUINE'), 'ISOLATION_POLICY_UNAVAILABLE');
+  const cutoff = authorityCutoff ? require('./evidence-authority.cjs').cutoffFor(authorityCutoff,c,scope,approval,synthetic) : rehearsalCutoff;
   const {history:h,snapshot:s,quota:q,acceptance:a} = c;
-  requireThat(h && signature(h) === rehearsalCutoff && h.earliest <= h.latest &&
+  requireThat(h && signature(h) === cutoff && h.earliest <= h.latest &&
     h.latest <= c.verifiedAt, 'HISTORICAL_CUTOFF_UNVERIFIED');
   requireThat(exact(s,['cutoffId','cutoffDigest','callers','protected','secretVersion1','cloudReplacement',
     'oneQuote','custody','inherited','activity','drain','reviewDigest','approvalId','installationId']) &&
-    s.cutoffId === h.event && s.cutoffDigest === rehearsalCutoff && fresh(c.verifiedAt,now) &&
+    s.cutoffId === h.event && s.cutoffDigest === cutoff && fresh(c.verifiedAt,now) &&
     c.verifiedAt <= scope.approvedAt && s.approvalId === approval?.id &&
     s.installationId === approval.installationId && s.secretVersion1 === 'DISABLED' &&
     s.cloudReplacement === false && s.oneQuote === false && ['LOCAL_ONLY','DASHBOARD_ONLY'].includes(s.custody) &&
@@ -43,7 +44,7 @@ function verifyIsolation(c, synthetic, scope, now, approval, subscription, calle
     Number.isInteger(c.dailyCarryIn) && c.dailyCarryIn >= 0 && c.dailyCarryIn <= 6, 'EXTERNAL_QUOTA_UNVERIFIED');
   requireThat(exact(a,['architectureReview','ownerAcceptance','binding']) && digest(a.architectureReview) &&
     digest(a.ownerAcceptance) && a.ownerAcceptance !== a.architectureReview &&
-    a.binding === signature([policy,h.event,rehearsalCutoff,s,c.verifiedAt,q,c.reconciledThrough,c.dailyCarryIn,
+    a.binding === signature([policy,h.event,cutoff,s,c.verifiedAt,q,c.reconciledThrough,c.dailyCarryIn,
       scope,subscription,a.architectureReview,a.ownerAcceptance]), 'ISOLATION_ACCEPTANCE_INVALID');
 }
 

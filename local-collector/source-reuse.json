@@ -113,8 +113,9 @@
       "scope": "collector"
     },
     "state.cjs": {
-      "sha256": "b1be272156d608bfa0d6b0a00d0ba2c7891e36ed9f70cdd79fcb90093c7c9557",
+      "sha256": "e5a9e5c6f2352fe6fc11d08662e2d1c7a0d416535a04c7f32639e824c16366b0",
       "imports": [
+        "./evidence-authority.cjs",
         "./format.cjs",
         "./operational-intake.cjs",
         "./release-fence.cjs",
@@ -163,7 +164,7 @@
       "scope": "collector"
     },
     "evidence.cjs": {
-      "sha256": "ddbc94a8037ec2a020605f85e8617588c90f473422aef9b4219e0d905fb16480",
+      "sha256": "fcea5cd47700b866a1c792d9d5dc6aab108d3055137072e1d23e5bc4e75fd8cf",
       "imports": [
         "./evidence-semantics.cjs",
         "./format.cjs",
@@ -409,7 +410,7 @@
       "scope": "gated-collector"
     },
     "operational-intake.cjs": {
-      "sha256": "8db6dc184a41dca8c01245ffc9f58fe1a2744d2cee8965be1e01e279b9d6d647",
+      "sha256": "688a5ad2c331df9c05cff6ee8aa71bbdfa1ee6ca699cbeb3a64dc16daa014c0a",
       "imports": [
         "./format.cjs",
         "./persistent-isolation.cjs",
@@ -420,8 +421,9 @@
       "scope": "gated-collector"
     },
     "operational.cjs": {
-      "sha256": "32e029985c4ec21200f2ea2902c19c09755264922bbfb5af1215637bd54c6140",
+      "sha256": "f6d9627ed77331b26c4277d7a6ca164a8e6fa86836cfcf5293478889eba8ab4d",
       "imports": [
+        "./bootstrap.cjs",
         "./credential-input.cjs",
         "./format.cjs",
         "./node-https-boundary.cjs",
@@ -528,8 +530,9 @@
       "scope": "gated-release"
     },
     "source-acquisition.cjs": {
-      "sha256": "2298e97995133e5dc26a50da9432a90bee1c18ba8f964a1549e7cae54f6a4001",
+      "sha256": "d5289acccd94db6f3a58039cd573c90975d3da13e926a836fb5e34952cdc3b88",
       "imports": [
+        "./bootstrap.cjs",
         "./format.cjs",
         "./operational-intake.cjs",
         "./reviewed/provider-player-quote-snapshot",
@@ -539,11 +542,12 @@
       "scope": "gated-release"
     },
     "test/make-release-review.cjs": {
-      "sha256": "b7a8fb5c1c2917ec8893e8350ab60ece6511b9bc69637d8742915e42604d1593",
+      "sha256": "27ceb320df75bbf85d0fa3d7bd38b7179ab3f4eb7288be792362b93376f7b2b9",
       "imports": [
         "../evidence.cjs",
         "../operational.cjs",
         "../state.cjs",
+        "./authority-fixture.cjs",
         "./isolation-fixture.cjs",
         "./offline-guard.cjs",
         "./release-fixture.cjs",
@@ -555,7 +559,7 @@
       "scope": "test-only"
     },
     "test/release-fixture.cjs": {
-      "sha256": "664e03a723564e56ba0e58a9687b3011be23e22c8e3e8e7cc0d5dbafaae8bc5a",
+      "sha256": "a3cddde61c00297b94a18f4204a8c571468adbf67d6c2c086f4f08f9c4c4722d",
       "imports": [
         "../format.cjs",
         "../reviewed/provider-player-quote-snapshot",
@@ -589,8 +593,9 @@
       "scope": "test-only"
     },
     "persistent-isolation.cjs": {
-      "sha256": "575046fda0bc07b6c7f5ddd580370300934f9ad87c7ff19d4ea2ded01c6f687f",
+      "sha256": "c3ec4aaeaf81838291612bf4f6c2534b9eca25beb9972a939bae2192c6a6d483",
       "imports": [
+        "./evidence-authority.cjs",
         "./format.cjs",
         "./selection.cjs"
       ],
@@ -624,6 +629,75 @@
         "../selection.cjs",
         "./release-fixture.cjs",
         "./synthetic-cutoff.json"
+      ],
+      "scope": "test-only"
+    },
+    "bootstrap.cjs": {
+      "sha256": "86b42ae5314a6cbe0095282648d3e164c5a8ef089fed86ecb4817350787f6f55",
+      "imports": [
+        "./format.cjs",
+        "./reviewed/league-market-audit"
+      ],
+      "scope": "gated-release"
+    },
+    "evidence-authority.cjs": {
+      "sha256": "b5a97d819cfdebc73a8f3347474ef6ce786d31ce1b4252bad15f2d3c6f70c09b",
+      "imports": [
+        "./format.cjs",
+        "./selection.cjs",
+        "./windows-acl.cjs",
+        "node:path"
+      ],
+      "scope": "gated-release"
+    },
+    "test/authority-bootstrap.test.cjs": {
+      "sha256": "aa8b98500524040fa63024f67cda330ca3163f13ec2da83dbdedc8a49afca8a5",
+      "imports": [
+        "../evidence-authority.cjs",
+        "../operational.cjs",
+        "../release-fence.cjs",
+        "../selection.cjs",
+        "../source-acquisition.cjs",
+        "../state.cjs",
+        "./authority-fixture.cjs",
+        "./isolation-fixture.cjs",
+        "./offline-guard.cjs",
+        "./release-fixture.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "scope": "test-only"
+    },
+    "test/authority-fixture.cjs": {
+      "sha256": "18d3fb1b0fa37bfcc89c6c2d477827ec036f2f645291d343b6297e1c6c389b8f",
+      "imports": [
+        "../evidence-authority.cjs",
+        "../format.cjs",
+        "../selection.cjs",
+        "./isolation-fixture.cjs",
+        "./operational-fixture.cjs",
+        "./release-fixture.cjs"
+      ],
+      "scope": "test-only"
+    },
+    "test/local-authority.test.cjs": {
+      "sha256": "b437f01c4a44acfe66275a28cdfe765c7d14ae2cd4f0db86252b86a4a469e272",
+      "imports": [
+        "../evidence-authority.cjs",
+        "../windows-acl.cjs",
+        "./authority-fixture.cjs",
+        "./offline-guard.cjs",
+        "./release-fixture.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
       ],
       "scope": "test-only"
     }

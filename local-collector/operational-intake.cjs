@@ -93,11 +93,11 @@ function verifyCutover(cutover, synthetic, now, day) {
   }
 }
 
-function verifyEntitlement(cutover, subscription, synthetic, scope, now, plan, approval) {
+function verifyEntitlement(cutover, subscription, synthetic, scope, now, plan, approval, authorityCutoff) {
   const day = iso(now).slice(0,10);
   const slots = plan.filter(profile => profile !== 'scoreboard').length;
   const persistent = cutover && Object.hasOwn(cutover,'policy');
-  if (persistent) verifyIsolation(cutover,synthetic,scope,now,approval,subscription,CALLERS);
+  if (persistent) verifyIsolation(cutover,synthetic,scope,now,approval,subscription,CALLERS,authorityCutoff);
   else verifyCutover(cutover, synthetic, now, day);
   requireThat(cutover.verifiedAt <= scope.approvedAt, 'CUTOVER_AFTER_APPROVAL');
   requireThat(exact(subscription, ['class','tier','checkedAt','renewalAt','remaining','profiles',
@@ -115,7 +115,7 @@ function verifyEntitlement(cutover, subscription, synthetic, scope, now, plan, a
   return Math.min(subscription.renewalAt, subscription.checkedAt + 900000, persistent ? cutover.verifiedAt + 900000 : Infinity, scope.expiry);
 }
 
-function verifyOperationalIntake(packet, synthetic, now) {
+function verifyOperationalIntake(packet, synthetic, now, authorityCutoff) {
   requireThat(typeof synthetic === 'boolean' && Number.isSafeInteger(now) && now >= 0 &&
     exact(packet, ['schema','class','scope','mapping','receipt','playerSources','bound','subscription','cutover','approval']) &&
     packet.schema === 1 && packet.class === label(synthetic), 'INTAKE_CLASSIFICATION');
@@ -128,7 +128,7 @@ function verifyOperationalIntake(packet, synthetic, now) {
   'OPERATIONAL_SCOPE_EXPIRED');
   const plan = PLANS[scope.mode];
   const slots = plan.filter(profile => profile !== 'scoreboard').length;
-  const expiresAt = verifyEntitlement(cutover,subscription,synthetic,scope,now,plan,approval);
+  const expiresAt = verifyEntitlement(cutover,subscription,synthetic,scope,now,plan,approval,authorityCutoff);
   requireThat(exact(approval, ['class','id','scopeDigest','supportDigest','installationId',
     'issuedAt','expiresAt','estimateRequired','espnApproved','providerMax','espnMax']) &&
     approval.class === label(synthetic) && uuid(approval.id) && uuid(approval.installationId) &&

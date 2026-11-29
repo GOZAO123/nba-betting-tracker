@@ -17,6 +17,7 @@ const CAP = 6;
 const SYNTHETIC_ID = 0x4e424137;
 const GENUINE_ID = 0x4e424147;
 const RELEASE_REHEARSAL_ID = 0x4e424152;
+const {verifyAuthority} = require('./evidence-authority.cjs');
 const planFor = mode => isAcquisition(mode) ? ACQUISITION[mode] : PLANS[mode];
 const genuineDirectory = 'NBA-52D73-genuine-disabled';
 const DAY = 86400000;
@@ -51,7 +52,7 @@ const SCHEMA = [
 
 const RELEASE_SCHEMA = [
   ...SCHEMA.map(sql => sql.replace("mode IN ('fresh','bound')",
-    "mode IN ('fresh','bound','source-odds','source-catalogue-odds')").replace('slots IN (2,3)','slots IN (1,2,3)')),
+    "mode IN ('fresh','bound','source-odds','source-catalogue-odds','bootstrap')").replace('slots IN (2,3)','slots IN (1,2,3)')),
   'CREATE TABLE workflow (id INTEGER PRIMARY KEY CHECK(id=1), source_used INTEGER NOT NULL, observation_used INTEGER NOT NULL, purpose TEXT, approval TEXT, scope TEXT, limits TEXT, installation TEXT, generation INTEGER, expiry INTEGER, operation TEXT REFERENCES operation(id))',
   'CREATE TABLE source_artifact (operation TEXT REFERENCES operation(id), ordinal INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(operation,ordinal))',
   "CREATE TRIGGER source_artifact_no_update BEFORE UPDATE ON source_artifact BEGIN SELECT RAISE(ABORT, 'append only'); END",
@@ -345,14 +346,33 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     });
   }
 
+  function checkAuthority(packet,now) {
+    const prior = releaseWorkflow && get("SELECT id FROM operation WHERE mode='bootstrap'");
+    if (prior && packet.scope.mode !== 'bootstrap') {
+      const target=JSON.parse(operation(prior.id).scope);
+      const rows=db.prepare('SELECT body FROM source_artifact WHERE operation=? ORDER BY ordinal').all(prior.id).map(r=>JSON.parse(r.body));
+      const s=packet.scope;
+      requireThat(rows.length===3 && ['eventId','start','espnAthleteId','playerTeam','family','period','bookmaker','line','side'].every(k=>s[k]===target[k]) &&
+        canonical(s.espnTeams)===canonical(target.espnTeams) && canonical(s.participants)===canonical(rows[0].candidate.participants) &&
+        s.fixtureId===rows[0].candidate.fixtureId && s.marketId===rows[1].candidate && s.providerPlayerId===rows[2].candidate.providerPlayerId &&
+        packet.playerSources?.catalogue?.digest===rows[1].digest && packet.playerSources?.odds?.digest===rows[2].digest,
+      'BOOTSTRAP_REVIEW_LINK_MISMATCH');
+    }
+    if (packet.scope.mode === 'bootstrap' || prior || options.authority) {
+      return verifyAuthority(options.authority,packet,synthetic,meta().id,now);
+    }
+  }
+
   function armRelease(confirmed, packet, purpose) {
     if (!synthetic) requireOperationalRelease();
-    requireThat(releaseWorkflow && ['OBSERVATION','SOURCE_ACQUISITION'].includes(purpose) &&
+    requireThat(releaseWorkflow && ['OBSERVATION','SOURCE_ACQUISITION','BOOTSTRAP'].includes(purpose) &&
       confirmed === 'ARM ' + purpose + ' ' + packet?.approval?.scopeDigest, 'OWNER_CONFIRMATION_REQUIRED');
     const copied = structuredClone(packet);
     return mutate('RELEASE_ARMED', (m, now) => {
-      const source = purpose === 'SOURCE_ACQUISITION';
-      const approved = (source ? verifyAcquisition : verifyOperationalIntake)(copied,synthetic,now);
+      const source = purpose !== 'OBSERVATION';
+      if (purpose === 'BOOTSTRAP') requireThat(get("SELECT sql FROM sqlite_schema WHERE type='table' AND name='operation'").sql.includes("'bootstrap'"),'BOOTSTRAP_SCHEMA_UNAVAILABLE');
+      requireThat((purpose === 'BOOTSTRAP') === (copied.scope.mode === 'bootstrap'),'BOOTSTRAP_PURPOSE_REQUIRED');
+      const approved = (source ? verifyAcquisition : verifyOperationalIntake)(copied,synthetic,now,checkAuthority(copied,now));
       const workflow = get('SELECT * FROM workflow WHERE id=1');
       requireThat(m.mode === 'DISABLED' && !m.quarantine && !currentActive() &&
         approved.approval.installationId === m.id && workflow.purpose === null &&
@@ -407,7 +427,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
       const plan = planFor(intent.mode);
       if (releaseWorkflow) {
         const armed = get('SELECT * FROM workflow WHERE id=1');
-        requireThat(armed.purpose === (isAcquisition(intent.mode) ? 'SOURCE_ACQUISITION' : 'OBSERVATION') &&
+        requireThat(armed.purpose === (intent.mode === 'bootstrap' ? 'BOOTSTRAP' : isAcquisition(intent.mode) ? 'SOURCE_ACQUISITION' : 'OBSERVATION') &&
           armed.approval === approval && armed.installation === m.id && armed.generation === m.generation &&
           armed.operation === null && now < armed.expiry && limits &&
           armed.scope === canonical(intent) && armed.limits === canonical(limits), 'ARM_AUTHORIZATION_MISMATCH');
@@ -745,7 +765,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     return () => watcher.close();
   }
 
-  return {classification: synthetic ? 'SYNTHETIC' : 'GENUINE', releaseWorkflow, watchFence, activate, armGenuine, armReleaseRehearsal, confirmSource, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
+  return {classification: synthetic ? 'SYNTHETIC' : 'GENUINE', releaseWorkflow, checkAuthority, watchFence, activate, armGenuine, armReleaseRehearsal, confirmSource, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
     prepareDetached, recover, reserve, seal, updateAllowance};
 }
 

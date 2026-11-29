@@ -12,7 +12,7 @@ const instant = Date.parse('2026-11-29T12:00:00Z');
 const confirmation = (packet,purpose) => 'ARM ' + purpose + ' ' + packet.approval.scopeDigest;
 function rebind(packet) {
   packet.approval.scopeDigest = signature(packet.scope);
-  const supporting = packet.approval.purpose === 'SOURCE_ACQUISITION' ?
+  const supporting = ['SOURCE_ACQUISITION','BOOTSTRAP'].includes(packet.approval.purpose) ?
     [packet.catalogue,packet.subscription,packet.cutover] : [packet.mapping,packet.receipt,packet.playerSources,
       packet.bound,packet.subscription,packet.cutover];
   packet.approval.supportDigest = signature(supporting);
@@ -36,8 +36,8 @@ function acquisitionPacket(now,id,includeCatalogue=false,carryIn=0) {
 
 // A test-only stand-in for separately reviewing the exact source/ESPN identity.
 // Production has no such automatic promotion path.
-function independentlyReviewedDemo(now,id,state,pinnedCatalogue,carryIn=0) {
-  const {packet,fixture} = packetFor('bound',now,id,carryIn);
+function independentlyReviewedDemo(now,id,state,pinnedCatalogue,carryIn=0,mode='bound') {
+  const {packet,fixture} = packetFor(mode,now,id,carryIn);
   const saved = state.read().rows.sourceArtifacts.map(row=>JSON.parse(row.body));
   const odds = saved.find(row=>row.profile==='odds');
   const catalogue = saved.find(row=>row.profile==='catalogue');

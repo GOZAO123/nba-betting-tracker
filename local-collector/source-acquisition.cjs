@@ -6,7 +6,9 @@ const {freezeUnreviewedProviderPlayerPair} = require('./reviewed/provider-player
 const {profileLimits} = require('./transport.cjs');
 const {source, verifyEntitlement} = require('./operational-intake.cjs');
 
+const bootstrap = require('./bootstrap.cjs');
 const ACQUISITION = Object.freeze({
+  bootstrap:Object.freeze(['fixtures','catalogue','odds']),
   'source-odds': Object.freeze(['odds']),
   'source-catalogue-odds': Object.freeze(['catalogue','odds'])
 });
@@ -17,6 +19,7 @@ const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const label = synthetic => synthetic ? 'SYNTHETIC_REHEARSAL' : 'OWNER_REVIEWED_GENUINE';
 
 function validateAcquisitionScope(scope, synthetic) {
+  if (scope?.mode === 'bootstrap') return bootstrap.validateTarget(scope,synthetic);
   requireThat(exact(scope, ['synthetic','mode','approvedAt','expiry','start','espnApproval','fixtureId',
     'participants','marketId','family','period','line','side','playerName','providerPlayerId','catalogueDigest']) &&
     scope.synthetic === synthetic && isAcquisition(scope.mode) && scope.espnApproval === false &&
@@ -37,19 +40,21 @@ function validateAcquisitionScope(scope, synthetic) {
     (scope.mode === 'source-odds' ? hex(scope.catalogueDigest) : scope.catalogueDigest === null), 'INVALID_ACQUISITION_SCOPE');
 }
 
-function verifyAcquisition(packet, synthetic, now) {
+function verifyAcquisition(packet, synthetic, now, authorityCutoff) {
   requireThat(exact(packet, ['schema','class','scope','catalogue','subscription','cutover','approval']) &&
     packet.schema === 1 && packet.class === label(synthetic), 'INTAKE_CLASSIFICATION');
   const {scope, subscription, cutover, approval} = packet;
   validateAcquisitionScope(scope, synthetic);
+  const initial = scope.mode === 'bootstrap';
+  requireThat(!initial || (authorityCutoff && cutover?.policy === 'PERSISTENT_CREDENTIAL_ISOLATION_V1'),'AUTHORITY_UNPROVISIONED');
   requireThat(Number.isSafeInteger(now) && scope.approvedAt <= now && now < scope.expiry &&
     scope.start <= now + 72 * 3600000 &&
     new Date(now).toISOString().slice(0,10) === new Date(scope.approvedAt).toISOString().slice(0,10),
   'OPERATIONAL_SCOPE_EXPIRED');
   const plan = ACQUISITION[scope.mode];
-  const expiry = verifyEntitlement(cutover, subscription, synthetic, scope, now, plan, approval);
+  const expiry = verifyEntitlement(cutover, subscription, synthetic, scope, now, plan, approval, authorityCutoff);
   requireThat(exact(approval, ['class','id','installationId','scopeDigest','supportDigest','issuedAt','expiresAt',
-    'providerMax','espnMax','purpose']) && approval.class === label(synthetic) && approval.purpose === 'SOURCE_ACQUISITION' &&
+    'providerMax','espnMax','purpose']) && approval.class === label(synthetic) && approval.purpose === (initial ? 'BOOTSTRAP' : 'SOURCE_ACQUISITION') &&
     uuid(approval.id) && uuid(approval.installationId) && approval.scopeDigest === signature(scope) &&
     approval.supportDigest === signature([packet.catalogue,subscription,cutover]) &&
     approval.issuedAt === scope.approvedAt && approval.expiresAt === scope.expiry &&
@@ -96,7 +101,19 @@ function identifyUnreviewed(scope, catalogue, odds, now) {
     snapshotReference:'ODDSPAPI_MANUAL_' + odds.digest.slice(0,32).toUpperCase()
   });
   requireThat(candidate && candidate.freshness === 'FRESH_WITHIN_15_MIN', 'ACQUISITION_QUOTE_UNAVAILABLE');
-  return {providerPlayerId:found[0], marketId:scope.marketId, fixtureId:scope.fixtureId,
+  let witness = {};
+  if (scope.mode === 'bootstrap') {
+    const outcome = candidate.outcomes[scope.side];
+    const player = outcomes[outcome.outcomeId].players[found[0]];
+    const team = scope.participants[scope.espnTeams.indexOf(scope.playerTeam)];
+    requireThat([0,1].every(i=>{const row=outcomes[outcomeIds[i]].players[found[0]];return row.participantId===undefined || String(row.participantId)===team;}),'BOOTSTRAP_PLAYER_TEAM_MISMATCH');
+    const rows=Array.isArray(catalogue.data)?catalogue.data:catalogue.data.data;
+    const definition=rows.find(row=>String(row.marketId)===scope.marketId);
+    const price=odds.lexical(player,'price'), line=catalogue.lexical(definition,'handicap');
+    requireThat(typeof price==='string' && Number(price)===outcome.price && typeof line==='string' && Number(line)===scope.line,'BOOTSTRAP_WITNESS_MISMATCH');
+    witness={price,line};
+  }
+  return {...witness,providerPlayerId:found[0], marketId:scope.marketId, fixtureId:scope.fixtureId,
     quoteDigest:candidate.digest, sourceReference:candidate.sourceReference};
 }
 
@@ -107,10 +124,17 @@ function validateSourceRecord(record, scope, profile, sourceDigest, expiry) {
     record.digest === sourceDigest && sha(Buffer.from(record.raw)) === sourceDigest &&
     Number.isSafeInteger(record.capturedAt) && record.capturedAt >= scope.approvedAt && record.capturedAt < expiry,
   'INVALID_SOURCE_RECORD');
-  const decoded = source({class:label(scope.synthetic),type:profile === 'catalogue' ? 'ODDSPAPI_CATALOGUE':'ODDSPAPI_ODDS',
+  const sourceType = profile === 'fixtures' ? 'ODDSPAPI_FIXTURES' : profile === 'catalogue' ? 'ODDSPAPI_CATALOGUE':'ODDSPAPI_ODDS';
+  const decoded = source({class:label(scope.synthetic),type:sourceType,
     reference:'reviewed-local-source',capturedAt:record.capturedAt,digest:record.digest,raw:record.raw},
-  profile === 'catalogue' ? 'ODDSPAPI_CATALOGUE':'ODDSPAPI_ODDS',scope.synthetic,
+  sourceType,scope.synthetic,
   scope.approvedAt,expiry,profileLimits(profile)[0]);
+  if (scope.mode === 'bootstrap') {
+    if (profile === 'fixtures') requireThat(signature(record.candidate) === signature(bootstrap.fixture(scope,decoded,record.capturedAt)),'INVALID_SOURCE_CANDIDATE');
+    else if (profile === 'catalogue') requireThat(record.candidate === bootstrap.market(scope,decoded),'INVALID_SOURCE_CANDIDATE');
+    else requireThat(record.candidate && id(record.candidate.providerPlayerId),'INVALID_SOURCE_CANDIDATE');
+    return decoded;
+  }
   if (profile === 'catalogue') {
     requireThat(record.candidate === null, 'INVALID_SOURCE_CANDIDATE');
     catalogueMatch(scope,decoded);

@@ -8,6 +8,7 @@ const {readHiddenCredential} = require('./credential-input.cjs');
 const {requestProduction} = require('./node-https-boundary.cjs');
 const {requireOperationalRelease} = require('./release-fence.cjs');
 const {binding, catalogueMatch, observation} = require('./selection.cjs');
+const bootstrap = require('./bootstrap.cjs');
 const {PLANS} = require('./transport.cjs');
 const {verifyAcquisition, identifyUnreviewed} = require('./source-acquisition.cjs');
 
@@ -16,7 +17,8 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
     confirmed === (synthetic ? (acquisition ? 'RUN SOURCE REHEARSAL' : 'RUN OPERATIONAL REHEARSAL') :
       'RUN APPROVED GENUINE TRIAL') && (!acquisition || state.releaseWorkflow),
   'OPERATIONAL_CONFIRMATION_REQUIRED');
-  const p = (acquisition ? verifyAcquisition : verifyOperationalIntake)(structuredClone(packet), synthetic, now());
+  packet = structuredClone(packet);
+  const p = (acquisition ? verifyAcquisition : verifyOperationalIntake)(packet, synthetic, now(), state.checkAuthority(packet,now()));
   const current = state.read();
   requireThat(current.status.installation === 'ENABLED' &&
     current.rows.installation[0].id === p.approval.installationId, 'OPERATIONAL_INSTALLATION_MISMATCH');
@@ -28,6 +30,8 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
   const credential = runCredential(readHidden, signal);
   let closeWatcher = () => {};
   let timer;
+  const initial = p.scope.mode === 'bootstrap';
+  const resolved = {...p.scope,providerPlayerId:null};
   let fixtures;
   let catalogue = p.catalogue;
   let bound = p.bound;
@@ -37,14 +41,21 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
     timer = setTimeout(() => local.abort(), Math.max(1, p.limits.expiresAt - now()));
     for (const [ordinal, profile] of (acquisition ? p.plan : PLANS[p.scope.mode]).entries()) {
       requireThat(!signal.aborted && now() < p.limits.expiresAt, 'OPERATIONAL_RUN_STOPPED');
+      state.checkAuthority(packet,now());
       const grant = state.burn(id, ordinal, profile);
       const admission = state.prepareDetached(grant);
       const adapter = createHttpsCandidate({request(options, receive) {
+        const checked=now();
+        requireThat(!signal.aborted && checked<p.limits.expiresAt,'OPERATIONAL_RUN_STOPPED');
+        state.checkAuthority(packet,checked);
         requested.push(profile);
         return request(profile, p.scope.start, options, receive);
       }});
       const attempt = await adapter({profile, fixtureStart: p.scope.start, admission, signal,
-        captureOriginal: acquisition, getCredential: profile === 'scoreboard' ? undefined : credential.copy});
+        captureOriginal: acquisition, getCredential: profile === 'scoreboard' ? undefined : abort => {
+          state.checkAuthority(packet,now());
+          return credential.copy(abort);
+        }});
       if (attempt.status !== 'CONFIRMED_RESPONSE') {
         return {synthetic, id, status: attempt.status, recoveryRequired: Boolean(attempt.recoveryRequired), requested};
       }
@@ -59,12 +70,19 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
           bound = binding(p.scope, fixtures, parsed, p.mapping, captured, captured);
         }
         if (profile === 'catalogue') {
-          catalogueMatch(p.scope, parsed);
+          if (initial) resolved.marketId = bootstrap.market(p.scope,parsed);
+          else catalogueMatch(p.scope, parsed);
           catalogue = parsed;
         }
         if (acquisition) {
           const capturedAt = now();
-          const candidate = profile === 'odds' ? identifyUnreviewed(p.scope,catalogue,parsed,capturedAt) : null;
+          let candidate = null;
+          if (initial && profile === 'fixtures') {
+            candidate = bootstrap.fixture(p.scope,parsed,capturedAt);
+            Object.assign(resolved,candidate);
+          }
+          if (initial && profile === 'catalogue') candidate = resolved.marketId;
+          if (profile === 'odds') candidate = identifyUnreviewed(initial ? resolved : p.scope,catalogue,parsed,capturedAt);
           sourceRecord = {kind:'UNREVIEWED_SOURCE_EVIDENCE', synthetic, profile, capturedAt,
             raw:parsed.raw,digest:parsed.digest,candidate};
         } else if (profile === 'odds') {

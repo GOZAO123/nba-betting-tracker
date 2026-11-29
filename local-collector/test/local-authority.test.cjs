@@ -1,0 +1,34 @@
+'use strict';
+const guard=require('./offline-guard.cjs');
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {randomUUID}=require('node:crypto');
+
+test('owner-private synthetic manifest supports provisioning, byte verification and revocation',t=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nba75f-anchor-'));
+  t.after(()=>{assert.equal(path.dirname(temp),path.resolve(os.tmpdir()));assert.match(path.basename(temp),/^nba75f-anchor-[a-zA-Z0-9]+$/);
+    fs.rmSync(temp,{recursive:true});});
+  guard.enableInteractiveAcl(temp);
+  const {privateFolder,stateName}=require('../windows-acl.cjs');
+  const {localAuthority,verifyAuthority}=require('../evidence-authority.cjs');
+  const {bootstrapPacket,provision}=require('./authority-fixture.cjs');
+  const {instant}=require('./release-fixture.cjs');
+  const folder=path.join(temp,stateName);
+  privateFolder('Create',folder);
+  const id=randomUUID();
+  const {packet}=bootstrapPacket(id);
+  const demo=provision(packet);
+  const {manifest,pin,files}=demo.current();
+  const save=(n,x)=>fs.writeFileSync(path.join(folder,n),x,{flag:'wx'});
+  for(const [name,bytes] of Object.entries(files))save('authority-source-'+manifest.sources[name].digest+'.json',bytes);
+  save('authority-'+pin+'.json',JSON.stringify(manifest));
+  save('authority-active.json',JSON.stringify({pin}));
+  const trust=localAuthority(folder,demo.release);
+  assert.ok(verifyAuthority(trust,packet,true,id,instant));
+  fs.writeFileSync(path.join(folder,'authority-active.json'),'{}');
+  assert.throws(()=>verifyAuthority(trust,packet,true,id,instant),/AUTHORITY_REVOKED/);
+  assert.equal(guard.count(),0);
+});
