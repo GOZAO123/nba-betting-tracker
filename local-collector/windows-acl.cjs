@@ -6,6 +6,7 @@ const {spawnSync} = require('node:child_process');
 const {plainPath, requireThat} = require('./format.cjs');
 
 const stateName = 'NBA-52D71-synthetic-only';
+const genuineStateName = 'NBA-52D73-genuine-disabled';
 // Fixed Windows filesystem operation. The path travels in a private stdin
 // pipe, never as interpolated PowerShell code. This does not handle DPAPI.
 const ACL_COMMAND = String.raw`
@@ -14,7 +15,7 @@ try {
     $lines = [Console]::In.ReadToEnd().Split([char]10)
     if ($lines.Length -ne 2 -or $lines[0] -notin @('Create','Verify')) { throw 'input' }
     $target = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($lines[1]))
-    if ($target -notmatch '^[a-zA-Z]:\\' -or [IO.Path]::GetFileName($target) -cne 'NBA-52D71-synthetic-only') { throw 'path' }
+    if ($target -notmatch '^[a-zA-Z]:\\' -or [IO.Path]::GetFileName($target) -cnotin @('NBA-52D71-synthetic-only','NBA-52D73-genuine-disabled')) { throw 'path' }
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($target))
     if ($drive.DriveFormat -ne 'NTFS' -or $drive.DriveType -ne [IO.DriveType]::Fixed) { throw 'volume' }
     $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -67,7 +68,7 @@ function aclInvocation(verb, location) {
   const root = process.env.SystemRoot || 'C:\\Windows';
   const target = plainPath(location, true);
   requireThat(process.platform === 'win32' && /^[a-z]:\\/i.test(root) &&
-    /^[a-z]:\\/i.test(target) && path.basename(target) === stateName &&
+    /^[a-z]:\\/i.test(target) && [stateName,genuineStateName].includes(path.basename(target)) &&
     ['Create', 'Verify'].includes(verb), 'INVALID_PRIVATE_STATE_PATH');
   const exe = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return [exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ACL_COMMAND], {
@@ -78,6 +79,7 @@ function aclInvocation(verb, location) {
 }
 
 function privateFolder(verb, location, execute = spawnSync) {
+  requireThat([stateName,genuineStateName].includes(path.basename(path.resolve(location))), 'INVALID_PRIVATE_STATE_PATH');
   if (verb === 'Create') {
     plainPath(path.dirname(location), true);
     fs.mkdirSync(location, {mode: 0o700});
@@ -87,4 +89,4 @@ function privateFolder(verb, location, execute = spawnSync) {
     'PRIVATE_NTFS_STATE_UNAVAILABLE');
 }
 
-module.exports = {aclInvocation, privateFolder, stateName};
+module.exports = {aclInvocation, privateFolder, stateName, genuineStateName};

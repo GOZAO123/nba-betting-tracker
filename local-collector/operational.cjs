@@ -9,12 +9,14 @@ const {requestProduction} = require('./node-https-boundary.cjs');
 const {requireOperationalRelease} = require('./release-fence.cjs');
 const {binding, catalogueMatch, observation} = require('./selection.cjs');
 const {PLANS} = require('./transport.cjs');
+const {verifyAcquisition, identifyUnreviewed} = require('./source-acquisition.cjs');
 
-async function execute(state, packet, synthetic, confirmed, {now, readHidden, request, signal: outer}) {
+async function execute(state, packet, synthetic, confirmed, {now, readHidden, request, signal: outer, acquisition = false}) {
   requireThat(state.classification === (synthetic ? 'SYNTHETIC' : 'GENUINE') &&
-    confirmed === (synthetic ? 'RUN OPERATIONAL REHEARSAL' : 'RUN APPROVED GENUINE TRIAL'),
+    confirmed === (synthetic ? (acquisition ? 'RUN SOURCE REHEARSAL' : 'RUN OPERATIONAL REHEARSAL') :
+      'RUN APPROVED GENUINE TRIAL') && (!acquisition || state.releaseWorkflow),
   'OPERATIONAL_CONFIRMATION_REQUIRED');
-  const p = verifyOperationalIntake(structuredClone(packet), synthetic, now());
+  const p = (acquisition ? verifyAcquisition : verifyOperationalIntake)(structuredClone(packet), synthetic, now());
   const current = state.read();
   requireThat(current.status.installation === 'ENABLED' &&
     current.rows.installation[0].id === p.approval.installationId, 'OPERATIONAL_INSTALLATION_MISMATCH');
@@ -27,13 +29,13 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
   let closeWatcher = () => {};
   let timer;
   let fixtures;
-  let catalogue;
+  let catalogue = p.catalogue;
   let bound = p.bound;
   const requested = [];
   try {
     closeWatcher = state.watchFence(id, () => local.abort());
     timer = setTimeout(() => local.abort(), Math.max(1, p.limits.expiresAt - now()));
-    for (const [ordinal, profile] of PLANS[p.scope.mode].entries()) {
+    for (const [ordinal, profile] of (acquisition ? p.plan : PLANS[p.scope.mode]).entries()) {
       requireThat(!signal.aborted && now() < p.limits.expiresAt, 'OPERATIONAL_RUN_STOPPED');
       const grant = state.burn(id, ordinal, profile);
       const admission = state.prepareDetached(grant);
@@ -42,12 +44,13 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
         return request(profile, p.scope.start, options, receive);
       }});
       const attempt = await adapter({profile, fixtureStart: p.scope.start, admission, signal,
-        getCredential: profile === 'scoreboard' ? undefined : credential.copy});
+        captureOriginal: acquisition, getCredential: profile === 'scoreboard' ? undefined : credential.copy});
       if (attempt.status !== 'CONFIRMED_RESPONSE') {
         return {synthetic, id, status: attempt.status, recoveryRequired: Boolean(attempt.recoveryRequired), requested};
       }
       const parsed = attempt.parsed;
       let saved;
+      let sourceRecord;
       try {
         requireThat(!signal.aborted && now() < p.limits.expiresAt, 'OPERATIONAL_RUN_STOPPED');
         if (profile === 'fixtures') fixtures = parsed;
@@ -59,19 +62,28 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
           catalogueMatch(p.scope, parsed);
           catalogue = parsed;
         }
-        if (profile === 'odds') {
+        if (acquisition) {
+          const capturedAt = now();
+          const candidate = profile === 'odds' ? identifyUnreviewed(p.scope,catalogue,parsed,capturedAt) : null;
+          sourceRecord = {kind:'UNREVIEWED_SOURCE_EVIDENCE', synthetic, profile, capturedAt,
+            raw:parsed.raw,digest:parsed.digest,candidate};
+        } else if (profile === 'odds') {
           requireThat(now() - bound.capturedAt <= 300000, 'BOUND_EVIDENCE_STALE');
           saved = observation(p.scope, catalogue, parsed, bound, p.receipt, now());
         }
       } catch {
-        try { state.fail(id, 'OPERATIONAL_VALIDATION_FAILED', parsed.digest); }
+        try { state.fail(id, 'OPERATIONAL_VALIDATION_FAILED', acquisition ? null : parsed.digest); }
         catch { return {synthetic, id, status: 'AMBIGUOUS', recoveryRequired: true, requested}; }
         return {synthetic, id, status: 'RESPONSE_REJECTED', requested};
       }
-      state.confirm(id, ordinal, parsed.digest, saved);
+      if (acquisition) state.confirmSource(id,ordinal,sourceRecord);
+      else state.confirm(id, ordinal, parsed.digest, saved);
     }
-    return {synthetic, id, status: 'COMPLETE', requested};
+    return {synthetic, id, status: acquisition ? 'UNREVIEWED_SOURCES_SAVED' : 'COMPLETE', requested};
   } catch {
+    if (state.releaseWorkflow) {
+      try { state.seal(synthetic ? 'SEAL SYNTHETIC' : 'SEAL GENUINE'); } catch {}
+    }
     return {synthetic, id, status: 'RECOVERY_REQUIRED', requested};
   } finally {
     local.abort();
@@ -86,12 +98,17 @@ function runOperationalRehearsal(state, packet, confirmed, {request, readHidden,
   return execute(state, packet, true, confirmed, {now, readHidden, request, signal});
 }
 
-function runGenuineTrial(state, packet, confirmed, signal) {
+function runGenuineTrial(state, packet, confirmed, signal, acquisition = false) {
   requireOperationalRelease();
   return execute(state, packet, false, confirmed, {
-    now: Date.now, signal, request: requestProduction,
+    now: Date.now, signal, request: requestProduction, acquisition,
     readHidden: abort => readHiddenCredential(process.stdin, process.stdout, abort)
   });
 }
 
-module.exports = {runOperationalRehearsal, runGenuineTrial};
+function runAcquisitionRehearsal(state, packet, confirmed, {request, readHidden, now = Date.now, signal} = {}) {
+  requireThat(typeof request === 'function' && typeof readHidden === 'function', 'SYNTHETIC_INTERFACES_REQUIRED');
+  return execute(state,packet,true,confirmed,{now,readHidden,request,signal,acquisition:true});
+}
+
+module.exports = {runOperationalRehearsal, runAcquisitionRehearsal, runGenuineTrial};

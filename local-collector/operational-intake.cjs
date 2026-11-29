@@ -91,19 +91,8 @@ function verifyCutover(cutover, synthetic, now, day) {
   }
 }
 
-function verifyOperationalIntake(packet, synthetic, now) {
-  requireThat(typeof synthetic === 'boolean' && Number.isSafeInteger(now) && now >= 0 &&
-    exact(packet, ['schema','class','scope','mapping','receipt','playerSources','bound','subscription','cutover','approval']) &&
-    packet.schema === 1 && packet.class === label(synthetic), 'INTAKE_CLASSIFICATION');
-  const {scope, mapping, receipt, cutover, subscription, approval} = packet;
-  validateIntent(scope, synthetic);
-  checkedMapping(scope, mapping);
-  requireThat(age(scope.approvedAt, now, 120000) && now < scope.expiry &&
-    scope.expiry - scope.approvedAt <= 120000 && scope.expiry <= scope.start - 300000 &&
-    scope.start <= now + 72 * 3600000 && iso(scope.approvedAt).slice(0,10) === iso(now).slice(0,10),
-  'OPERATIONAL_SCOPE_EXPIRED');
+function verifyEntitlement(cutover, subscription, synthetic, scope, now, plan) {
   const day = iso(now).slice(0,10);
-  const plan = PLANS[scope.mode];
   const slots = plan.filter(profile => profile !== 'scoreboard').length;
   verifyCutover(cutover, synthetic, now, day);
   requireThat(cutover.verifiedAt <= scope.approvedAt, 'CUTOVER_AFTER_APPROVAL');
@@ -119,6 +108,23 @@ function verifyOperationalIntake(packet, synthetic, now) {
     subscription.bookmaker === 'betano.pt' && subscription.sport === 'NBA' && subscription.tournament === 132 &&
     subscription.pregameProps === true && subscription.metering === 'ONE_PER_PROVIDER_PROFILE' &&
     hex(subscription.evidenceDigest) && cutover.dailyCarryIn + slots <= 6, 'ENTITLEMENT_OR_HEADROOM_UNKNOWN');
+  return Math.min(subscription.renewalAt, subscription.checkedAt + 900000, scope.expiry);
+}
+
+function verifyOperationalIntake(packet, synthetic, now) {
+  requireThat(typeof synthetic === 'boolean' && Number.isSafeInteger(now) && now >= 0 &&
+    exact(packet, ['schema','class','scope','mapping','receipt','playerSources','bound','subscription','cutover','approval']) &&
+    packet.schema === 1 && packet.class === label(synthetic), 'INTAKE_CLASSIFICATION');
+  const {scope, mapping, receipt, cutover, subscription, approval} = packet;
+  validateIntent(scope, synthetic);
+  checkedMapping(scope, mapping);
+  requireThat(age(scope.approvedAt, now, 120000) && now < scope.expiry &&
+    scope.expiry - scope.approvedAt <= 120000 && scope.expiry <= scope.start - 300000 &&
+    scope.start <= now + 72 * 3600000 && iso(scope.approvedAt).slice(0,10) === iso(now).slice(0,10),
+  'OPERATIONAL_SCOPE_EXPIRED');
+  const plan = PLANS[scope.mode];
+  const slots = plan.filter(profile => profile !== 'scoreboard').length;
+  const expiresAt = verifyEntitlement(cutover,subscription,synthetic,scope,now,plan);
   requireThat(exact(approval, ['class','id','scopeDigest','supportDigest','installationId',
     'issuedAt','expiresAt','estimateRequired','espnApproved','providerMax','espnMax']) &&
     approval.class === label(synthetic) && uuid(approval.id) && uuid(approval.installationId) &&
@@ -146,7 +152,7 @@ function verifyOperationalIntake(packet, synthetic, now) {
   }
   return {scope, mapping, receipt, bound, approval, limits: {
     carryIn: cutover.dailyCarryIn, remaining: subscription.remaining,
-    expiresAt: Math.min(subscription.renewalAt, subscription.checkedAt + 900000, scope.expiry),
+    expiresAt,
     evidenceDigest: sha(canonical([approval.supportDigest, approval.scopeDigest, approval.id]))
   }};
 }
@@ -156,4 +162,4 @@ function readOperationalPacket(file) {
   return parse(readBounded(file, cap), cap).data;
 }
 
-module.exports = {CALLERS, readOperationalPacket, verifyOperationalIntake};
+module.exports = {CALLERS, source, verifyEntitlement, readOperationalPacket, verifyOperationalIntake};

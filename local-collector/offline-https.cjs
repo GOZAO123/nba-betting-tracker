@@ -60,7 +60,7 @@ function obtain(getCredential, signal) {
   });
 }
 
-function readResponse(incoming, cap, secret, signal, remaining) {
+function readResponse(incoming, cap, secret, signal, remaining, captureOriginal) {
   const type = incoming.headers?.['content-type'];
   const length = incoming.headers?.['content-length'];
   const encoding = incoming.headers?.['content-encoding'];
@@ -88,6 +88,7 @@ function readResponse(incoming, cap, secret, signal, remaining) {
         (length === undefined || size === Number(length)), 'TRUNCATED_RESPONSE');
       body = Buffer.concat(chunks, size);
       const parsed = safePayload(body, cap, secret);
+      if (captureOriginal) parsed.raw = body.toString('utf8');
       requireThat(!signal.aborted && remaining() > 0, 'RESPONSE_STOPPED');
       return parsed;
     } finally {
@@ -97,7 +98,7 @@ function readResponse(incoming, cap, secret, signal, remaining) {
   })();
 }
 
-function singleRequest(request, options, cap, secret, signal, remaining) {
+function singleRequest(request, options, cap, secret, signal, remaining, captureOriginal) {
   return new Promise((resolve, reject) => {
     let req;
     let res;
@@ -122,7 +123,7 @@ function singleRequest(request, options, cap, secret, signal, remaining) {
       req = request(options, incoming => {
         res = incoming;
         if (settled) return res.destroy();
-        try { Promise.resolve(readResponse(res, cap, secret, signal, remaining)).then(release, fail); }
+        try { Promise.resolve(readResponse(res, cap, secret, signal, remaining, captureOriginal)).then(release, fail); }
         catch { fail(); }
       });
       req.once('error', fail);
@@ -135,7 +136,7 @@ function singleRequest(request, options, cap, secret, signal, remaining) {
 
 function createHttpsCandidate({request, monotonic = () => performance.now()} = {}) {
   requireThat(typeof request === 'function', 'OFFLINE_HTTPS_BOUNDARY_REQUIRED');
-  return async function execute({profile, fixtureStart, admission, getCredential, signal: outer}) {
+  return async function execute({profile, fixtureStart, admission, getCredential, signal: outer, captureOriginal = false}) {
     let key;
     let timer;
     let started = false;
@@ -185,7 +186,7 @@ function createHttpsCandidate({request, monotonic = () => performance.now()} = {
       timer.close();
       requireThat(remaining() > 0, AMBIGUOUS);
       const send = deadlineSignal(remaining(), signal);
-      const parsed = await singleRequest(request, options, cap, key, send.signal, remaining)
+      const parsed = await singleRequest(request, options, cap, key, send.signal, remaining, captureOriginal === true)
         .finally(send.close);
       return {status: 'CONFIRMED_RESPONSE', parsed};
     } catch {

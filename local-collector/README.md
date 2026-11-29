@@ -41,3 +41,9 @@ Run `node operational-cli.cjs` to view the blocked genuine status. All activatio
 Before any future genuine operation, independently review and authorize the operational release change and obtain a qualifying genuine packet. The packet binds the owner, installation, exact fixture/player/market, source evidence, estimated-model requirements, current eligibility and cutover proofs. Genuine evidence explicitly states OddsPapi-reported Betano PT observation and bookmaker verification UNVERIFIED.
 
 Run the added qualifications with `node --no-warnings --experimental-test-isolation=none --require ./test/offline-guard.cjs --test ./test/operational.test.cjs`. The companion review outside the repository contains the proposed cutover and owner readiness checks.
+
+## Step 52D.74 first-observation preparation
+
+The genuine executable stays blocked at startup. It has prepared commands for owner-private initialization, status, bounded packet validation, exact arming and run confirmation, sealing, recovery and verified export. The same release SQLite authority supports one optional preliminary source acquisition and one independently approved observation. A successful acquisition saves only unreviewed source bytes, closes the arm and permits a separate observation approval. Failed or ambiguous acquisition and every terminal observation seal the installation.
+
+For an exact eligible fixture and player scope, preliminary acquisition is odds-only when a matching catalogue is already retained, otherwise catalogue then odds. It adds no ESPN call, and sufficient roster identity evidence still needs independent owner review. The synthetic fixtures simulate that review; production code never auto-promotes a source. Both phases retain daily and subscription debits.

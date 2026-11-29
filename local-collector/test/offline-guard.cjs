@@ -110,4 +110,11 @@ function releaseProbe(operational) {
     env:{...childEnv(), ODDSPAPI_ENABLED:'true', LIVE_ENABLE:'1'}});
 }
 
-module.exports = {checkSyntheticAcl, count: () => attempts, enableInteractiveAcl, releaseProbe, startFakeDpapi, startWorker};
+function releaseWorkflowProbe(verb) {
+  if (!['init','status','validate','arm','run','seal','recover','export'].includes(verb)) return deny();
+  return originalSpawnSync(process.execPath,['--no-warnings','--require',guardPath,
+    path.join(__dirname,'..','operational-cli.cjs'),verb,'source','X:/not-examined.json'],
+  {encoding:'utf8',timeout:5000,maxBuffer:4096,shell:false,windowsHide:true,
+    env:{...childEnv(), ODDSPAPI_ENABLED:'true', LIVE_ENABLE:'1'}});
+}
+module.exports = {checkSyntheticAcl, count: () => attempts, enableInteractiveAcl, releaseProbe, releaseWorkflowProbe, startFakeDpapi, startWorker};

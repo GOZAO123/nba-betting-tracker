@@ -27,6 +27,27 @@ async function main() {
     process.stdout.write(JSON.stringify({attempts: guard.count()}) + '\n');
     return;
   }
+  if (input.action === 'release-crash') {
+    const {openReleaseRehearsal}=require('../state.cjs');
+    const {runOperationalRehearsal}=require('../operational.cjs');
+    const {packetFor,injectedRequest}=require('./operational-fixture.cjs');
+    const {confirmation,fake}=require('./release-fixture.cjs');
+    let calls=0, confirms=0;
+    const authority=openReleaseRehearsal(input.folder,{wall:()=>input.now,elapsed:()=>0,fault(phase){
+      if(phase===input.phase && (phase!=='CONFIRMED:before-ack'||++confirms===2)){
+        pauseForKill(phase,calls);
+      }
+    }});
+    try{
+      const id=authority.read().rows.installation[0].id;
+      const {packet,fixture}=packetFor('bound',input.now,id);
+      authority.armReleaseRehearsal(confirmation(packet,'OBSERVATION'),packet,'OBSERVATION');
+      await runOperationalRehearsal(authority,packet,'RUN OPERATIONAL REHEARSAL',{
+        now:()=>input.now,readHidden:fake,request:injectedRequest(fixture,{onRequest(){calls++;}})
+      });
+    }finally{authority.close();}
+    return;
+  }
   if (input.action === 'operational-crash') {
     const {runOperationalRehearsal} = require('../operational.cjs');
     const {packetFor, injectedRequest} = require('./operational-fixture.cjs');

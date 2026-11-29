@@ -5,8 +5,11 @@ const path = require('node:path');
 const {canonical, exact, parse, plainPath, readBounded, requireThat, sha} = require('./format.cjs');
 const {signature, validateIntent} = require('./selection.cjs');
 const {PLANS} = require('./transport.cjs');
+const {ACQUISITION,isAcquisition,validateAcquisitionScope,validateSourceRecord,identifyUnreviewed} = require('./source-acquisition.cjs');
 
 const LIMIT = 20 << 20;
+const RELEASE_LIMIT = 96 << 20;
+const SOURCE_LABEL = 'UNREVIEWED_SOURCE_EVIDENCE';
 const LABEL = 'SYNTHETIC OFFLINE TEST DATA — EXCLUDED FROM GENUINE RESEARCH';
 const GENUINE_LABEL = 'OddsPapi-reported Betano PT observation';
 const hex = /^[a-f0-9]{64}$/;
@@ -15,7 +18,8 @@ const {verifyObservation, verifyPermitLifecycle} = require('./evidence-semantics
 
 function verify(bundle) {
   requireThat(exact(bundle, ['version', 'synthetic', 'label', 'content', 'digest']) &&
-    bundle.version === 1 && typeof bundle.synthetic === 'boolean' && bundle.label === (bundle.synthetic ? LABEL : GENUINE_LABEL) &&
+    [1,2].includes(bundle.version) && typeof bundle.synthetic === 'boolean' &&
+    (bundle.synthetic ? bundle.label === LABEL : [GENUINE_LABEL,SOURCE_LABEL].includes(bundle.label)) &&
     sha(canonical(bundle.content)) === bundle.digest, 'INVALID_EXPORT_DIGEST');
   const {installation, daily, attempts} = bundle.content;
   requireThat(exact(bundle.content, ['installation', 'daily', 'attempts']) && uuid.test(installation) &&
@@ -27,8 +31,11 @@ function verify(bundle) {
   let active = 0;
   for (const entry of attempts) {
     const {operation: op, scope, slots, observation} = entry;
-    validateIntent(scope, bundle.synthetic);
-    requireThat(exact(entry, ['operation', 'scope', 'slots', 'observation']) &&
+    const acquisition = bundle.version === 2 && isAcquisition(scope?.mode);
+    if (acquisition) validateAcquisitionScope(scope,bundle.synthetic);
+    else validateIntent(scope, bundle.synthetic);
+    const plan = acquisition ? ACQUISITION[scope.mode] : PLANS[scope.mode];
+    requireThat(exact(entry, acquisition ? ['operation','scope','slots','observation','sources'] : ['operation','scope','slots','observation']) &&
       exact(op, ['id','approval','mode','day','period','slots','generation','expiry','status']) &&
       typeof op.id === 'string' && typeof op.approval === 'string' &&
       Number.isSafeInteger(op.generation) && op.generation > 0 &&
@@ -39,16 +46,16 @@ function verify(bundle) {
       op.period === op.day?.slice(0,7) && hex.test(op.id) && !ids.has(op.id) && uuid.test(op.approval) && !approvals.has(op.approval) &&
       op.id === sha(canonical([1, installation, op.generation, op.approval, signature(scope)])) &&
       op.mode === scope.mode && op.day === new Date(scope.approvedAt).toISOString().slice(0, 10) &&
-      op.slots === (scope.mode === 'fresh' ? 3 : 2) &&
+      op.slots === plan.filter(p => p !== 'scoreboard').length &&
       ['RESERVED', 'ACTIVE', 'COMPLETE', 'FAILED', 'AMBIGUOUS', 'CANCELLED'].includes(op.status) &&
-      Array.isArray(slots) && slots.length === PLANS[scope.mode].length &&
-      (op.status === 'COMPLETE') === Boolean(observation), 'INVALID_EXPORT_ATTEMPT');
+      Array.isArray(slots) && slots.length === plan.length &&
+      (acquisition ? observation === null : (op.status === 'COMPLETE') === Boolean(observation)), 'INVALID_EXPORT_ATTEMPT');
     if (op.status === 'ACTIVE' || op.status === 'RESERVED') active++;
     ids.add(op.id);
     approvals.add(op.approval);
     for (const [ordinal, slot] of slots.entries()) {
       requireThat(exact(slot, ['id','ordinal','profile','status','outcome']) &&
-        typeof slot.id === 'string' && slot.ordinal === ordinal && slot.profile === PLANS[scope.mode][ordinal] &&
+        typeof slot.id === 'string' && slot.ordinal === ordinal && slot.profile === plan[ordinal] &&
         uuid.test(slot.id) && !permits.has(slot.id) &&
         ['ISSUED', 'BURNED', 'CONFIRMED', 'AMBIGUOUS', 'CANCELLED_UNUSED'].includes(slot.status) &&
         (slot.status !== 'CONFIRMED' || hex.test(slot.outcome)) &&
@@ -56,11 +63,32 @@ function verify(bundle) {
       permits.add(slot.id);
     }
     verifyPermitLifecycle(op, slots);
+    if (acquisition) {
+      const confirmed = slots.filter(slot => slot.status === 'CONFIRMED');
+      requireThat(Array.isArray(entry.sources) && entry.sources.length === confirmed.length, 'INVALID_SOURCE_ARCHIVE');
+      let retainedCatalogue;
+      for (const [index, saved] of entry.sources.entries()) {
+        const slot = confirmed[index];
+        requireThat(exact(saved,['ordinal','record']) && saved.ordinal === slot.ordinal, 'INVALID_SOURCE_ARCHIVE');
+        const parsed = validateSourceRecord(saved.record,scope,slot.profile,slot.outcome,op.expiry);
+        if (slot.profile === 'catalogue') retainedCatalogue = parsed;
+        if (slot.profile === 'odds' && retainedCatalogue) {
+          requireThat(canonical(identifyUnreviewed(scope,retainedCatalogue,parsed,saved.record.capturedAt)) ===
+            canonical(saved.record.candidate), 'INVALID_SOURCE_CANDIDATE');
+        }
+      }
+    }
     if (observation) verifyObservation(observation, op, scope, slots, bundle.synthetic);
     totals.set(op.day, (totals.get(op.day) ?? 0) + op.slots);
   }
 
-  requireThat(bundle.synthetic || attempts.some(entry => entry.observation !== null), 'GENUINE_OBSERVATION_UNAVAILABLE');
+  const observed = attempts.filter(entry => entry.observation !== null).length;
+  const acquired = attempts.filter(entry => isAcquisition(entry.scope.mode));
+  if (bundle.version === 2) requireThat(acquired.length <= 1 && attempts.length - acquired.length <= 1,
+    'RELEASE_ARCHIVE_MULTIPLE_TRIALS');
+  requireThat(bundle.synthetic || (observed > 0 ? bundle.label === GENUINE_LABEL :
+    bundle.version === 2 && bundle.label === SOURCE_LABEL && acquired.some(entry => entry.sources.length)),
+  'GENUINE_OBSERVATION_UNAVAILABLE');
   requireThat(active <= 1, 'MULTIPLE_ACTIVE_OPERATIONS');
   const seenDays = new Set();
   for (const day of daily) {
@@ -73,13 +101,14 @@ function verify(bundle) {
   }
   requireThat([...totals.keys()].every(day => seenDays.has(day)), 'MISSING_EXPORT_QUOTA');
   return {synthetic: bundle.synthetic, digest: bundle.digest, attempts: attempts.length,
-    observations: attempts.filter(entry => entry.observation).length};
+    observations: observed, ...(bundle.version === 2 ? {unreviewedSources:acquired.reduce((n,entry) => n + entry.sources.length,0)} : {})};
 }
 
 function exportBundle(state, file) {
   const {rows, status} = state.read();
   const synthetic = status.syntheticOnly;
-  requireThat(synthetic || rows.observation.length > 0, 'GENUINE_OBSERVATION_UNAVAILABLE');
+  const release = Boolean(state.releaseWorkflow);
+  requireThat(synthetic || rows.observation.length > 0 || (release && rows.sourceArtifacts.length > 0), 'GENUINE_OBSERVATION_UNAVAILABLE');
   const content = {
     installation: rows.installation[0].id,
     daily: rows.daily,
@@ -89,14 +118,17 @@ function exportBundle(state, file) {
         operation, scope: JSON.parse(scope),
         slots: rows.permit.filter(slot => slot.operation === operation.id)
           .map(({operation, ...slot}) => slot),
-        observation: saved ? {body: JSON.parse(saved.body), digest: saved.digest} : null
+        observation: saved ? {body: JSON.parse(saved.body), digest: saved.digest} : null,
+        ...(release && isAcquisition(operation.mode) ? {sources:rows.sourceArtifacts.filter(row => row.operation === operation.id)
+          .map(row => ({ordinal:row.ordinal,record:JSON.parse(row.body)}))} : {})
       };
     })
   };
-  const bundle = {version: 1, synthetic, label: synthetic ? LABEL : GENUINE_LABEL, content, digest: signature(content)};
+  const bundle = {version: release ? 2 : 1, synthetic,
+    label: synthetic ? LABEL : rows.observation.length ? GENUINE_LABEL : SOURCE_LABEL, content, digest: signature(content)};
   const checked = verify(bundle);
   const bytes = Buffer.from(canonical(bundle) + '\n');
-  requireThat(bytes.length <= LIMIT, 'EXPORT_TOO_LARGE');
+  requireThat(bytes.length <= (release ? RELEASE_LIMIT : LIMIT), 'EXPORT_TOO_LARGE');
   const target = path.resolve(file);
   plainPath(path.dirname(target), true);
   const fd = fs.openSync(target, 'wx', 0o600);
@@ -108,8 +140,10 @@ function exportBundle(state, file) {
 }
 
 function verifyFile(file) {
-  const bytes = readBounded(file, LIMIT);
-  return {...verify(parse(bytes, LIMIT).data), fileSha256: sha(bytes)};
+  const bytes = readBounded(file, RELEASE_LIMIT);
+  const decoded = parse(bytes,RELEASE_LIMIT).data;
+  requireThat(decoded?.version === 2 || bytes.length <= LIMIT,'EXPORT_TOO_LARGE');
+  return {...verify(decoded), fileSha256: sha(bytes)};
 }
 
 module.exports = {exportBundle, verifyFile};

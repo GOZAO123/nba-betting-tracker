@@ -113,12 +113,13 @@
       "scope": "collector"
     },
     "state.cjs": {
-      "sha256": "f7dd7d4b12ce37baa2da8c41544b0cff237bf4c85610b301693110c1d90eb97f",
+      "sha256": "b1be272156d608bfa0d6b0a00d0ba2c7891e36ed9f70cdd79fcb90093c7c9557",
       "imports": [
         "./format.cjs",
         "./operational-intake.cjs",
         "./release-fence.cjs",
         "./selection.cjs",
+        "./source-acquisition.cjs",
         "./transport.cjs",
         "node:crypto",
         "node:fs",
@@ -162,11 +163,12 @@
       "scope": "collector"
     },
     "evidence.cjs": {
-      "sha256": "8f32f23e5fdd3dd0d4c13e22afab0594b6a587e73154a75dd684d040bae1e062",
+      "sha256": "ddbc94a8037ec2a020605f85e8617588c90f473422aef9b4219e0d905fb16480",
       "imports": [
         "./evidence-semantics.cjs",
         "./format.cjs",
         "./selection.cjs",
+        "./source-acquisition.cjs",
         "./transport.cjs",
         "node:fs",
         "node:path"
@@ -194,7 +196,7 @@
       "scope": "test-only"
     },
     "test/offline-guard.cjs": {
-      "sha256": "3094bff78f01b5aa33a0e6ffa358a145aa68d6aabed68427e3b14413812ffd7a",
+      "sha256": "212d7db151558ed16fa387dc6a06a3b849fbe482cf5a0622c453b429aae970b7",
       "imports": [
         "../windows-acl.cjs",
         "node:child_process",
@@ -216,7 +218,7 @@
       "scope": "test-only"
     },
     "test/worker.cjs": {
-      "sha256": "d47ed150d413f54a6da23c1159a6c0c2922a3088e8c64ce01a40877af475c66c",
+      "sha256": "9d0b2e320f1f57453533c80471b7fbf154c909d57abb087a4bad725a15fa729a",
       "imports": [
         "../collector.cjs",
         "../fixture.cjs",
@@ -224,6 +226,7 @@
         "../state.cjs",
         "./offline-guard.cjs",
         "./operational-fixture.cjs",
+        "./release-fixture.cjs",
         "node:crypto",
         "node:fs"
       ],
@@ -267,7 +270,7 @@
       "scope": "test-only"
     },
     "windows-acl.cjs": {
-      "sha256": "5554a3a7f1ebbb1e2f7fe57a742b1b017deaf3c8ad16aee03fafc4bb6851cfe3",
+      "sha256": "8fecb4520376fb351e43ca96ceb17202826ffcb1c140f86ee6cbecf14de46bac",
       "imports": [
         "./format.cjs",
         "node:child_process",
@@ -307,7 +310,7 @@
       "scope": "collector"
     },
     "offline-https.cjs": {
-      "sha256": "ae1ff79a8d2efb32530f400551b8d0af124bfc7cac2aa51630e87239e3429dee",
+      "sha256": "800bc5c4adcc83b009b9a132899f297585ebbeac549c60e0cde8e50bec9637dc",
       "imports": [
         "./credential-input.cjs",
         "./format.cjs",
@@ -397,14 +400,16 @@
       "scope": "gated-collector"
     },
     "operational-cli.cjs": {
-      "sha256": "cedebe90c7a832289353fec605f96832a5738100ae43d6e0a78d80ced407451c",
+      "sha256": "bb14a7ff29788eb40861066ac5fa9581b39389e076116f8fc1cafd0c359131ca",
       "imports": [
-        "./release-fence.cjs"
+        "./release-cli-commands.cjs",
+        "./release-fence.cjs",
+        "./release-genuine-host.cjs"
       ],
       "scope": "gated-collector"
     },
     "operational-intake.cjs": {
-      "sha256": "e3ff9980e824dffc33f962096b17adb96771c17116c1e1aea3c74fbd666cb349",
+      "sha256": "2793bce2a354b44abdd37b96da80d4b9caa5cd5863bb0c08b2fcebc42550123d",
       "imports": [
         "./format.cjs",
         "./reviewed/provider-player-quote-snapshot",
@@ -414,7 +419,7 @@
       "scope": "gated-collector"
     },
     "operational.cjs": {
-      "sha256": "bd70c405c3934a6e9af96259503df93bcb1a127ec972269013a3843c18c85da7",
+      "sha256": "32e029985c4ec21200f2ea2902c19c09755264922bbfb5af1215637bd54c6140",
       "imports": [
         "./credential-input.cjs",
         "./format.cjs",
@@ -424,6 +429,7 @@
         "./release-fence.cjs",
         "./run-credential.cjs",
         "./selection.cjs",
+        "./source-acquisition.cjs",
         "./transport.cjs"
       ],
       "scope": "gated-collector"
@@ -493,6 +499,92 @@
         "node:tls"
       ],
       "scope": "test-only"
+    },
+    "release-cli-commands.cjs": {
+      "sha256": "ef23b5b7cc3dcc1c52057f1813dc192ef8a68d14b90a0be65a944e3d462d36ae",
+      "imports": [
+        "./evidence.cjs",
+        "./format.cjs",
+        "./operational-intake.cjs",
+        "./source-acquisition.cjs",
+        "./transport.cjs",
+        "node:path"
+      ],
+      "scope": "gated-release"
+    },
+    "release-genuine-host.cjs": {
+      "sha256": "59814a1f788fd54a39cc3e2160825aa26d3529eaedd4ec16f567a7a7f9049994",
+      "imports": [
+        "./format.cjs",
+        "./operational.cjs",
+        "./release-fence.cjs",
+        "./state.cjs",
+        "./windows-acl.cjs",
+        "node:path",
+        "node:process",
+        "node:readline/promises"
+      ],
+      "scope": "gated-release"
+    },
+    "source-acquisition.cjs": {
+      "sha256": "d2c642157de4cb8cc348e862bdc9f678cde67fe09239060af779ab99e3e33e70",
+      "imports": [
+        "./format.cjs",
+        "./operational-intake.cjs",
+        "./reviewed/provider-player-quote-snapshot",
+        "./selection.cjs",
+        "./transport.cjs"
+      ],
+      "scope": "gated-release"
+    },
+    "test/make-release-review.cjs": {
+      "sha256": "2988061b952ed59136979544f0bc81afb89c43c09e8b2fb63961870b6f92e0ea",
+      "imports": [
+        "../evidence.cjs",
+        "../operational.cjs",
+        "../state.cjs",
+        "./offline-guard.cjs",
+        "./release-fixture.cjs",
+        "node:assert/strict",
+        "node:fs",
+        "node:os",
+        "node:path"
+      ],
+      "scope": "test-only"
+    },
+    "test/release-fixture.cjs": {
+      "sha256": "664e03a723564e56ba0e58a9687b3011be23e22c8e3e8e7cc0d5dbafaae8bc5a",
+      "imports": [
+        "../format.cjs",
+        "../reviewed/provider-player-quote-snapshot",
+        "../selection.cjs",
+        "./operational-fixture.cjs",
+        "node:crypto"
+      ],
+      "scope": "test-only"
+    },
+    "test/release.test.cjs": {
+      "sha256": "5c2766d44bcb9c39c0e6592ee3834a4412c7f48c14f4f7002e97f8dcd7b361f6",
+      "imports": [
+        "../evidence.cjs",
+        "../format.cjs",
+        "../operational-cli.cjs",
+        "../operational.cjs",
+        "../release-cli-commands.cjs",
+        "../source-acquisition.cjs",
+        "../state.cjs",
+        "../windows-acl.cjs",
+        "./offline-guard.cjs",
+        "./operational-fixture.cjs",
+        "./release-fixture.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "scope": "test-only"
     }
   },
   "platformProcesses": {
@@ -512,5 +604,15 @@
     "runtime": "Windows Node v22.23.4, no third-party packages",
     "release": "Hard-denied before CLI option parsing, state mutation, real credential acquisition, or real HTTPS transport.",
     "sourceReuse": "Exact prior profile, identity and evidence paths retained. New composition adds strict intake, separate SQLite identity, per-run key lease and private Node HTTPS preparation."
+  },
+  "step52D74": {
+    "parent": "f2bab0322ddbbe96c279b68bf8733f36d88580b7",
+    "workflow": "Separate SQLite release identity with one preliminary acquisition and one terminal observation. Both use a single daily/monthly authority.",
+    "release": "Hard-denied executable and genuine authority, no activation flag",
+    "preserves": [
+      "previous schema 1 synthetic installations and archives",
+      "genuine and synthetic separation",
+      "fixed provider profiles"
+    ]
   }
 }

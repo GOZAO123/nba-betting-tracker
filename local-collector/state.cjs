@@ -10,10 +10,14 @@ const {canonical, parse, plainPath, readBounded, requireThat, sha} = require('./
 const {PLANS} = require('./transport.cjs');
 const {validateIntent} = require('./selection.cjs');
 const {requireOperationalRelease} = require('./release-fence.cjs');
+const {ACQUISITION,isAcquisition,validateAcquisitionScope,verifyAcquisition,validateSourceRecord} = require('./source-acquisition.cjs');
+const {verifyOperationalIntake} = require('./operational-intake.cjs');
 
 const CAP = 6;
 const SYNTHETIC_ID = 0x4e424137;
 const GENUINE_ID = 0x4e424147;
+const RELEASE_REHEARSAL_ID = 0x4e424152;
+const planFor = mode => isAcquisition(mode) ? ACQUISITION[mode] : PLANS[mode];
 const genuineDirectory = 'NBA-52D73-genuine-disabled';
 const DAY = 86400000;
 const WINDOW = 120000;
@@ -43,6 +47,15 @@ const SCHEMA = [
     ['UPDATE', 'DELETE'].map(action =>
       'CREATE TRIGGER ' + table + '_' + action + ' BEFORE ' + action + ' ON ' + table +
       " BEGIN SELECT RAISE(ABORT, 'append only'); END"))
+];
+
+const RELEASE_SCHEMA = [
+  ...SCHEMA.map(sql => sql.replace("mode IN ('fresh','bound')",
+    "mode IN ('fresh','bound','source-odds','source-catalogue-odds')").replace('slots IN (2,3)','slots IN (1,2,3)')),
+  'CREATE TABLE workflow (id INTEGER PRIMARY KEY CHECK(id=1), source_used INTEGER NOT NULL, observation_used INTEGER NOT NULL, purpose TEXT, approval TEXT, scope TEXT, limits TEXT, installation TEXT, generation INTEGER, expiry INTEGER, operation TEXT REFERENCES operation(id))',
+  'CREATE TABLE source_artifact (operation TEXT REFERENCES operation(id), ordinal INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(operation,ordinal))',
+  "CREATE TRIGGER source_artifact_no_update BEFORE UPDATE ON source_artifact BEGIN SELECT RAISE(ABORT, 'append only'); END",
+  "CREATE TRIGGER source_artifact_no_delete BEFORE DELETE ON source_artifact BEGIN SELECT RAISE(ABORT, 'append only'); END"
 ];
 
 function openDb(file, existing) {
@@ -88,6 +101,11 @@ function scan(db) {
     permit: all('permit', 'operation, ordinal'), observation: all('observation', 'operation'),
     journal: all('journal', 'revision')
   };
+  if (db.prepare('PRAGMA user_version').get().user_version === 2) {
+    state.workflow = all('workflow','id');
+    state.sourceArtifacts = all('source_artifact','operation,ordinal');
+    requireThat(state.workflow.length === 1, 'LOCAL_WORKFLOW_MISSING');
+  }
   requireThat(Object.values(state).every(rows => rows.length <= 10000) &&
     state.installation.length === 1, 'LOCAL_STATE_LIMIT_OR_MISSING');
   return state;
@@ -146,7 +164,7 @@ function processStopped(pid) {
   }
 }
 
-function initializeState(location, now, precreated, synthetic) {
+function initializeState(location, now, precreated, synthetic, releaseWorkflow = false) {
   requireThat(validTime(now), 'INVALID_CLOCK');
   const folder = path.resolve(location);
   plainPath(path.dirname(folder), true);
@@ -161,9 +179,12 @@ function initializeState(location, now, precreated, synthetic) {
   const db = openDb(dbPath, false);
   try {
     const cp = atomic(db, () => {
-      db.exec(SCHEMA.join(';\n') + '; PRAGMA user_version=1; PRAGMA application_id=' + (synthetic ? SYNTHETIC_ID : GENUINE_ID) + ';');
+      const app = synthetic ? (releaseWorkflow ? RELEASE_REHEARSAL_ID : SYNTHETIC_ID) : GENUINE_ID;
+      db.exec((releaseWorkflow ? RELEASE_SCHEMA : SCHEMA).join(';\n') + '; PRAGMA user_version=' +
+        (releaseWorkflow ? 2 : 1) + '; PRAGMA application_id=' + app + ';');
+      if (releaseWorkflow) db.exec('INSERT INTO workflow (id,source_used,observation_used) VALUES (1,0,0)');
       db.prepare("INSERT INTO installation VALUES (?,1,1,?,'DISABLED',0)").run(randomUUID(), now);
-      return remember(db, 'INITIALIZED', {syntheticOnly: synthetic});
+      return remember(db, 'INITIALIZED', {syntheticOnly: synthetic, ...(releaseWorkflow ? {releaseWorkflow:true} : {})});
     });
     publish(db, folder, cp, () => {});
     return cp;
@@ -176,10 +197,10 @@ function initialize(location, now = Date.now(), precreated = false) {
 
 function initializeGenuine(location, now = Date.now(), precreated = false) {
   requireThat(path.basename(path.resolve(location)) === genuineDirectory, 'GENUINE_STATE_DIRECTORY_REQUIRED');
-  return initializeState(location, now, precreated, false);
+  return initializeState(location, now, precreated, false, true);
 }
 
-function openInstallation(location, options, synthetic) {
+function openInstallation(location, options, synthetic, releaseWorkflow = false) {
   const folder = plainPath(location, true);
   const db = openDb(path.join(folder, 'collector.sqlite'), true);
   const wall = options.wall ?? Date.now;
@@ -202,9 +223,9 @@ function openInstallation(location, options, synthetic) {
   const permit = (id, ordinal) => get('SELECT * FROM permit WHERE operation=? AND ordinal=?', id, ordinal);
   const currentActive = () => get("SELECT * FROM operation WHERE status IN ('RESERVED','ACTIVE')");
   try {
-    requireThat(get('PRAGMA user_version').user_version === 1 &&
-      get('PRAGMA application_id').application_id === (synthetic ? SYNTHETIC_ID : GENUINE_ID) &&
-      get('SELECT detail FROM journal WHERE revision=1 AND kind=\'INITIALIZED\'')?.detail === canonical({syntheticOnly: synthetic}) &&
+    requireThat(get('PRAGMA user_version').user_version === (releaseWorkflow ? 2 : 1) &&
+      get('PRAGMA application_id').application_id === (synthetic ? (releaseWorkflow ? RELEASE_REHEARSAL_ID : SYNTHETIC_ID) : GENUINE_ID) &&
+      get('SELECT detail FROM journal WHERE revision=1 AND kind=\'INITIALIZED\'')?.detail === canonical({syntheticOnly: synthetic, ...(releaseWorkflow ? {releaseWorkflow:true} : {})}) &&
       db.prepare('PRAGMA integrity_check(1)').all().every(row => row.integrity_check === 'ok') &&
       db.prepare('PRAGMA foreign_key_check').all().length === 0, 'SQLITE_INTEGRITY');
   } catch (error) {
@@ -315,7 +336,7 @@ function openInstallation(location, options, synthetic) {
   }
 
   function activate(confirmed, snapshot) {
-    requireThat(synthetic && confirmed === 'ACTIVATE SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
+    requireThat(!releaseWorkflow && synthetic && confirmed === 'ACTIVATE SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
     return mutate('ACTIVATED', (m, now) => {
       requireThat(m.mode === 'DISABLED' && !m.quarantine && !currentActive(), 'ACTIVATION_DENIED');
       const audit = refreshAllowance(snapshot(now), now);
@@ -324,24 +345,46 @@ function openInstallation(location, options, synthetic) {
     });
   }
 
-  function armGenuine(confirmed, packet) {
-    requireOperationalRelease();
-    requireThat(!synthetic && confirmed === 'ARM APPROVED GENUINE TRIAL', 'OWNER_CONFIRMATION_REQUIRED');
-    return mutate('GENUINE_ARMED', (m, now) => {
-      const {verifyOperationalIntake} = require('./operational-intake.cjs');
-      const approved = verifyOperationalIntake(packet, false, now);
-      requireThat(m.mode === 'DISABLED' && !m.quarantine && approved.approval.installationId === m.id,
-        'OPERATIONAL_INSTALLATION_MISMATCH');
-      const audit = refreshAllowance({synthetic:false, account:'genuine-free', period:period(now),
-        asOf:now, expires:Math.min(approved.limits.expiresAt,allowanceExpiry(now)),
+  function armRelease(confirmed, packet, purpose) {
+    if (!synthetic) requireOperationalRelease();
+    requireThat(releaseWorkflow && ['OBSERVATION','SOURCE_ACQUISITION'].includes(purpose) &&
+      confirmed === 'ARM ' + purpose + ' ' + packet?.approval?.scopeDigest, 'OWNER_CONFIRMATION_REQUIRED');
+    const copied = structuredClone(packet);
+    return mutate('RELEASE_ARMED', (m, now) => {
+      const source = purpose === 'SOURCE_ACQUISITION';
+      const approved = (source ? verifyAcquisition : verifyOperationalIntake)(copied,synthetic,now);
+      const workflow = get('SELECT * FROM workflow WHERE id=1');
+      requireThat(m.mode === 'DISABLED' && !m.quarantine && !currentActive() &&
+        approved.approval.installationId === m.id && workflow.purpose === null &&
+        !workflow.observation_used && (!source || !workflow.source_used) &&
+        !get('SELECT id FROM operation WHERE approval=?', approved.approval.id),
+      'RELEASE_ARM_DENIED');
+      const audit = refreshAllowance({synthetic, account:synthetic ? 'synthetic-free' : 'genuine-free',
+        period:period(now),asOf:now,
+        expires:synthetic ? allowanceExpiry(now) : Math.min(approved.limits.expiresAt,allowanceExpiry(now)),
         remaining:approved.limits.remaining}, now);
+      run('UPDATE workflow SET purpose=?,approval=?,scope=?,limits=?,installation=?,generation=?,expiry=? WHERE id=1',
+        purpose,approved.approval.id,canonical(approved.scope),canonical(approved.limits),m.id,
+        m.generation+1,approved.limits.expiresAt);
       run("UPDATE installation SET mode='ENABLED', generation=generation+1");
-      return {audit:{...audit,attestation:approved.limits.evidenceDigest},value:audit};
+      return {audit:{...audit,purpose,approval:approved.approval.id,attestation:approved.limits.evidenceDigest},
+        value:{purpose,approval:approved.approval.id}};
     });
   }
 
+  function armGenuine(confirmed, packet, purpose = 'OBSERVATION') {
+    requireOperationalRelease();
+    requireThat(!synthetic, 'GENUINE_STATE_REQUIRED');
+    return armRelease(confirmed,packet,purpose);
+  }
+
+  function armReleaseRehearsal(confirmed, packet, purpose) {
+    requireThat(synthetic && releaseWorkflow, 'RELEASE_REHEARSAL_STATE_REQUIRED');
+    return armRelease(confirmed,packet,purpose);
+  }
+
   function updateAllowance(confirmed, snapshot) {
-    requireThat(synthetic && confirmed === 'REFRESH SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
+    requireThat(!releaseWorkflow && synthetic && confirmed === 'REFRESH SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
     return mutate('ALLOWANCE_REFRESHED', (m, now) => {
       requireThat(m.mode === 'ENABLED' && !m.quarantine && !currentActive(), 'ALLOWANCE_UPDATE_DENIED');
       const audit = refreshAllowance(snapshot(now), now);
@@ -352,15 +395,23 @@ function openInstallation(location, options, synthetic) {
   function reserve(approval, intent, confirmed, limits = null) {
     if (!synthetic) requireOperationalRelease();
     requireThat(confirmed === (synthetic ? 'RUN SYNTHETIC' : 'RUN APPROVED GENUINE TRIAL') && uuid.test(approval) && intent?.synthetic === synthetic &&
-      Object.hasOwn(PLANS, intent.mode), 'INVALID_APPROVAL');
-    validateIntent(intent, synthetic);
+      (Object.hasOwn(PLANS, intent.mode) || (releaseWorkflow && isAcquisition(intent.mode))), 'INVALID_APPROVAL');
+    if (isAcquisition(intent.mode)) validateAcquisitionScope(intent,synthetic);
+    else validateIntent(intent, synthetic);
     return mutate('RESERVED', (m, now) => {
       requireThat(m.mode === 'ENABLED' && !m.quarantine, 'COLLECTOR_DISABLED_OR_SEALED');
       requireThat(!get('SELECT id FROM operation WHERE approval=?', approval), 'DUPLICATE_APPROVAL');
       requireThat(!currentActive(), 'OPERATION_ACTIVE');
       const d = asDay(now);
       const end = Date.parse(d + 'T00:00:00.000Z') + DAY;
-      const plan = PLANS[intent.mode];
+      const plan = planFor(intent.mode);
+      if (releaseWorkflow) {
+        const armed = get('SELECT * FROM workflow WHERE id=1');
+        requireThat(armed.purpose === (isAcquisition(intent.mode) ? 'SOURCE_ACQUISITION' : 'OBSERVATION') &&
+          armed.approval === approval && armed.installation === m.id && armed.generation === m.generation &&
+          armed.operation === null && now < armed.expiry && limits &&
+          armed.scope === canonical(intent) && armed.limits === canonical(limits), 'ARM_AUTHORIZATION_MISMATCH');
+      }
       const slots = plan.filter(profile => profile !== 'scoreboard').length;
       requireThat(validTime(intent.approvedAt) && intent.approvedAt <= now &&
         asDay(intent.approvedAt) === d && validTime(intent.expiry) &&
@@ -390,6 +441,11 @@ function openInstallation(location, options, synthetic) {
       const id = sha(canonical([1, m.id, m.generation, approval, sha(scope)]));
       run("INSERT INTO operation VALUES (?,?,?,?,?,?,?,?,?,?,?,'RESERVED')",
         id, approval, scope, intent.mode, d, p.period, slots, m.generation, nonce, process.pid, expiry);
+      if (releaseWorkflow) {
+        const field = isAcquisition(intent.mode) ? 'source_used' : 'observation_used';
+        requireThat(run('UPDATE workflow SET '+field+'=1,operation=? WHERE id=1 AND '+field+'=0',id).changes===1,
+          'RELEASE_OPERATION_ALREADY_USED');
+      }
       for (const [ordinal, profile] of plan.entries()) {
         run("INSERT INTO permit VALUES (?,?,?,?,'ISSUED',NULL)", randomUUID(), id, ordinal, profile);
       }
@@ -402,6 +458,7 @@ function openInstallation(location, options, synthetic) {
     requireThat(op && active.includes(op.status) && op.owner === nonce &&
       m.mode === 'ENABLED' && m.generation === op.generation &&
       op.day === asDay(now) && now < op.expiry, 'EXECUTION_FENCED');
+    if (releaseWorkflow) requireThat(get('SELECT operation FROM workflow WHERE id=1').operation === id, 'EXECUTION_FENCED');
     const p = get('SELECT * FROM allowance WHERE period=?', op.period);
     requireThat(p && p.period === period(now) && now >= p.as_of && now < p.expires,
       'EXECUTION_ALLOWANCE_EXPIRED');
@@ -414,7 +471,7 @@ function openInstallation(location, options, synthetic) {
       const op = assertExecutor(id, m, now);
       const slot = permit(id, ordinal);
       requireThat(Number.isInteger(ordinal) && slot?.profile === profile &&
-        PLANS[op.mode][ordinal] === profile && slot.status === 'ISSUED' &&
+        planFor(op.mode)[ordinal] === profile && slot.status === 'ISSUED' &&
         !get("SELECT 1 FROM permit WHERE operation=? AND ordinal<? AND status!='CONFIRMED'", id, ordinal),
       'INVALID_PERMIT');
       requireThat(run("UPDATE permit SET status='BURNED' WHERE id=? AND status='ISSUED'", slot.id).changes === 1,
@@ -514,6 +571,7 @@ function openInstallation(location, options, synthetic) {
   }
 
   function dispatchMock(authorization, adapter) {
+    requireThat(!releaseWorkflow, 'RELEASE_EXECUTOR_REQUIRED');
     requireThat(grant && authorization && canonical(grant) === canonical(authorization) && !poisoned,
       'NO_FRESH_BURN');
     const once = grant;
@@ -541,7 +599,8 @@ function openInstallation(location, options, synthetic) {
       const slot = permit(id, ordinal);
       requireThat(slot?.status === 'BURNED' && dispatched?.id === id && dispatched.ordinal === ordinal &&
         dispatched.permit === slot.id, 'NO_DISPATCH_TO_CONFIRM');
-      const final = ordinal === PLANS[op.mode].length - 1;
+      requireThat(!isAcquisition(op.mode), 'SOURCE_CONFIRMATION_REQUIRED');
+      const final = ordinal === planFor(op.mode).length - 1;
       requireThat(final === Boolean(observation), 'EVIDENCE_SEQUENCE_MISMATCH');
       run("UPDATE permit SET status='CONFIRMED', outcome=? WHERE id=?", sourceDigest, slot.id);
       if (final) {
@@ -550,11 +609,44 @@ function openInstallation(location, options, synthetic) {
         const body = canonical(observation);
         run('INSERT INTO observation VALUES (?,?,?)', id, body, sha(body));
         run("UPDATE operation SET status='COMPLETE' WHERE id=?", id);
+        finishRelease(op,'COMPLETE');
       }
       return {audit: {id, ordinal, sourceDigest, final}, value: final};
     });
     dispatched = null;
     return result;
+  }
+
+  function finishRelease(op, status) {
+    if (!releaseWorkflow) return;
+    const acquisitionSucceeded = isAcquisition(op.mode) && status === 'COMPLETE';
+    // A successful preliminary capture makes a new arm possible. Every
+    // observation terminal result or unsuccessful capture seals permanently.
+    run('UPDATE installation SET mode=?,generation=generation+1',
+      acquisitionSucceeded ? 'DISABLED' : 'SEALED');
+    run('UPDATE workflow SET purpose=NULL,approval=NULL,scope=NULL,limits=NULL,installation=NULL,generation=NULL,expiry=NULL,operation=NULL WHERE id=1');
+  }
+
+  function confirmSource(id, ordinal, record) {
+    requireThat(releaseWorkflow, 'SOURCE_CONFIRMATION_REQUIRED');
+    const confirmed = mutate('UNREVIEWED_SOURCE_SAVED', (m, now) => {
+      const op = assertExecutor(id,m,now);
+      const slot = permit(id,ordinal);
+      requireThat(isAcquisition(op.mode) && slot?.status === 'BURNED' &&
+        dispatched?.id === id && dispatched.ordinal === ordinal && dispatched.permit === slot.id &&
+        record?.capturedAt <= now, 'NO_DISPATCH_TO_CONFIRM');
+      validateSourceRecord(record,JSON.parse(op.scope),slot.profile,record.digest,op.expiry);
+      run('INSERT INTO source_artifact VALUES (?,?,?)',id,ordinal,canonical(record));
+      run("UPDATE permit SET status='CONFIRMED',outcome=? WHERE id=?",record.digest,slot.id);
+      const final = ordinal === planFor(op.mode).length - 1;
+      if (final) {
+        run("UPDATE operation SET status='COMPLETE' WHERE id=?",id);
+        finishRelease(op,'COMPLETE');
+      }
+      return {audit:{id,ordinal,sourceDigest:record.digest,final},value:final};
+    });
+    dispatched = null;
+    return confirmed;
   }
 
   function stopOperation(op, outcome, reason) {
@@ -568,6 +660,7 @@ function openInstallation(location, options, synthetic) {
     // Unburned slots are positively known locally. Continuing to charge them
     // to the subscription is conservative and keeps rebaselining simple.
     run('UPDATE operation SET status=? WHERE id=?', outcome, op.id);
+    finishRelease(op,outcome);
     return {id: op.id, status: outcome, reason, unusedProviderPermits: unused,
       ambiguous: burned.map(row => row.ordinal)};
   }
@@ -590,7 +683,7 @@ function openInstallation(location, options, synthetic) {
   }
 
   function seal(confirmed) {
-    requireThat(confirmed === 'SEAL SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
+    requireThat(confirmed === (synthetic ? 'SEAL SYNTHETIC' : 'SEAL GENUINE'), 'OWNER_CONFIRMATION_REQUIRED');
     grant = null;
     detached = null;
     return mutate('SEALED', (m, now) => {
@@ -630,7 +723,9 @@ function openInstallation(location, options, synthetic) {
       return {rows, status: {syntheticOnly: synthetic, installation: m.mode, utcDay: day,
         reserved: rows.daily.find(row => row.day === day)?.reserved ?? 0,
         cap: CAP, active: currentActive()?.id ?? null, headroom: p ? p.baseline - p.debit : null,
-        snapshotAsOf: p?.as_of ?? null, snapshotExpires: p?.expires ?? null,
+        snapshotAsOf: p?.as_of ?? null,
+        ...(releaseWorkflow ? {armedPurpose:rows.workflow[0].purpose, sourceUsed:!!rows.workflow[0].source_used,
+          observationUsed:!!rows.workflow[0].observation_used} : {}), snapshotExpires: p?.expires ?? null,
         snapshotFresh: Boolean(p), quarantined: Boolean(m.quarantine)}};
     });
   }
@@ -650,7 +745,7 @@ function openInstallation(location, options, synthetic) {
     return () => watcher.close();
   }
 
-  return {classification: synthetic ? 'SYNTHETIC' : 'GENUINE', watchFence, activate, armGenuine, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
+  return {classification: synthetic ? 'SYNTHETIC' : 'GENUINE', releaseWorkflow, watchFence, activate, armGenuine, armReleaseRehearsal, confirmSource, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
     prepareDetached, recover, reserve, seal, updateAllowance};
 }
 
@@ -665,7 +760,16 @@ function openState(location, options = {}) {
 
 function openGenuineState(location, options = {}) {
   requireThat(path.basename(path.resolve(location)) === genuineDirectory, 'GENUINE_STATE_DIRECTORY_REQUIRED');
-  return openInstallation(location, options, false);
+  return openInstallation(location, options, false, true);
 }
 
-module.exports = {asDay, initialize, initializeGenuine, openState, openGenuineState, syntheticSnapshot};
+function initializeReleaseRehearsal(location, now = Date.now()) {
+  return initializeState(location, now, false, true, true);
+}
+
+function openReleaseRehearsal(location, options = {}) {
+  return openInstallation(location, options, true, true);
+}
+
+module.exports = {asDay, initialize, initializeGenuine, initializeReleaseRehearsal,
+  openState, openGenuineState, openReleaseRehearsal, syntheticSnapshot};
