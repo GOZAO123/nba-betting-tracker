@@ -3,7 +3,7 @@
 const tls = require('node:tls');
 const {requireThat} = require('./format.cjs');
 const {target} = require('./transport.cjs');
-const {requireOperationalRelease} = require('./release-fence.cjs');
+const {claimGenuineBoundary} = require('./state.cjs');
 
 const reviewed = '22.23.4';
 const prohibited = /^(?:NODE_OPTIONS|NODE_DEBUG(?:_NATIVE)?|NODE_(?:EXTRA_CA_CERTS|TLS_REJECT_UNAUTHORIZED|USE_ENV_PROXY|V8_COVERAGE|INSPECT_RESUME_ON_START|PATH|COMPILE_CACHE|REDIRECT_WARNINGS|CHANNEL_FD|UNIQUE_ID)|OPENSSL_CONF|SSL_CERT_(?:FILE|DIR)|(?:HTTP|HTTPS|ALL|NO)_PROXY)$/i;
@@ -42,10 +42,8 @@ function nodeRequestOptions(profile, fixtureStart, options, runtime) {
   return Object.freeze({...options, ca: tls.rootCertificates, maxHeaderSize: 16384});
 }
 
-function requestProduction(profile, fixtureStart, options, receive) {
-  requireOperationalRelease();
-  // This call site is unreachable in this candidate. Future reviewed releases
-  // must keep this adapter the only Node production connector.
+function requestProduction(profile, fixtureStart, options, receive, state, capability) {
+  claimGenuineBoundary(state,capability,'dispatch',profile,fixtureStart);
   const runtime = {
     node: process.versions.node, platform: process.platform, execArgv: process.execArgv,
     envNames: Object.keys(process.env), inspectorActive: Boolean(require('node:inspector').url())

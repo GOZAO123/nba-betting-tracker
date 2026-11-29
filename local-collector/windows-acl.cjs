@@ -7,22 +7,23 @@ const {plainPath, requireThat} = require('./format.cjs');
 
 const stateName = 'NBA-52D71-synthetic-only';
 const genuineStateName = 'NBA-52D73-genuine-disabled';
+const releaseTrustName = 'NBA-52D75G1-release-trust';
 // Fixed Windows filesystem operation. The path travels in a private stdin
 // pipe, never as interpolated PowerShell code. This does not handle DPAPI.
 const ACL_COMMAND = String.raw`
 $ErrorActionPreference = 'Stop'
 try {
     $lines = [Console]::In.ReadToEnd().Split([char]10)
-    if ($lines.Length -ne 2 -or $lines[0] -notin @('Create','Verify')) { throw 'input' }
+    if ($lines.Length -ne 2 -or $lines[0] -notin @('Create','Verify','VerifyTree')) { throw 'input' }
     $target = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($lines[1]))
-    if ($target -notmatch '^[a-zA-Z]:\\' -or [IO.Path]::GetFileName($target) -cnotin @('NBA-52D71-synthetic-only','NBA-52D73-genuine-disabled')) { throw 'path' }
+    if ($target -notmatch '^[a-zA-Z]:\\' -or [IO.Path]::GetFileName($target) -cnotin @('NBA-52D71-synthetic-only','NBA-52D73-genuine-disabled','NBA-52D75G1-release-trust')) { throw 'path' }
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($target))
     if ($drive.DriveFormat -ne 'NTFS' -or $drive.DriveType -ne [IO.DriveType]::Fixed) { throw 'volume' }
     $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
     $allowed = @($owner.Value,'S-1-5-18','S-1-5-32-544')
     $folder = Get-Item -LiteralPath $target -Force
     if (-not $folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'directory' }
-    $items = @(Get-ChildItem -LiteralPath $target -Force)
+    $items = if ($lines[0] -eq 'VerifyTree') { @(Get-ChildItem -LiteralPath $target -Force -Recurse) } else { @(Get-ChildItem -LiteralPath $target -Force) }
     if ($items.Count -gt 1024) { throw 'limit' }
     if ($lines[0] -eq 'Create') {
         if ($items.Count -ne 0) { throw 'not empty' }
@@ -68,8 +69,8 @@ function aclInvocation(verb, location) {
   const root = process.env.SystemRoot || 'C:\\Windows';
   const target = plainPath(location, true);
   requireThat(process.platform === 'win32' && /^[a-z]:\\/i.test(root) &&
-    /^[a-z]:\\/i.test(target) && [stateName,genuineStateName].includes(path.basename(target)) &&
-    ['Create', 'Verify'].includes(verb), 'INVALID_PRIVATE_STATE_PATH');
+    /^[a-z]:\\/i.test(target) && [stateName,genuineStateName,releaseTrustName].includes(path.basename(target)) &&
+    ['Create', 'Verify', 'VerifyTree'].includes(verb), 'INVALID_PRIVATE_STATE_PATH');
   const exe = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return [exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', ACL_COMMAND], {
     input: verb + '\n' + Buffer.from(target).toString('base64'), encoding: 'utf8',
@@ -79,7 +80,7 @@ function aclInvocation(verb, location) {
 }
 
 function privateFolder(verb, location, execute = spawnSync) {
-  requireThat([stateName,genuineStateName].includes(path.basename(path.resolve(location))), 'INVALID_PRIVATE_STATE_PATH');
+  requireThat([stateName,genuineStateName,releaseTrustName].includes(path.basename(path.resolve(location))), 'INVALID_PRIVATE_STATE_PATH');
   if (verb === 'Create') {
     plainPath(path.dirname(location), true);
     fs.mkdirSync(location, {mode: 0o700});

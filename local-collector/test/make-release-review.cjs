@@ -13,16 +13,25 @@ const {bootstrapPacket,provision}=require('./authority-fixture.cjs');
 const composed=process.argv[2]==='--measured-rehearsal';
 const initial=composed || process.argv[2]==='--bootstrap-rehearsal';
 const {verifyMeasuredRelease}=require('../release-measurement.cjs');
+const {signedFixture}=require('./launcher-fixture.cjs');
+const {sha}=require('../format.cjs');
 async function main() {
   const measurement=composed ? verifyMeasuredRelease(process.argv[3],process.execPath,fs.readFileSync(process.argv[4]),process.argv[5]) : null;
   const runtimeRoot=measurement ? path.dirname(measurement.entrypoint) : path.resolve(__dirname,'..');
-  const {initializeReleaseRehearsal,openReleaseRehearsal}=require(path.join(runtimeRoot,'state.cjs'));
-  const {runAcquisitionRehearsal,runOperationalRehearsal}=require(path.join(runtimeRoot,'operational.cjs'));
-  const {exportBundle,verifyFile}=require(path.join(runtimeRoot,'evidence.cjs'));
-  const {releaseCommand}=require(path.join(runtimeRoot,'release-cli-commands.cjs'));
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nba74-handoff-'));
   const folder=path.join(temp,'state');
-  const init=initializeReleaseRehearsal(folder,instant);
+  const initialState=require(path.join(runtimeRoot,'state.cjs'));
+  const init=initialState.initializeReleaseRehearsal(folder,instant);
+  const signed=composed ? signedFixture({root:runtimeRoot,manifestBytes:fs.readFileSync(process.argv[4]),
+    launcher:path.join(runtimeRoot,'trusted-launcher.cjs'),installation:init.id,now:()=>instant,
+    architecture:sha(Buffer.from('synthetic reviewed architecture')),
+    owner:sha(Buffer.from('synthetic reviewed owner'))}) : null;
+  const session=signed?.qualify();
+  const load=session?.load ?? (name=>require(path.join(runtimeRoot,name)));
+  const {openReleaseRehearsal}=load('state.cjs');
+  const {runAcquisitionRehearsal,runOperationalRehearsal}=load('operational.cjs');
+  const {exportBundle,verifyFile}=load('evidence.cjs');
+  const {releaseCommand}=load('release-cli-commands.cjs');
   let currentTrust;
   const authorities=[];
   function provisionDemo(packet) {
@@ -31,7 +40,7 @@ async function main() {
     authorities.push({packet,pin,manifest,files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,v.toString('base64')]))});
   }
   const authority={release:measurement?.release ?? 'a'.repeat(40),requireCaptureTimes:composed,current:()=>currentTrust.current()};
-  const options={wall:()=>instant,elapsed:()=>0,...(initial?{authority}:{})};
+  const options={wall:()=>instant,elapsed:()=>0,...(initial?{authority}:{}),...(session?{releaseCheck:session.check}:{})};
   async function throughCommands(operation,type,purpose,source) {
     const file=path.join(temp,type+'.json');
     fs.writeFileSync(file,JSON.stringify(operation.packet),{flag:'wx'});
@@ -96,7 +105,7 @@ async function main() {
       .map(row=>JSON.parse(row.detail).continuity);
     assert.equal(cutoffs.length,2);
     assert.deepEqual(cutoffs[0],cutoffs[1]);
-    process.stdout.write(JSON.stringify({synthetic:true,persistent,initial,measurement,authorities,cutoffs,authorizedDistinct:src.packet.approval.id!==obs.packet.approval.id,
+    process.stdout.write(JSON.stringify({synthetic:true,persistent,initial,measurement,releaseGrant:signed?.receipt(),authorities,cutoffs,authorizedDistinct:src.packet.approval.id!==obs.packet.approval.id,
       acquired,observed,daily,sourceExport,combined,externalRequests:0,
       sourceEvidence:fs.readFileSync(sourceOnly,'utf8'),combinedEvidence:fs.readFileSync(file,'utf8')})+'\n');
   } finally {

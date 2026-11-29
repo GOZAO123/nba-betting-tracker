@@ -126,26 +126,19 @@ test('genuine state starts disabled, cannot be opened as synthetic, and can neve
   const root = dir();
   fs.mkdirSync(root);
   const location = path.join(root,'NBA-52D73-genuine-disabled');
-  const cp = initializeGenuine(location,now);
-  assert.equal(cp.mode,'DISABLED');
-  const genuine = openGenuineState(location,settings);
-  t.after(() => genuine.close());
-  assert.equal(genuine.classification,'GENUINE');
-  assert.throws(() => openState(location,settings),/SQLITE_INTEGRITY/);
-  assert.throws(() => genuine.activate('ACTIVATE SYNTHETIC',syntheticSnapshot),/OWNER_CONFIRMATION_REQUIRED/);
+  assert.throws(() => initializeGenuine(location,now),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
+  assert.equal(fs.existsSync(location),false);
+  assert.throws(() => openGenuineState(location,settings),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
   const getter = new Proxy({}, {get() { assert.fail('release inspected inputs'); }});
-  assert.throws(() => genuine.armGenuine(getter,getter),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
-  assert.throws(() => genuine.reserve(getter,getter,getter),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
   assert.throws(() => runGenuineTrial(getter,getter,getter),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
   assert.throws(() => requestProduction(getter,getter,getter,getter),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
-  assert.throws(() => exportBundle(genuine,path.join(location,'fake.json')),/GENUINE_OBSERVATION_UNAVAILABLE/);
   const synthetic = installation(t);
   const copiedParent = dir();
   fs.mkdirSync(copiedParent);
   const copied = path.join(copiedParent,'NBA-52D73-genuine-disabled');
   fs.mkdirSync(copied);
   for (const file of ['collector.sqlite','checkpoint.json']) fs.copyFileSync(path.join(synthetic.location,file),path.join(copied,file));
-  assert.throws(() => openGenuineState(copied,settings),/SQLITE_INTEGRITY/);
+  assert.throws(() => openGenuineState(copied,settings),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
 });
 
 test('both submitted executable paths deny hostile live activation inputs under tripwires', () => {

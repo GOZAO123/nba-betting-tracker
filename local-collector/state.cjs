@@ -13,6 +13,8 @@ const {requireOperationalRelease} = require('./release-fence.cjs');
 const {ACQUISITION,isAcquisition,validateAcquisitionScope,verifyAcquisition,validateSourceRecord} = require('./source-acquisition.cjs');
 const {verifyOperationalIntake} = require('./operational-intake.cjs');
 
+const genuineHandles = new WeakMap();
+const purposeFor = mode => mode === 'bootstrap' ? 'BOOTSTRAP' : isAcquisition(mode) ? 'SOURCE_ACQUISITION' : 'OBSERVATION';
 const CAP = 6;
 const SYNTHETIC_ID = 0x4e424137;
 const GENUINE_ID = 0x4e424147;
@@ -165,7 +167,7 @@ function processStopped(pid) {
   }
 }
 
-function initializeState(location, now, precreated, synthetic, releaseWorkflow = false) {
+function initializeState(location, now, precreated, synthetic, releaseWorkflow = false, installation = randomUUID()) {
   requireThat(validTime(now), 'INVALID_CLOCK');
   const folder = path.resolve(location);
   plainPath(path.dirname(folder), true);
@@ -184,7 +186,7 @@ function initializeState(location, now, precreated, synthetic, releaseWorkflow =
       db.exec((releaseWorkflow ? RELEASE_SCHEMA : SCHEMA).join(';\n') + '; PRAGMA user_version=' +
         (releaseWorkflow ? 2 : 1) + '; PRAGMA application_id=' + app + ';');
       if (releaseWorkflow) db.exec('INSERT INTO workflow (id,source_used,observation_used) VALUES (1,0,0)');
-      db.prepare("INSERT INTO installation VALUES (?,1,1,?,'DISABLED',0)").run(randomUUID(), now);
+      db.prepare("INSERT INTO installation VALUES (?,1,1,?,'DISABLED',0)").run(installation, now);
       return remember(db, 'INITIALIZED', {syntheticOnly: synthetic, ...(releaseWorkflow ? {releaseWorkflow:true} : {})});
     });
     publish(db, folder, cp, () => {});
@@ -196,9 +198,10 @@ function initialize(location, now = Date.now(), precreated = false) {
   return initializeState(location, now, precreated, true);
 }
 
-function initializeGenuine(location, now = Date.now(), precreated = false) {
+function initializeGenuine(location, now = Date.now(), precreated = false, capability) {
+  const release = requireOperationalRelease(capability,undefined,'INIT');
   requireThat(path.basename(path.resolve(location)) === genuineDirectory, 'GENUINE_STATE_DIRECTORY_REQUIRED');
-  return initializeState(location, now, precreated, false, true);
+  return initializeState(location, now, precreated, false, true,release.installation);
 }
 
 function openInstallation(location, options, synthetic, releaseWorkflow = false) {
@@ -218,6 +221,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
   let dispatched = null;
   let executorPacket = null;
   let detached = null;
+  let dispatchClaimed = false;
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const get = (sql, ...args) => db.prepare(sql).get(...args);
   const meta = () => get('SELECT * FROM installation');
@@ -368,7 +372,23 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     return binding;
   }
 
+  function checkRelease(purpose) {
+    if (!synthetic) return requireOperationalRelease(options.capability,meta().id,purpose);
+    return options.releaseCheck?.(meta().id,purpose);
+  }
+
+  function checkArmedRelease(purpose) {
+    const release = checkRelease(purpose);
+    if (release) {
+      const entry = get("SELECT detail FROM journal WHERE kind='RELEASE_ARMED' ORDER BY revision DESC LIMIT 1");
+      requireThat(entry && JSON.parse(entry.detail).releaseGrant === release.grantPin,'RELEASE_GRANT_SUPERSEDED');
+    }
+  }
+
   function checkAuthority(packet,now,firstArmAllowed = false) {
+    const release = checkRelease(purposeFor(packet.scope.mode));
+    if (release) requireThat(packet.cutover?.acceptance?.architectureReview === release.architecture &&
+      packet.cutover?.acceptance?.ownerAcceptance === release.owner,'RELEASE_ACCEPTANCE_MISMATCH');
     if (releaseWorkflow) checkContinuity(packet,firstArmAllowed);
     const prior = releaseWorkflow && get("SELECT id FROM operation WHERE mode='bootstrap'");
     if (prior && packet.scope.mode !== 'bootstrap') {
@@ -381,17 +401,18 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
         packet.playerSources?.catalogue?.digest===rows[1].digest && packet.playerSources?.odds?.digest===rows[2].digest,
       'BOOTSTRAP_REVIEW_LINK_MISMATCH');
     }
-    if (packet.scope.mode === 'bootstrap' || prior || options.authority) {
+    if (!synthetic || packet.scope.mode === 'bootstrap' || prior || options.authority) {
       return verifyAuthority(options.authority,packet,synthetic,meta().id,now);
     }
   }
 
   function armRelease(confirmed, packet, purpose) {
-    if (!synthetic) requireOperationalRelease();
+    if (!synthetic) requireOperationalRelease(options.capability);
     requireThat(releaseWorkflow && ['OBSERVATION','SOURCE_ACQUISITION','BOOTSTRAP'].includes(purpose) &&
       confirmed === 'ARM ' + purpose + ' ' + packet?.approval?.scopeDigest, 'OWNER_CONFIRMATION_REQUIRED');
     const copied = structuredClone(packet);
     return mutate('RELEASE_ARMED', (m, now) => {
+      const release = checkRelease(purpose);
       const source = purpose !== 'OBSERVATION';
       if (purpose === 'BOOTSTRAP') requireThat(get("SELECT sql FROM sqlite_schema WHERE type='table' AND name='operation'").sql.includes("'bootstrap'"),'BOOTSTRAP_SCHEMA_UNAVAILABLE');
       requireThat((purpose === 'BOOTSTRAP') === (copied.scope.mode === 'bootstrap'),'BOOTSTRAP_PURPOSE_REQUIRED');
@@ -411,13 +432,13 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
         purpose,approved.approval.id,canonical(approved.scope),canonical(approved.limits),m.id,
         m.generation+1,approved.limits.expiresAt);
       run("UPDATE installation SET mode='ENABLED', generation=generation+1");
-      return {audit:{...audit,continuity,purpose,approval:approved.approval.id,attestation:approved.limits.evidenceDigest},
+      return {audit:{...audit,continuity,...(release?{releaseGrant:release.grantPin}:{}),purpose,approval:approved.approval.id,attestation:approved.limits.evidenceDigest},
         value:{purpose,approval:approved.approval.id}};
     });
   }
 
   function armGenuine(confirmed, packet, purpose = 'OBSERVATION') {
-    requireOperationalRelease();
+    requireOperationalRelease(options.capability);
     requireThat(!synthetic, 'GENUINE_STATE_REQUIRED');
     return armRelease(confirmed,packet,purpose);
   }
@@ -437,7 +458,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
   }
 
   function reserve(approval, intent, confirmed, limits = null, packet = null) {
-    if (!synthetic) requireOperationalRelease();
+    if (!synthetic) requireOperationalRelease(options.capability);
     requireThat(confirmed === (synthetic ? 'RUN SYNTHETIC' : 'RUN APPROVED GENUINE TRIAL') && uuid.test(approval) && intent?.synthetic === synthetic &&
       (Object.hasOwn(PLANS, intent.mode) || (releaseWorkflow && isAcquisition(intent.mode))), 'INVALID_APPROVAL');
     if (isAcquisition(intent.mode)) validateAcquisitionScope(intent,synthetic);
@@ -451,6 +472,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
       const end = Date.parse(d + 'T00:00:00.000Z') + DAY;
       const plan = planFor(intent.mode);
       if (releaseWorkflow) {
+        checkArmedRelease(purposeFor(intent.mode));
         requireThat(reservedPacket && reservedPacket.approval.id === approval && canonical(reservedPacket.scope) === canonical(intent),'ARM_AUTHORIZATION_MISMATCH');
         const verify = isAcquisition(intent.mode) ? verifyAcquisition : verifyOperationalIntake;
         const checked = verify(reservedPacket,synthetic,now,checkAuthority(reservedPacket,now));
@@ -509,7 +531,10 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     requireThat(op && active.includes(op.status) && op.owner === nonce &&
       m.mode === 'ENABLED' && m.generation === op.generation &&
       op.day === asDay(now) && now < op.expiry, 'EXECUTION_FENCED');
-    if (releaseWorkflow) requireThat(get('SELECT operation FROM workflow WHERE id=1').operation === id, 'EXECUTION_FENCED');
+    if (releaseWorkflow) {
+      requireThat(get('SELECT operation FROM workflow WHERE id=1').operation === id, 'EXECUTION_FENCED');
+      checkArmedRelease(purposeFor(op.mode));
+    }
     const p = get('SELECT * FROM allowance WHERE period=?', op.period);
     requireThat(p && p.period === period(now) && now >= p.as_of && now < p.expires,
       'EXECUTION_ALLOWANCE_EXPIRED');
@@ -598,6 +623,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
           return checkScope(profile, fixtureStart, m, tick(m.wall));
         });
         dispatched = once;
+        dispatchClaimed = false;
         return {status: 'STARTED', budgetMs};
       },
       stop(status) {
@@ -800,8 +826,26 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     return () => watcher.close();
   }
 
-  return {classification: synthetic ? 'SYNTHETIC' : 'GENUINE', releaseWorkflow, checkAuthority, watchFence, activate, armGenuine, armReleaseRehearsal, confirmSource, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
+  const handle = {classification: synthetic ? 'SYNTHETIC' : 'GENUINE', releaseWorkflow,
+    watchesRelease:!synthetic || typeof options.releaseCheck === 'function', checkAuthority, watchFence, activate, armGenuine, armReleaseRehearsal, confirmSource, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
     prepareDetached, recover, reserve, seal, updateAllowance};
+  if (!synthetic) genuineHandles.set(handle,(capability,stage,profile,fixtureStart)=>protectedRead(()=>{
+    requireThat(capability === options.capability,'GENUINE_DISPATCH_RELEASE_BLOCKED');
+    stateMatch();
+    const m = meta();
+    const now = tick(m.wall);
+    const activePermit = stage === 'credential' ? detached : dispatched;
+    requireThat(activePermit && (stage === 'credential' || stage === 'dispatch' && !dispatchClaimed),
+      'EXECUTION_FENCED');
+    const op = assertExecutor(activePermit.id,m,now);
+    checkAuthority(executorPacket,now);
+    const slot = permit(op.id,activePermit.ordinal);
+    requireThat(slot?.id === activePermit.permit && slot.status === 'BURNED' &&
+      (stage === 'credential' ? activePermit.profile !== 'scoreboard' :
+        activePermit.profile === profile && JSON.parse(op.scope).start === fixtureStart),'EXECUTION_FENCED');
+    if (stage === 'dispatch') dispatchClaimed = true;
+  }));
+  return handle;
 }
 
 function syntheticSnapshot(now, remaining = 250) {
@@ -814,8 +858,13 @@ function openState(location, options = {}) {
 }
 
 function openGenuineState(location, options = {}) {
+  const release = requireOperationalRelease(options.capability);
   requireThat(path.basename(path.resolve(location)) === genuineDirectory, 'GENUINE_STATE_DIRECTORY_REQUIRED');
-  return openInstallation(location, options, false, true);
+  const state = openInstallation(location, options, false, true);
+  try {
+    requireThat(state.read().rows.installation[0].id === release.installation,'RELEASE_GRANT_SCOPE_MISMATCH');
+    return state;
+  } catch (error) { state.close(); throw error; }
 }
 
 function initializeReleaseRehearsal(location, now = Date.now()) {
@@ -826,5 +875,12 @@ function openReleaseRehearsal(location, options = {}) {
   return openInstallation(location, options, true, true);
 }
 
-module.exports = {asDay, initialize, initializeGenuine, initializeReleaseRehearsal,
+function claimGenuineBoundary(state,capability,stage,profile,fixtureStart) {
+  requireOperationalRelease(capability);
+  const claim = genuineHandles.get(state);
+  requireThat(claim,'GENUINE_DISPATCH_RELEASE_BLOCKED');
+  claim(capability,stage,profile,fixtureStart);
+}
+
+module.exports = {claimGenuineBoundary,asDay, initialize, initializeGenuine, initializeReleaseRehearsal,
   openState, openGenuineState, openReleaseRehearsal, syntheticSnapshot};

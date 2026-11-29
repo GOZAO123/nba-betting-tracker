@@ -217,15 +217,10 @@ test('genuine NTFS ACL initializes distinct disabled workflow before any release
   fs.mkdirSync(parent);
   const folder=path.join(parent,genuineStateName);
   for(const verb of ['Create'])privateFolder(verb,folder,()=>guard.checkSyntheticAcl(verb,folder));
-  initializeGenuine(folder,instant,true);
   privateFolder('Verify',folder,()=>guard.checkSyntheticAcl('Verify',folder));
-  const genuine=openGenuineState(folder,clock);
-  t.after(()=>genuine.close());
-  assert.equal(genuine.read().status.installation,'DISABLED');
-  assert.equal(genuine.releaseWorkflow,true);
-  assert.throws(()=>openState(folder,clock),/SQLITE_INTEGRITY/);
-  assert.throws(()=>openReleaseRehearsal(folder,clock),/SQLITE_INTEGRITY/);
-  assert.throws(()=>genuine.armGenuine('anything',null),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
+  assert.throws(()=>initializeGenuine(folder,instant,true),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
+  assert.throws(()=>openGenuineState(folder,clock),/GENUINE_DISPATCH_RELEASE_BLOCKED/);
+  assert.deepEqual(fs.readdirSync(folder),[]);
 });
 
 test('blocked executable rejects all future verbs and ignores malformed or hostile arguments',async()=>{

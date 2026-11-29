@@ -2,14 +2,13 @@
 
 const {requireOperationalRelease} = require('./release-fence.cjs');
 
-async function main(argv = process.argv.slice(2)) {
+async function main(argv = process.argv.slice(2), capability) {
   try {
-    requireOperationalRelease();
-    // No command, credential, folder or I/O dependency is loaded before the
-    // compiled release fence. There is no flag or environment override.
+    requireOperationalRelease(capability);
+    // Only a measured launcher session crosses this boundary.
     const {releaseCommand} = require('./release-cli-commands.cjs');
     const {genuineHost} = require('./release-genuine-host.cjs');
-    const host = genuineHost();
+    const host = genuineHost(capability);
     host.show(await releaseCommand(argv,host));
     return 0;
   } catch (error) {

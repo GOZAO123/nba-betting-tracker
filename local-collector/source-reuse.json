@@ -113,7 +113,7 @@
       "scope": "collector"
     },
     "state.cjs": {
-      "sha256": "1809c9e04981874390bffaa69446fedbd8c440a99dd2bb409384aa3776207281",
+      "sha256": "1d6ac4e99d2b0c2884fb7ad7e45264d41c9c831b4fae80c5b42ae65017f7bb69",
       "imports": [
         "./evidence-authority.cjs",
         "./format.cjs",
@@ -272,7 +272,7 @@
       "scope": "test-only"
     },
     "windows-acl.cjs": {
-      "sha256": "8fecb4520376fb351e43ca96ceb17202826ffcb1c140f86ee6cbecf14de46bac",
+      "sha256": "9ee901871f0bcf7b1cc3736034e1d55ec76d0e6a81884ebd4c9a4e3c9c587184",
       "imports": [
         "./format.cjs",
         "node:child_process",
@@ -390,10 +390,10 @@
       "scope": "test-only"
     },
     "node-https-boundary.cjs": {
-      "sha256": "075c6e888edd2a39d8173fae182a1635833d6b253b0a42ec1ace1a0d85400ffd",
+      "sha256": "a683db6869f35f49ba8439b1386dffaa3e0d48ae86ab405c092a8be5b340daca",
       "imports": [
         "./format.cjs",
-        "./release-fence.cjs",
+        "./state.cjs",
         "./transport.cjs",
         "node:https",
         "node:inspector",
@@ -402,7 +402,7 @@
       "scope": "gated-collector"
     },
     "operational-cli.cjs": {
-      "sha256": "bb14a7ff29788eb40861066ac5fa9581b39389e076116f8fc1cafd0c359131ca",
+      "sha256": "51b400d5c66f242bd587cdf0405c39a9bb240edbae874283a7685a34998456db",
       "imports": [
         "./release-cli-commands.cjs",
         "./release-fence.cjs",
@@ -422,7 +422,7 @@
       "scope": "gated-collector"
     },
     "operational.cjs": {
-      "sha256": "36134e2c1452c2ed6520225bb6d0eac165d6f228d6586f22d56a95a55f405330",
+      "sha256": "95ac0438e14d6dc7412deb2c9ca0f021e258ef95110229edbee6cdd99b01c844",
       "imports": [
         "./bootstrap.cjs",
         "./credential-input.cjs",
@@ -434,12 +434,13 @@
         "./run-credential.cjs",
         "./selection.cjs",
         "./source-acquisition.cjs",
+        "./state.cjs",
         "./transport.cjs"
       ],
       "scope": "gated-collector"
     },
     "release-fence.cjs": {
-      "sha256": "387f68631f21ca74aa818297dcda6d6069960b5e5703bd0af72792d449c444fa",
+      "sha256": "f195be443c94d3ddc2096aa5b7f477457ebf9d2d366a098842f313b37a580378",
       "imports": [],
       "scope": "gated-collector"
     },
@@ -481,7 +482,7 @@
       "scope": "test-only"
     },
     "test/operational.test.cjs": {
-      "sha256": "29758396044de3281388ac7c9a08219baf8b661c3748a0d690d7f4029a5548a5",
+      "sha256": "949d0fa36a730893fe364983e254b10354aa5ab2cc8f20866cc36ae0b4f6c2ea",
       "imports": [
         "../evidence.cjs",
         "../format.cjs",
@@ -517,7 +518,7 @@
       "scope": "gated-release"
     },
     "release-genuine-host.cjs": {
-      "sha256": "d30f6d31c45e49abb3ae2dc31743cf6a6b47a1019371b6181bf1d990361deff8",
+      "sha256": "fd017ccb825322457cb496dc08e48b3ffa85596a50530f93829895e51c496acf",
       "imports": [
         "./evidence-authority.cjs",
         "./format.cjs",
@@ -544,11 +545,13 @@
       "scope": "gated-release"
     },
     "test/make-release-review.cjs": {
-      "sha256": "92ce4f183b2ab19212fced57b13ce5607a135acda7e9e8b5c68cfb21e9481d6c",
+      "sha256": "7489aeade26d8b10f765a30b6e6a620692198f647b5922036f0475d9ed24cef5",
       "imports": [
+        "../format.cjs",
         "../release-measurement.cjs",
         "./authority-fixture.cjs",
         "./isolation-fixture.cjs",
+        "./launcher-fixture.cjs",
         "./offline-guard.cjs",
         "./release-fixture.cjs",
         "node:assert/strict",
@@ -570,7 +573,7 @@
       "scope": "test-only"
     },
     "test/release.test.cjs": {
-      "sha256": "5c2766d44bcb9c39c0e6592ee3834a4412c7f48c14f4f7002e97f8dcd7b361f6",
+      "sha256": "4640824231f43c0d22a84cdb7355098af647a66152347f5cd7ed3774688b7228",
       "imports": [
         "../evidence.cjs",
         "../format.cjs",
@@ -751,6 +754,51 @@
         "node:test"
       ],
       "scope": "test-only"
+    },
+    "test/launcher-fixture.cjs": {
+      "sha256": "0399dcaf1a20553048823c03e27e58bb99dfd296fb28f27f8bfa318a53411566",
+      "imports": [
+        "../format.cjs",
+        "../trusted-launcher.cjs",
+        "node:crypto",
+        "node:fs"
+      ],
+      "scope": "test-only"
+    },
+    "test/trusted-launcher.test.cjs": {
+      "sha256": "c15796e5ed1a84ed9b8bb129190fbed9e5da9b2fc97fa80a3eda6a7237bc4539",
+      "imports": [
+        "../format.cjs",
+        "../node-https-boundary.cjs",
+        "../operational.cjs",
+        "../release-genuine-host.cjs",
+        "../state.cjs",
+        "../trusted-launcher.cjs",
+        "../windows-acl.cjs",
+        "./authority-fixture.cjs",
+        "./launcher-fixture.cjs",
+        "./offline-guard.cjs",
+        "./release-fixture.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "scope": "test-only"
+    },
+    "trusted-launcher.cjs": {
+      "sha256": "f728f15fd3eb99f8213a01bd25d2254364be65f88262136c278034e67b5e1cad",
+      "imports": [
+        "node:crypto",
+        "node:fs",
+        "node:inspector",
+        "node:module",
+        "node:path",
+        "node:vm"
+      ],
+      "scope": "gated-release"
     }
   },
   "platformProcesses": {

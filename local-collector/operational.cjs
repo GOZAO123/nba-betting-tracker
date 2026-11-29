@@ -7,6 +7,7 @@ const {createHttpsCandidate} = require('./offline-https.cjs');
 const {readHiddenCredential} = require('./credential-input.cjs');
 const {requestProduction} = require('./node-https-boundary.cjs');
 const {requireOperationalRelease} = require('./release-fence.cjs');
+const {claimGenuineBoundary} = require('./state.cjs');
 const {binding, catalogueMatch, observation} = require('./selection.cjs');
 const bootstrap = require('./bootstrap.cjs');
 const {PLANS} = require('./transport.cjs');
@@ -30,6 +31,7 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
   const credential = runCredential(readHidden, signal);
   let closeWatcher = () => {};
   let timer;
+  let revocationWatch;
   const initial = p.scope.mode === 'bootstrap';
   const resolved = {...p.scope,providerPlayerId:null};
   let fixtures;
@@ -38,6 +40,10 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
   const requested = [];
   try {
     closeWatcher = state.watchFence(id, () => local.abort());
+    if (state.watchesRelease) revocationWatch = setInterval(() => {
+      try { state.checkAuthority(packet,now()); }
+      catch { local.abort(); }
+    },250);
     timer = setTimeout(() => local.abort(), Math.max(1, p.limits.expiresAt - now()));
     for (const [ordinal, profile] of (acquisition ? p.plan : PLANS[p.scope.mode]).entries()) {
       requireThat(!signal.aborted && now() < p.limits.expiresAt, 'OPERATIONAL_RUN_STOPPED');
@@ -57,6 +63,9 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
           return credential.copy(abort);
         }});
       if (attempt.status !== 'CONFIRMED_RESPONSE') {
+        if (state.watchesRelease && state.read().status.installation !== 'SEALED') {
+          state.seal(synthetic ? 'SEAL SYNTHETIC' : 'SEAL GENUINE');
+        }
         return {synthetic, id, status: attempt.status, recoveryRequired: Boolean(attempt.recoveryRequired), requested};
       }
       const parsed = attempt.parsed;
@@ -107,6 +116,7 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
     local.abort();
     credential.close();
     clearTimeout(timer);
+    clearInterval(revocationWatch);
     closeWatcher();
   }
 }
@@ -116,11 +126,15 @@ function runOperationalRehearsal(state, packet, confirmed, {request, readHidden,
   return execute(state, packet, true, confirmed, {now, readHidden, request, signal});
 }
 
-function runGenuineTrial(state, packet, confirmed, signal, acquisition = false) {
-  requireOperationalRelease();
+function runGenuineTrial(state, packet, confirmed, signal, acquisition = false, capability) {
+  requireOperationalRelease(capability);
   return execute(state, packet, false, confirmed, {
-    now: Date.now, signal, request: requestProduction, acquisition,
-    readHidden: abort => readHiddenCredential(process.stdin, process.stdout, abort)
+    now: Date.now, signal, acquisition,
+    request: (profile,start,options,receive) => requestProduction(profile,start,options,receive,state,capability),
+    readHidden: abort => {
+      claimGenuineBoundary(state,capability,'credential');
+      return readHiddenCredential(process.stdin, process.stdout, abort);
+    }
   });
 }
 
