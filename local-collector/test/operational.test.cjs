@@ -358,3 +358,30 @@ test('supporting cutover evidence must precede approval even with refreshed hash
   refreshHashes(packet);
   assert.throws(()=>verifyOperationalIntake(packet,true,now),/CUTOVER_AFTER_APPROVAL/);
 });
+
+for (const [name, change, expected] of [
+  ['one undrained legacy caller after key rotation', p => { delete p.cutover.callers[9].drainedAt; }, /CALLER_EXCLUSION_UNVERIFIED/],
+  ['replacement custody unconfirmed', p => { p.cutover.exclusiveLocal = false; }, /CUTOVER_NOT_RECONCILED/],
+  ['provider invalidation unconfirmed', p => { p.cutover.oldKeyInvalidated = false; }, /CUTOVER_NOT_RECONCILED/],
+  ['carry-in without reconciliation digest', p => { p.cutover.reconciliationDigest = ''; }, /CUTOVER_NOT_RECONCILED/],
+  ['missing current headroom', p => { delete p.subscription.remaining; }, /ENTITLEMENT_OR_HEADROOM_UNKNOWN/],
+  ['expired entitlement check', p => { p.subscription.checkedAt -= 900001; }, /ENTITLEMENT_OR_HEADROOM_UNKNOWN/],
+  ['previous subscription period only', p => { p.subscription.renewalAt = now; }, /ENTITLEMENT_OR_HEADROOM_UNKNOWN/],
+  ['different approved provider maximum', p => { p.approval.providerMax++; }, /OWNER_APPROVAL_MISMATCH/]
+]) {
+  test('release gate rejects ' + name + ' with refreshed packet hashes', () => {
+    const {packet} = packetFor('bound', now, randomUUID());
+    verifyOperationalIntake(packet, true, now);
+    change(packet);
+    refreshHashes(packet);
+    assert.throws(() => verifyOperationalIntake(packet, true, now), expected);
+  });
+}
+
+test('December collection date alone cannot authorize a genuine trial', t => {
+  const planned = Date.parse('2026-12-01T12:00:00Z');
+  t.mock.method(Date, 'now', () => planned);
+  const {packet} = packetFor('bound', planned, randomUUID());
+  verifyOperationalIntake(packet, true, planned);
+  assert.throws(() => runGenuineTrial(null, packet, 'RUN APPROVED GENUINE TRIAL'), /GENUINE_DISPATCH_RELEASE_BLOCKED/);
+});

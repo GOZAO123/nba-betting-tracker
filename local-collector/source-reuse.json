@@ -477,7 +477,7 @@
       "scope": "test-only"
     },
     "test/operational.test.cjs": {
-      "sha256": "66de3bacfd45f1de683ba95f3777e55fea54f7606147686e090391c0ee1aa43b",
+      "sha256": "29758396044de3281388ac7c9a08219baf8b661c3748a0d690d7f4029a5548a5",
       "imports": [
         "../evidence.cjs",
         "../format.cjs",
