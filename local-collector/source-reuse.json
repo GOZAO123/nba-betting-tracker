@@ -409,9 +409,10 @@
       "scope": "gated-collector"
     },
     "operational-intake.cjs": {
-      "sha256": "2793bce2a354b44abdd37b96da80d4b9caa5cd5863bb0c08b2fcebc42550123d",
+      "sha256": "8db6dc184a41dca8c01245ffc9f58fe1a2744d2cee8965be1e01e279b9d6d647",
       "imports": [
         "./format.cjs",
+        "./persistent-isolation.cjs",
         "./reviewed/provider-player-quote-snapshot",
         "./selection.cjs",
         "./transport.cjs"
@@ -527,7 +528,7 @@
       "scope": "gated-release"
     },
     "source-acquisition.cjs": {
-      "sha256": "d2c642157de4cb8cc348e862bdc9f678cde67fe09239060af779ab99e3e33e70",
+      "sha256": "2298e97995133e5dc26a50da9432a90bee1c18ba8f964a1549e7cae54f6a4001",
       "imports": [
         "./format.cjs",
         "./operational-intake.cjs",
@@ -538,11 +539,12 @@
       "scope": "gated-release"
     },
     "test/make-release-review.cjs": {
-      "sha256": "2988061b952ed59136979544f0bc81afb89c43c09e8b2fb63961870b6f92e0ea",
+      "sha256": "b7a8fb5c1c2917ec8893e8350ab60ece6511b9bc69637d8742915e42604d1593",
       "imports": [
         "../evidence.cjs",
         "../operational.cjs",
         "../state.cjs",
+        "./isolation-fixture.cjs",
         "./offline-guard.cjs",
         "./release-fixture.cjs",
         "node:assert/strict",
@@ -583,6 +585,45 @@
         "node:os",
         "node:path",
         "node:test"
+      ],
+      "scope": "test-only"
+    },
+    "persistent-isolation.cjs": {
+      "sha256": "575046fda0bc07b6c7f5ddd580370300934f9ad87c7ff19d4ea2ded01c6f687f",
+      "imports": [
+        "./format.cjs",
+        "./selection.cjs"
+      ],
+      "scope": "gated-collector"
+    },
+    "test/persistent-isolation.test.cjs": {
+      "sha256": "d06d92879cb0d71c0a98f738c5ac99a251864eb72e8f9998a34a1cc5ff85e32f",
+      "imports": [
+        "../operational-intake.cjs",
+        "../release-fence.cjs",
+        "../source-acquisition.cjs",
+        "./isolation-fixture.cjs",
+        "./operational-fixture.cjs",
+        "./release-fixture.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:test"
+      ],
+      "scope": "test-only"
+    },
+    "test/synthetic-cutoff.json": {
+      "sha256": "f6a470a76fe0add0ce163ac1a5d10c18df65e6eeeae04edb23c0b7eed6b5713a",
+      "imports": [],
+      "scope": "test-only"
+    },
+    "test/isolation-fixture.cjs": {
+      "sha256": "5f92e21aa793d686b39a070acbee969482a964deb407331020f6c9feccd507d2",
+      "imports": [
+        "../operational-intake.cjs",
+        "../persistent-isolation.cjs",
+        "../selection.cjs",
+        "./release-fixture.cjs",
+        "./synthetic-cutoff.json"
       ],
       "scope": "test-only"
     }

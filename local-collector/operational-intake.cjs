@@ -5,6 +5,8 @@ const {binding, checkedMapping, checkedPlayer, catalogueMatch, validateIntent, s
 const {freezeUnreviewedProviderPlayerPair} = require('./reviewed/provider-player-quote-snapshot');
 const {PLANS, profileLimits} = require('./transport.cjs');
 
+const {verifyIsolation} = require('./persistent-isolation.cjs');
+
 const CALLERS = Object.freeze([
   'oddsPapiTournamentProbe', 'oddsPapiNbaOddsProbe', 'oddsPapiDetailedPropsProbe',
   'oddsPapiMarketCatalogProbe', 'oddsPapiVerifiedPropsProbe', 'oddsPapiNbaFeasibilityProbe',
@@ -91,10 +93,12 @@ function verifyCutover(cutover, synthetic, now, day) {
   }
 }
 
-function verifyEntitlement(cutover, subscription, synthetic, scope, now, plan) {
+function verifyEntitlement(cutover, subscription, synthetic, scope, now, plan, approval) {
   const day = iso(now).slice(0,10);
   const slots = plan.filter(profile => profile !== 'scoreboard').length;
-  verifyCutover(cutover, synthetic, now, day);
+  const persistent = cutover && Object.hasOwn(cutover,'policy');
+  if (persistent) verifyIsolation(cutover,synthetic,scope,now,approval,subscription,CALLERS);
+  else verifyCutover(cutover, synthetic, now, day);
   requireThat(cutover.verifiedAt <= scope.approvedAt, 'CUTOVER_AFTER_APPROVAL');
   requireThat(exact(subscription, ['class','tier','checkedAt','renewalAt','remaining','profiles',
     'bookmaker','sport','tournament','pregameProps','metering','evidenceDigest']) &&
@@ -108,7 +112,7 @@ function verifyEntitlement(cutover, subscription, synthetic, scope, now, plan) {
     subscription.bookmaker === 'betano.pt' && subscription.sport === 'NBA' && subscription.tournament === 132 &&
     subscription.pregameProps === true && subscription.metering === 'ONE_PER_PROVIDER_PROFILE' &&
     hex(subscription.evidenceDigest) && cutover.dailyCarryIn + slots <= 6, 'ENTITLEMENT_OR_HEADROOM_UNKNOWN');
-  return Math.min(subscription.renewalAt, subscription.checkedAt + 900000, scope.expiry);
+  return Math.min(subscription.renewalAt, subscription.checkedAt + 900000, persistent ? cutover.verifiedAt + 900000 : Infinity, scope.expiry);
 }
 
 function verifyOperationalIntake(packet, synthetic, now) {
@@ -124,7 +128,7 @@ function verifyOperationalIntake(packet, synthetic, now) {
   'OPERATIONAL_SCOPE_EXPIRED');
   const plan = PLANS[scope.mode];
   const slots = plan.filter(profile => profile !== 'scoreboard').length;
-  const expiresAt = verifyEntitlement(cutover,subscription,synthetic,scope,now,plan);
+  const expiresAt = verifyEntitlement(cutover,subscription,synthetic,scope,now,plan,approval);
   requireThat(exact(approval, ['class','id','scopeDigest','supportDigest','installationId',
     'issuedAt','expiresAt','estimateRequired','espnApproved','providerMax','espnMax']) &&
     approval.class === label(synthetic) && uuid(approval.id) && uuid(approval.installationId) &&

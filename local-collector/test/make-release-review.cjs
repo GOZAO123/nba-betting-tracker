@@ -9,6 +9,9 @@ const {runAcquisitionRehearsal,runOperationalRehearsal}=require('../operational.
 const {exportBundle,verifyFile}=require('../evidence.cjs');
 const {instant,confirmation,acquisitionPacket,independentlyReviewedDemo,deps}=require('./release-fixture.cjs');
 
+const {applyPolicy} = require('./isolation-fixture.cjs');
+const persistent = process.argv[2] === '--persistent-rehearsal';
+
 async function main() {
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nba74-handoff-'));
   const folder=path.join(temp,'state');
@@ -16,6 +19,7 @@ async function main() {
   const state=openReleaseRehearsal(folder,{wall:()=>instant,elapsed:()=>0});
   try {
     const src=acquisitionPacket(instant,init.id);
+    if (persistent) applyPolicy(src.packet,instant);
     state.armReleaseRehearsal(confirmation(src.packet,'SOURCE_ACQUISITION'),src.packet,'SOURCE_ACQUISITION');
     const acquired=await runAcquisitionRehearsal(state,src.packet,'RUN SOURCE REHEARSAL',deps(src.fixture));
     assert.equal(acquired.status,'UNREVIEWED_SOURCES_SAVED');
@@ -24,6 +28,7 @@ async function main() {
     assert.deepEqual(verifyFile(sourceOnly),sourceExport);
     assert.equal(sourceExport.observations,0);
     const obs=independentlyReviewedDemo(instant,init.id,state,src.packet.catalogue);
+    if (persistent) applyPolicy(obs.packet,instant);
     state.armReleaseRehearsal(confirmation(obs.packet,'OBSERVATION'),obs.packet,'OBSERVATION');
     const observed=await runOperationalRehearsal(state,obs.packet,'RUN OPERATIONAL REHEARSAL',deps(obs.fixture));
     assert.equal(observed.status,'COMPLETE');
@@ -36,7 +41,7 @@ async function main() {
     assert.equal(combined.observations,1);
     assert.equal(combined.unreviewedSources,1);
     assert.equal(guard.count(),0);
-    process.stdout.write(JSON.stringify({synthetic:true,authorizedDistinct:src.packet.approval.id!==obs.packet.approval.id,
+    process.stdout.write(JSON.stringify({synthetic:true,persistent,authorizedDistinct:src.packet.approval.id!==obs.packet.approval.id,
       acquired,observed,daily,sourceExport,combined,externalRequests:0,
       sourceEvidence:fs.readFileSync(sourceOnly,'utf8'),combinedEvidence:fs.readFileSync(file,'utf8')})+'\n');
   } finally {

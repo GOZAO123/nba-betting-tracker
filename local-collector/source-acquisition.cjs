@@ -47,7 +47,7 @@ function verifyAcquisition(packet, synthetic, now) {
     new Date(now).toISOString().slice(0,10) === new Date(scope.approvedAt).toISOString().slice(0,10),
   'OPERATIONAL_SCOPE_EXPIRED');
   const plan = ACQUISITION[scope.mode];
-  const expiry = verifyEntitlement(cutover, subscription, synthetic, scope, now, plan);
+  const expiry = verifyEntitlement(cutover, subscription, synthetic, scope, now, plan, approval);
   requireThat(exact(approval, ['class','id','installationId','scopeDigest','supportDigest','issuedAt','expiresAt',
     'providerMax','espnMax','purpose']) && approval.class === label(synthetic) && approval.purpose === 'SOURCE_ACQUISITION' &&
     uuid(approval.id) && uuid(approval.installationId) && approval.scopeDigest === signature(scope) &&

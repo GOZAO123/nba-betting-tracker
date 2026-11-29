@@ -1,0 +1,12 @@
+{
+  "account": "SYNTHETIC_FREE_ACCOUNT",
+  "class": "SYNTHETIC_REHEARSAL",
+  "earliest": 1793527200000,
+  "latest": 1793530800000,
+  "event": "a488ec90-89a7-45df-bc64-af51739e78d5",
+  "provenance": "SYNTHETIC_PROVIDER_DASHBOARD",
+  "invalidated": true,
+  "providerDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+  "reviewRef": "demo-independent-cutoff-review",
+  "ownerRef": "demo-owner-cutoff-acceptance"
+}
