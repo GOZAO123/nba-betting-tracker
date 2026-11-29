@@ -26,7 +26,7 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
   const signal = outer ? AbortSignal.any([outer, local.signal]) : local.signal;
   requireThat(!signal.aborted, 'OPERATIONAL_RUN_STOPPED');
   const id = state.reserve(p.approval.id, p.scope,
-    synthetic ? 'RUN SYNTHETIC' : 'RUN APPROVED GENUINE TRIAL', p.limits);
+    synthetic ? 'RUN SYNTHETIC' : 'RUN APPROVED GENUINE TRIAL', p.limits, packet);
   const credential = runCredential(readHidden, signal);
   let closeWatcher = () => {};
   let timer;

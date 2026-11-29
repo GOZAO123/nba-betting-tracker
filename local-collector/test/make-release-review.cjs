@@ -54,7 +54,11 @@ async function main() {
     assert.equal(combined.observations,1);
     assert.equal(combined.unreviewedSources,initial?3:1);
     assert.equal(guard.count(),0);
-    process.stdout.write(JSON.stringify({synthetic:true,persistent,initial,authorities,authorizedDistinct:src.packet.approval.id!==obs.packet.approval.id,
+    const cutoffs=state.read().rows.journal.filter(row=>row.kind==='RELEASE_ARMED')
+      .map(row=>JSON.parse(row.detail).continuity);
+    assert.equal(cutoffs.length,2);
+    assert.deepEqual(cutoffs[0],cutoffs[1]);
+    process.stdout.write(JSON.stringify({synthetic:true,persistent,initial,authorities,cutoffs,authorizedDistinct:src.packet.approval.id!==obs.packet.approval.id,
       acquired,observed,daily,sourceExport,combined,externalRequests:0,
       sourceEvidence:fs.readFileSync(sourceOnly,'utf8'),combinedEvidence:fs.readFileSync(file,'utf8')})+'\n');
   } finally {

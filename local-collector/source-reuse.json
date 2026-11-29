@@ -113,7 +113,7 @@
       "scope": "collector"
     },
     "state.cjs": {
-      "sha256": "e5a9e5c6f2352fe6fc11d08662e2d1c7a0d416535a04c7f32639e824c16366b0",
+      "sha256": "1809c9e04981874390bffaa69446fedbd8c440a99dd2bb409384aa3776207281",
       "imports": [
         "./evidence-authority.cjs",
         "./format.cjs",
@@ -219,12 +219,13 @@
       "scope": "test-only"
     },
     "test/worker.cjs": {
-      "sha256": "9d0b2e320f1f57453533c80471b7fbf154c909d57abb087a4bad725a15fa729a",
+      "sha256": "8f09ea8fd483b40143ff49b6bb7a38cbfa8f6503927b902a99ba389ba551dce3",
       "imports": [
         "../collector.cjs",
         "../fixture.cjs",
         "../operational.cjs",
         "../state.cjs",
+        "./authority-fixture.cjs",
         "./offline-guard.cjs",
         "./operational-fixture.cjs",
         "./release-fixture.cjs",
@@ -421,7 +422,7 @@
       "scope": "gated-collector"
     },
     "operational.cjs": {
-      "sha256": "f6d9627ed77331b26c4277d7a6ca164a8e6fa86836cfcf5293478889eba8ab4d",
+      "sha256": "36134e2c1452c2ed6520225bb6d0eac165d6f228d6586f22d56a95a55f405330",
       "imports": [
         "./bootstrap.cjs",
         "./credential-input.cjs",
@@ -542,7 +543,7 @@
       "scope": "gated-release"
     },
     "test/make-release-review.cjs": {
-      "sha256": "27ceb320df75bbf85d0fa3d7bd38b7179ab3f4eb7288be792362b93376f7b2b9",
+      "sha256": "e979f1fa9fe350fe733e92bed1e4017d26cb2cc4a30410b7a1324af53e9ad7ab",
       "imports": [
         "../evidence.cjs",
         "../operational.cjs",
@@ -673,7 +674,7 @@
       "scope": "test-only"
     },
     "test/authority-fixture.cjs": {
-      "sha256": "18d3fb1b0fa37bfcc89c6c2d477827ec036f2f645291d343b6297e1c6c389b8f",
+      "sha256": "3cd8878f9394a86e6f06b533d8796fcc93f707bfef460c8ba4381998c068736d",
       "imports": [
         "../evidence-authority.cjs",
         "../format.cjs",
@@ -689,6 +690,27 @@
       "imports": [
         "../evidence-authority.cjs",
         "../windows-acl.cjs",
+        "./authority-fixture.cjs",
+        "./offline-guard.cjs",
+        "./release-fixture.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "scope": "test-only"
+    },
+    "test/cutoff-continuity.test.cjs": {
+      "sha256": "a3d1a7483b403489bd4d2f72dc0ec8530a2e7087ff12552fe6c58f830c911b23",
+      "imports": [
+        "../evidence-authority.cjs",
+        "../operational-intake.cjs",
+        "../operational.cjs",
+        "../selection.cjs",
+        "../source-acquisition.cjs",
+        "../state.cjs",
         "./authority-fixture.cjs",
         "./offline-guard.cjs",
         "./release-fixture.cjs",

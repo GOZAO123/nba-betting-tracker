@@ -27,6 +27,24 @@ async function main() {
     process.stdout.write(JSON.stringify({attempts: guard.count()}) + '\n');
     return;
   }
+  if (input.action === 'continuity-bootstrap' || input.action === 'continuity-arm') {
+    const {openReleaseRehearsal}=require('../state.cjs');
+    const {bootstrapPacket,provision}=require('./authority-fixture.cjs');
+    const {instant,confirmation,deps}=require('./release-fixture.cjs');
+    const {runAcquisitionRehearsal}=require('../operational.cjs');
+    const {packet,fixture}=bootstrapPacket(input.installation);
+    const authority=provision(packet,undefined,{event:input.event});
+    const state=openReleaseRehearsal(input.folder,{wall:()=>instant,elapsed:()=>0,authority});
+    try {
+      state.armReleaseRehearsal(confirmation(packet,'BOOTSTRAP'),packet,'BOOTSTRAP');
+      const result=input.action==='continuity-arm' ? 'ARMED' :
+        (await runAcquisitionRehearsal(state,packet,'RUN SOURCE REHEARSAL',deps(fixture))).status;
+      process.stdout.write(JSON.stringify({result,event:input.event}));
+    } catch(error) {
+      process.stdout.write(JSON.stringify({result:error.code}));
+    } finally { state.close(); }
+    return;
+  }
   if (input.action === 'release-crash') {
     const {openReleaseRehearsal}=require('../state.cjs');
     const {runOperationalRehearsal}=require('../operational.cjs');

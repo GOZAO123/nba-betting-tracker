@@ -216,6 +216,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
   // Explicit recovery is a terminal seal in the mock build.
   let grant = null;
   let dispatched = null;
+  let executorPacket = null;
   let detached = null;
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const get = (sql, ...args) => db.prepare(sql).get(...args);
@@ -346,7 +347,29 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     });
   }
 
-  function checkAuthority(packet,now) {
+  // The first immutable arm journal entry is covered by the database checkpoint.
+  // A pre-continuity arm has no proven history and cannot authorize new work.
+  function checkContinuity(packet, firstArmAllowed = false) {
+    const c = packet.cutover;
+    const binding = {
+      version:1, installation:meta().id, namespace:packet.class,
+      policy:c.policy ?? 'STRICT_EXCLUSION',
+      release:options.authority?.release ?? null,
+      event:c.history?.event ?? c.cutoffAt,
+      digest:c.history ? sha(canonical(c.history)) : c.providerCutoffDigest
+    };
+    const first = get("SELECT detail FROM journal WHERE kind='RELEASE_ARMED' ORDER BY revision LIMIT 1");
+    if (first) {
+      const established = JSON.parse(first.detail).continuity;
+      requireThat(established && canonical(established) === canonical(binding),'CUTOFF_CONTINUITY_MISMATCH');
+    } else {
+      requireThat(firstArmAllowed && !get('SELECT id FROM operation LIMIT 1'),'CUTOFF_BINDING_MISSING');
+    }
+    return binding;
+  }
+
+  function checkAuthority(packet,now,firstArmAllowed = false) {
+    if (releaseWorkflow) checkContinuity(packet,firstArmAllowed);
     const prior = releaseWorkflow && get("SELECT id FROM operation WHERE mode='bootstrap'");
     if (prior && packet.scope.mode !== 'bootstrap') {
       const target=JSON.parse(operation(prior.id).scope);
@@ -372,7 +395,8 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
       const source = purpose !== 'OBSERVATION';
       if (purpose === 'BOOTSTRAP') requireThat(get("SELECT sql FROM sqlite_schema WHERE type='table' AND name='operation'").sql.includes("'bootstrap'"),'BOOTSTRAP_SCHEMA_UNAVAILABLE');
       requireThat((purpose === 'BOOTSTRAP') === (copied.scope.mode === 'bootstrap'),'BOOTSTRAP_PURPOSE_REQUIRED');
-      const approved = (source ? verifyAcquisition : verifyOperationalIntake)(copied,synthetic,now,checkAuthority(copied,now));
+      const approved = (source ? verifyAcquisition : verifyOperationalIntake)(copied,synthetic,now,checkAuthority(copied,now,true));
+      const continuity = checkContinuity(copied,true);
       const workflow = get('SELECT * FROM workflow WHERE id=1');
       requireThat(m.mode === 'DISABLED' && !m.quarantine && !currentActive() &&
         approved.approval.installationId === m.id && workflow.purpose === null &&
@@ -387,7 +411,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
         purpose,approved.approval.id,canonical(approved.scope),canonical(approved.limits),m.id,
         m.generation+1,approved.limits.expiresAt);
       run("UPDATE installation SET mode='ENABLED', generation=generation+1");
-      return {audit:{...audit,purpose,approval:approved.approval.id,attestation:approved.limits.evidenceDigest},
+      return {audit:{...audit,continuity,purpose,approval:approved.approval.id,attestation:approved.limits.evidenceDigest},
         value:{purpose,approval:approved.approval.id}};
     });
   }
@@ -412,13 +436,14 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     });
   }
 
-  function reserve(approval, intent, confirmed, limits = null) {
+  function reserve(approval, intent, confirmed, limits = null, packet = null) {
     if (!synthetic) requireOperationalRelease();
     requireThat(confirmed === (synthetic ? 'RUN SYNTHETIC' : 'RUN APPROVED GENUINE TRIAL') && uuid.test(approval) && intent?.synthetic === synthetic &&
       (Object.hasOwn(PLANS, intent.mode) || (releaseWorkflow && isAcquisition(intent.mode))), 'INVALID_APPROVAL');
     if (isAcquisition(intent.mode)) validateAcquisitionScope(intent,synthetic);
     else validateIntent(intent, synthetic);
-    return mutate('RESERVED', (m, now) => {
+    const reservedPacket = releaseWorkflow ? structuredClone(packet) : null;
+    const operationId = mutate('RESERVED', (m, now) => {
       requireThat(m.mode === 'ENABLED' && !m.quarantine, 'COLLECTOR_DISABLED_OR_SEALED');
       requireThat(!get('SELECT id FROM operation WHERE approval=?', approval), 'DUPLICATE_APPROVAL');
       requireThat(!currentActive(), 'OPERATION_ACTIVE');
@@ -426,6 +451,10 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
       const end = Date.parse(d + 'T00:00:00.000Z') + DAY;
       const plan = planFor(intent.mode);
       if (releaseWorkflow) {
+        requireThat(reservedPacket && reservedPacket.approval.id === approval && canonical(reservedPacket.scope) === canonical(intent),'ARM_AUTHORIZATION_MISMATCH');
+        const verify = isAcquisition(intent.mode) ? verifyAcquisition : verifyOperationalIntake;
+        const checked = verify(reservedPacket,synthetic,now,checkAuthority(reservedPacket,now));
+        requireThat(canonical(checked.limits) === canonical(limits),'ARM_AUTHORIZATION_MISMATCH');
         const armed = get('SELECT * FROM workflow WHERE id=1');
         requireThat(armed.purpose === (intent.mode === 'bootstrap' ? 'BOOTSTRAP' : isAcquisition(intent.mode) ? 'SOURCE_ACQUISITION' : 'OBSERVATION') &&
           armed.approval === approval && armed.installation === m.id && armed.generation === m.generation &&
@@ -471,6 +500,8 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
       }
       return {audit: {id, slots, utcDay: d, scopeDigest: sha(scope), ...(limits ? {attestation: limits.evidenceDigest} : {})}, value: id};
     });
+    executorPacket = reservedPacket;
+    return operationId;
   }
 
   function assertExecutor(id, m, now) {
@@ -518,6 +549,10 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     function checkScope(profile, fixtureStart, m, now) {
       requireThat(!poisoned && profile === once.profile, 'EXECUTION_FENCED');
       const op = assertExecutor(once.id, m, now);
+      if (releaseWorkflow) {
+        requireThat(executorPacket?.approval.id === op.approval, 'EXECUTION_FENCED');
+        checkAuthority(executorPacket,now);
+      }
       const slot = permit(once.id, once.ordinal);
       const intent = JSON.parse(op.scope);
       const reservation = get('SELECT reserved FROM daily WHERE day=?', op.day);

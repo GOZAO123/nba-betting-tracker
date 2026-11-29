@@ -14,7 +14,7 @@ function bootstrapPacket(id) {
   Object.assign(packet.approval,{purpose:'BOOTSTRAP',providerMax:3});
   return {packet,fixture};
 }
-function provision(p,release='a'.repeat(40)) {
+function provision(p,release='a'.repeat(40),historyFields={}) {
   applyPolicy(p,instant);
   const c=p.cutover;
   const demo=packetFor('bound',instant,p.approval.installationId);
@@ -23,6 +23,8 @@ function provision(p,release='a'.repeat(40)) {
   files.roster=Buffer.from(JSON.stringify(demo.packet.receipt.roster));
   const sources=Object.fromEntries(subjects.map(s=>[s,{origin:'synthetic-review/'+s,reviewedAt:instant,digest:sha(files[s])}]));
   c.history.providerDigest=sources.cutoff.digest;
+  Object.assign(c.history,historyFields);
+  c.snapshot.cutoffId=c.history.event;
   c.snapshot.cutoffDigest=signature(c.history);
   c.snapshot.reviewDigest=sources.isolation.digest;
   c.quota.meteringEvidence=sources.metering.digest;
