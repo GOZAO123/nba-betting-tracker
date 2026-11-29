@@ -1,0 +1,291 @@
+{
+  "schema": 1,
+  "syntheticOnly": true,
+  "pins": {
+    "parent": "adb77e627313565e7bb7ff51aaf8ad7004fb9ac5",
+    "donor": "7d14e9fd52c2657b1172012efa058b391b0cee7c",
+    "disabledReference": "fe0c764725d51e9d0fb48e1743940fab247c9e3e"
+  },
+  "excludedRuntime": [
+    "third-party packages",
+    "Firebase SDKs and Firestore adapters",
+    "real provider network transport and credentials"
+  ],
+  "sourceReuse": {
+    "functions/offline-fixture-team-evidence.js": {
+      "sha256": "52beeb5ab14d14b8e2cf5167208f2ee8428408c8218273d3249f16c4c2b1b7f6",
+      "method": "byte-for-byte copy",
+      "target": "reviewed/offline-fixture-team-evidence.js"
+    },
+    "functions/league-market-audit.js": {
+      "sha256": "453ed94b483b470eeaa17d4c655c8ab0ab0aa9712b363de78793a651f7e7a412",
+      "method": "byte-for-byte copy",
+      "target": "reviewed/league-market-audit.js"
+    },
+    "functions/provider-player-quote-snapshot.js": {
+      "sha256": "8d945d90dc1aa9c05f0085bb6dd1aeaa3e969d7f3986807a7f15ee1444e5d043",
+      "method": "byte-for-byte copy",
+      "target": "reviewed/provider-player-quote-snapshot.js"
+    },
+    "functions/offer-player-crosswalk.js": {
+      "sha256": "50cd59bcb3486810b0344a5518315d4f08781ef7805e5552b0b9d11c2a45c523",
+      "method": "byte-for-byte copy",
+      "target": "reviewed/offer-player-crosswalk.js"
+    },
+    "functions/offline-espn-scoreboard-custody.js": {
+      "sha256": "44e70216a16179630e7019f91535e193e5f4dd38e5a194fff74135c18869f375",
+      "method": "pure sanitizer extracted; custody/storage excluded",
+      "target": "reviewed/espn-scoreboard.cjs"
+    },
+    "functions/offline-bounded-json-request.js": {
+      "sha256": "7310321a8019f93ed45751c4de3ba4292139443ae31717afa713fe2fb3b594f1",
+      "method": "fixed profile, budgets and validation invariants adapted to byte-preserving synthetic adapter",
+      "target": "transport.cjs"
+    },
+    "functions/offline-fixed-oddspapi-request.js": {
+      "sha256": "98e7248c78d47a5a9455bf1101fe58fd0a64990607719a8b0f669b3f6a648982",
+      "method": "fixed profile, budgets and validation invariants adapted to byte-preserving synthetic adapter",
+      "target": "transport.cjs"
+    },
+    "functions/offline-fixed-espn-scoreboard-acquisition.js": {
+      "sha256": "7d2abd280fd8cb781bcf37a7a096e2c068083ca7ef8751d4e2bdcc9ea7cf81ff",
+      "method": "fixed profile, budgets and validation invariants adapted to byte-preserving synthetic adapter",
+      "target": "transport.cjs"
+    },
+    "functions/offline-protected-quota.js": {
+      "sha256": "13b506ee5db699aa61254ab83df57e970d5a958774041dc5f3499379c19bca70",
+      "method": "reviewed contract only"
+    },
+    "functions/offline-quote-authorization/recovery-fence.cjs": {
+      "sha256": "c959442f7bdd67269f0de82ddf6d26af7fd2cbcadc0f8f9e8d940589de28ac92",
+      "method": "reviewed contract only"
+    },
+    "functions/offline-quote-authorization/scope-bound-approval.cjs": {
+      "sha256": "eeae27bfa7780fc2423b46e71c48982c2a3c32fd600ce2c74d6df34464ad703f",
+      "method": "reviewed contract only"
+    }
+  },
+  "staticDependencies": {
+    "reviewed/offline-fixture-team-evidence.js": {
+      "sha256": "52beeb5ab14d14b8e2cf5167208f2ee8428408c8218273d3249f16c4c2b1b7f6",
+      "imports": [
+        "node:crypto"
+      ],
+      "scope": "collector"
+    },
+    "reviewed/league-market-audit.js": {
+      "sha256": "453ed94b483b470eeaa17d4c655c8ab0ab0aa9712b363de78793a651f7e7a412",
+      "imports": [],
+      "scope": "collector"
+    },
+    "reviewed/provider-player-quote-snapshot.js": {
+      "sha256": "8d945d90dc1aa9c05f0085bb6dd1aeaa3e969d7f3986807a7f15ee1444e5d043",
+      "imports": [
+        "./league-market-audit",
+        "node:crypto"
+      ],
+      "scope": "collector"
+    },
+    "reviewed/offer-player-crosswalk.js": {
+      "sha256": "50cd59bcb3486810b0344a5518315d4f08781ef7805e5552b0b9d11c2a45c523",
+      "imports": [],
+      "scope": "collector"
+    },
+    "reviewed/espn-scoreboard.cjs": {
+      "sha256": "feeacb7e0b2f49438bc0831d03cd27e556c2a050c79dec1b229fb4a7c04d073b",
+      "imports": [],
+      "scope": "collector"
+    },
+    "format.cjs": {
+      "sha256": "42bae5b68e2fde7ba4d9f8223eaa0d0d980930f250a0d85c25238c31db473d3e",
+      "imports": [
+        "node:crypto",
+        "node:fs",
+        "node:path"
+      ],
+      "scope": "collector"
+    },
+    "transport.cjs": {
+      "sha256": "c3f04c008d27ea4d742fe950f290ad45f5ca17e7230c2758f9935c258c7c6c6a",
+      "imports": [
+        "./format.cjs"
+      ],
+      "scope": "collector"
+    },
+    "state.cjs": {
+      "sha256": "6bf33d4529a74050c4cbbffec906de18892b1aa3557074d52ec1e60501304ae2",
+      "imports": [
+        "./format.cjs",
+        "./selection.cjs",
+        "./transport.cjs",
+        "node:crypto",
+        "node:fs",
+        "node:path",
+        "node:perf_hooks",
+        "node:sqlite",
+        "node:url"
+      ],
+      "scope": "collector"
+    },
+    "selection.cjs": {
+      "sha256": "f46452c70ea80d488cce285fd2bc4ed0e2dac218d79e72a93f418386e0a7e4ed",
+      "imports": [
+        "./format.cjs",
+        "./reviewed/espn-scoreboard.cjs",
+        "./reviewed/league-market-audit",
+        "./reviewed/offer-player-crosswalk",
+        "./reviewed/offline-fixture-team-evidence",
+        "./reviewed/provider-player-quote-snapshot"
+      ],
+      "scope": "collector"
+    },
+    "fixture.cjs": {
+      "sha256": "4611ce8e8f5e0027f62584afb7bbd03cfd598b3259c5f2f7da89c7fffb6e20d2",
+      "imports": [
+        "./format.cjs",
+        "./reviewed/provider-player-quote-snapshot",
+        "./selection.cjs",
+        "./transport.cjs"
+      ],
+      "scope": "collector"
+    },
+    "collector.cjs": {
+      "sha256": "522d53c5f5bc2e892768ed315cbb09e68e470aa4ced8d1198a67e2b7550abdfe",
+      "imports": [
+        "./format.cjs",
+        "./selection.cjs",
+        "./transport.cjs",
+        "node:crypto"
+      ],
+      "scope": "collector"
+    },
+    "evidence.cjs": {
+      "sha256": "e2c7c1ec25ce5ec9fce52e8c76dcaabedb8ea51f90e055ffd6f07a0b35d02245",
+      "imports": [
+        "./format.cjs",
+        "./selection.cjs",
+        "./transport.cjs",
+        "node:fs",
+        "node:path"
+      ],
+      "scope": "collector"
+    },
+    "cli.cjs": {
+      "sha256": "0e6d622a05b242a95db0e40532c2283e4bf4a2755139f9dc2e7340426a14a29f",
+      "imports": [
+        "./collector.cjs",
+        "./evidence.cjs",
+        "./fixture.cjs",
+        "./format.cjs",
+        "./state.cjs",
+        "./windows-acl.cjs",
+        "node:path",
+        "node:process",
+        "node:readline/promises"
+      ],
+      "scope": "collector"
+    },
+    "test/dpapi-fake-only.ps1": {
+      "sha256": "0ddc85774f06b0780cb25cc126b8cdb2e3581094fad4568af4152046d7f29fdc",
+      "imports": [],
+      "scope": "test-only"
+    },
+    "test/offline-guard.cjs": {
+      "sha256": "7260053c88b13fb9ec894f248f6ae64c5d99ed9af9853af48295cbd4d31a64fb",
+      "imports": [
+        "../windows-acl.cjs",
+        "node:child_process",
+        "node:cluster",
+        "node:dgram",
+        "node:dns",
+        "node:fs",
+        "node:http",
+        "node:http2",
+        "node:https",
+        "node:module",
+        "node:net",
+        "node:os",
+        "node:path",
+        "node:tls",
+        "node:worker_threads"
+      ],
+      "scope": "test-only"
+    },
+    "test/worker.cjs": {
+      "sha256": "a8c7dfb581a34d549339aae2491f40ab6c5e0d6dfb59f552305268cf991aede7",
+      "imports": [
+        "../collector.cjs",
+        "../fixture.cjs",
+        "../state.cjs",
+        "./offline-guard.cjs",
+        "node:fs"
+      ],
+      "scope": "test-only"
+    },
+    "test/collector.test.cjs": {
+      "sha256": "00c317b5c2a1dee86510d54c36905d1195a34dd64caf08421a9974b9f4dda247",
+      "imports": [
+        "../collector.cjs",
+        "../evidence.cjs",
+        "../fixture.cjs",
+        "../format.cjs",
+        "../selection.cjs",
+        "../state.cjs",
+        "../transport.cjs",
+        "../windows-acl.cjs",
+        "./offline-guard.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:sqlite",
+        "node:test"
+      ],
+      "scope": "test-only"
+    },
+    "test/make-review.cjs": {
+      "sha256": "1dea548705fd7b670e8175337070da3d305368cb5cae38b52b2da863cbb10090",
+      "imports": [
+        "../collector.cjs",
+        "../evidence.cjs",
+        "../fixture.cjs",
+        "../state.cjs",
+        "./offline-guard.cjs",
+        "node:assert/strict",
+        "node:fs",
+        "node:os",
+        "node:path"
+      ],
+      "scope": "test-only"
+    },
+    "windows-acl.cjs": {
+      "sha256": "5554a3a7f1ebbb1e2f7fe57a742b1b017deaf3c8ad16aee03fafc4bb6851cfe3",
+      "imports": [
+        "./format.cjs",
+        "node:child_process",
+        "node:fs",
+        "node:path"
+      ],
+      "scope": "collector"
+    },
+    "test/credential.test.cjs": {
+      "sha256": "7bdca9a55e15f37c7bd30765c0133714d6e26088af0468a1109d6bdd164aecca",
+      "imports": [
+        "./offline-guard.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "scope": "test-only"
+    }
+  },
+  "platformProcesses": {
+    "runtime": "Windows PowerShell 5.1 fixed local NTFS ACL command, shell false",
+    "testOnly": "Pinned Node worker and fixed fake-only DPAPI PowerShell script"
+  },
+  "externalPackages": []
+}

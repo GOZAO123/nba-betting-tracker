@@ -1,0 +1,73 @@
+'use strict';
+
+const guard = require('./offline-guard.cjs');
+const fs = require('node:fs');
+const {openState} = require('../state.cjs');
+const {runSynthetic} = require('../collector.cjs');
+const {syntheticFixture} = require('../fixture.cjs');
+
+function pauseForKill(phase, adapterCalls) {
+  fs.writeSync(1, JSON.stringify({phase, adapterCalls}) + '\n');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8000);
+  throw new Error('CRASH_REHEARSAL_TIMEOUT');
+}
+
+async function readInput() {
+  let text = '';
+  for await (const chunk of process.stdin) {
+    text += chunk;
+    if (text.length > 4096) throw new Error('INPUT_LIMIT');
+  }
+  return JSON.parse(text);
+}
+async function main() {
+  const input = await readInput();
+  if (input.action === 'tripwire') {
+    try { globalThis.fetch('https://invalid.invalid/'); } catch {}
+    process.stdout.write(JSON.stringify({attempts: guard.count()}) + '\n');
+    return;
+  }
+  const scenario = syntheticFixture('fresh', input.now);
+  const state = openState(input.folder, {
+    wall: () => input.now, elapsed: () => 0,
+    fault(phase) {
+      if (input.action === 'crash' && phase === input.phase) {
+        pauseForKill(phase, calls);
+      }
+    }
+  });
+  let calls = 0;
+  const submit = scenario.response;
+  scenario.response = key => {
+    calls++;
+    return submit(key);
+  };
+  try {
+    if (input.action === 'claim') {
+      try {
+        const id = state.reserve(input.approval, scenario.scope, 'RUN SYNTHETIC');
+        process.stdout.write(JSON.stringify({status: 'HELD', id, pid: process.pid}) + '\n');
+        setInterval(() => {}, 1000);
+      } catch (error) {
+        process.stdout.write(JSON.stringify({status: 'DENIED', code: error.code, pid: process.pid}) + '\n');
+      }
+    } else if (input.action === 'crash') {
+      runSynthetic(state, scenario, 'RUN SYNTHETIC', {now: () => input.now,
+        onResponse(profile) {
+          if (input.phase === 'after-mock-before-confirm' && profile === 'fixtures') {
+            pauseForKill(input.phase, calls);
+          }
+        },
+        onReserved() {
+          if (input.phase === 'before-burn') {
+            pauseForKill('before-burn', calls);
+          }
+        }});
+    }
+  } catch (error) {
+    if (input.action !== 'crash') throw error;
+  } finally {
+    state.close();
+  }
+}
+main().catch(() => { process.exitCode = 1; });
