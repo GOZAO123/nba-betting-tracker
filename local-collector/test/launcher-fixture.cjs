@@ -22,7 +22,7 @@ function signedFixture({root,manifestBytes,launcher,installation,now,architectur
     return active;
   }};
   return {payload,config,qualify:()=>qualifySynthetic(config),replace:value=>{active=sign(value);},
-    revoke:()=>{active=null;},receipt:()=>({reviewer:rootBytes,bytes:active.bytes.toString('base64'),
+    revoke:()=>{active=null;},restore:()=>{active=sign(payload);},receipt:()=>({reviewer:rootBytes,bytes:active.bytes.toString('base64'),
       signature:active.signature.toString('base64')})};
 }
 module.exports = {signedFixture};

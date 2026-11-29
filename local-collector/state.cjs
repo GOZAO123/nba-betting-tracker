@@ -222,6 +222,10 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
   let executorPacket = null;
   let detached = null;
   let dispatchClaimed = false;
+  let scopedRelease;
+  const grantScoped = !synthetic || typeof options.releaseCheck === 'function';
+  const grantKinds = new Set(['RELEASE_ARMED','RESERVED','BURNED','DETACHED_SEND_STARTED',
+    'CONFIRMED','UNREVIEWED_SOURCE_SAVED','ATTEMPT_STOPPED','SEALED','RECOVERY_SEALED','RELEASE_GRANT_REVOKED']);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const get = (sql, ...args) => db.prepare(sql).get(...args);
   const meta = () => get('SELECT * FROM installation');
@@ -232,6 +236,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     requireThat(get('PRAGMA user_version').user_version === (releaseWorkflow ? 2 : 1) &&
       get('PRAGMA application_id').application_id === (synthetic ? (releaseWorkflow ? RELEASE_REHEARSAL_ID : SYNTHETIC_ID) : GENUINE_ID) &&
       get('SELECT detail FROM journal WHERE revision=1 AND kind=\'INITIALIZED\'')?.detail === canonical({syntheticOnly: synthetic, ...(releaseWorkflow ? {releaseWorkflow:true} : {})}) &&
+      (options.expectedInstallation === undefined || meta().id === options.expectedInstallation) &&
       db.prepare('PRAGMA integrity_check(1)').all().every(row => row.integrity_check === 'ok') &&
       db.prepare('PRAGMA foreign_key_check').all().length === 0, 'SQLITE_INTEGRITY');
   } catch (error) {
@@ -291,27 +296,66 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     }
   }
 
+  function observeGrant(m) {
+    const entry = get("SELECT detail FROM journal WHERE kind IN ('RELEASE_GRANT_LIFECYCLE','RELEASE_GRANT_REVOKED') OR (kind='RECOVERY_SEALED' AND json_type(detail,'$.recoveryGrant')='object') ORDER BY revision DESC LIMIT 1");
+    const details = entry && JSON.parse(entry.detail);
+    const previous = (details?.recoveryGrant ?? details)?.active ?? null;
+    const retired = grant => get("SELECT 1 FROM journal WHERE (kind IN ('RELEASE_GRANT_LIFECYCLE','RELEASE_GRANT_REVOKED') AND (json_extract(detail,'$.retired.pin')=? OR json_extract(detail,'$.retired.id')=?)) OR (kind='RECOVERY_SEALED' AND (json_extract(detail,'$.recoveryGrant.retired.pin')=? OR json_extract(detail,'$.recoveryGrant.retired.id')=?))",grant.pin,grant.id,grant.pin,grant.id);
+    let release;
+    try {
+      release = synthetic ? options.releaseCheck(m.id) : requireOperationalRelease(options.capability,m.id);
+    } catch (error) {
+      const ended = error.retiredGrant;
+      if (!ended || !digest.test(ended.pin) || !uuid.test(ended.id) || retired(ended)) throw error;
+      return {audit:{active:previous?.pin === ended.pin ? null : previous,retired:ended},denied:error};
+    }
+    const current = {id:release.grant,pin:release.grantPin};
+    requireThat(uuid.test(current.id) && digest.test(current.pin),'RELEASE_GRANT_INVALID');
+    requireThat(!retired(current),'RELEASE_GRANT_RETIRED');
+    if (previous?.pin !== current.pin) {
+      requireThat(previous?.id !== current.id,'RELEASE_GRANT_SUPERSEDED');
+      return {release,audit:{active:current,retired:previous}};
+    }
+    return {release};
+  }
+
   function mutate(kind, work, opts = {}) {
     requireThat(!poisoned, 'STATE_HANDLE_FENCED');
     let committed = false;
     let commitStarted = false;
+    let outcome;
     try {
-      const {cp, result} = atomic(db, () => {
+      outcome = atomic(db, () => {
         const match = stateMatch(opts.recover);
         const before = meta();
         const now = tick(before.wall, opts.recover);
-        const result = work(before, now, match.interrupted);
+        const observed = grantScoped && (opts.observe || grantKinds.has(kind)) ? observeGrant(before) : {};
+        const recoveryGrant = match.interrupted && observed.audit && !observed.denied;
+        const transition = observed.audit && !recoveryGrant;
+        const event = transition ? 'RELEASE_GRANT_LIFECYCLE' : kind;
+        let result;
+        if (transition) {
+          requireThat(!match.interrupted,'CHECKPOINT_MISMATCH');
+          result = observed;
+        } else {
+          scopedRelease = observed.release;
+          try { result = work(before,now,match.interrupted); }
+          finally { scopedRelease = undefined; }
+          if (opts.observe) return {result};
+          if (recoveryGrant) result.audit.recoveryGrant = observed.audit;
+        }
         run('UPDATE installation SET revision=revision+1, wall=?', now);
-        const cp = remember(db, kind, result.audit);
-        fault(kind + ':before-commit');
+        const cp = remember(db,event,result.audit);
+        fault(event + ':before-commit');
         commitStarted = true;
-        return {cp, result: result.value};
+        return {cp,event,result:result.value,recheck:!!transition,denied:observed.denied};
       });
-      committed = true;
-      fault(kind + ':after-commit');
-      publish(db, folder, cp, phase => fault(kind + ':' + phase));
-      fault(kind + ':before-ack');
-      return result;
+      if (outcome.cp) {
+        committed = true;
+        fault(outcome.event + ':after-commit');
+        publish(db,folder,outcome.cp,phase=>fault(outcome.event + ':' + phase));
+        fault(outcome.event + ':before-ack');
+      }
     } catch (error) {
       if (commitStarted || committed) {
         poisoned = true;
@@ -322,6 +366,16 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
       if (error.code === 'CLOCK_ANOMALY') clockSeal();
       throw error;
     }
+    if (outcome.denied) throw outcome.denied;
+    if (outcome.recheck) {
+      requireThat(!opts.rechecked,'RELEASE_GRANT_UNSTABLE');
+      return mutate(kind,work,{...opts,rechecked:true});
+    }
+    return outcome.result;
+  }
+
+  function grantRead(work) {
+    return grantScoped ? mutate(null,work,{observe:true}) : protectedRead(work);
   }
 
   function refreshAllowance(snapshot, now) {
@@ -373,15 +427,17 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
   }
 
   function checkRelease(purpose) {
-    if (!synthetic) return requireOperationalRelease(options.capability,meta().id,purpose);
-    return options.releaseCheck?.(meta().id,purpose);
+    if (!grantScoped) return undefined;
+    requireThat(scopedRelease && scopedRelease.purposes.includes(purpose),'RELEASE_GRANT_SCOPE_MISMATCH');
+    return scopedRelease;
   }
 
   function checkArmedRelease(purpose) {
     const release = checkRelease(purpose);
     if (release) {
       const entry = get("SELECT detail FROM journal WHERE kind='RELEASE_ARMED' ORDER BY revision DESC LIMIT 1");
-      requireThat(entry && JSON.parse(entry.detail).releaseGrant === release.grantPin,'RELEASE_GRANT_SUPERSEDED');
+      requireThat(entry && JSON.parse(entry.detail).releaseGrant === release.grantPin &&
+        JSON.parse(entry.detail).grantLifecycle === 1,'RELEASE_GRANT_SUPERSEDED');
     }
   }
 
@@ -407,7 +463,6 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
   }
 
   function armRelease(confirmed, packet, purpose) {
-    if (!synthetic) requireOperationalRelease(options.capability);
     requireThat(releaseWorkflow && ['OBSERVATION','SOURCE_ACQUISITION','BOOTSTRAP'].includes(purpose) &&
       confirmed === 'ARM ' + purpose + ' ' + packet?.approval?.scopeDigest, 'OWNER_CONFIRMATION_REQUIRED');
     const copied = structuredClone(packet);
@@ -432,13 +487,12 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
         purpose,approved.approval.id,canonical(approved.scope),canonical(approved.limits),m.id,
         m.generation+1,approved.limits.expiresAt);
       run("UPDATE installation SET mode='ENABLED', generation=generation+1");
-      return {audit:{...audit,continuity,...(release?{releaseGrant:release.grantPin}:{}),purpose,approval:approved.approval.id,attestation:approved.limits.evidenceDigest},
+      return {audit:{...audit,continuity,...(release?{releaseGrant:release.grantPin,grantLifecycle:1}:{}),purpose,approval:approved.approval.id,attestation:approved.limits.evidenceDigest},
         value:{purpose,approval:approved.approval.id}};
     });
   }
 
   function armGenuine(confirmed, packet, purpose = 'OBSERVATION') {
-    requireOperationalRelease(options.capability);
     requireThat(!synthetic, 'GENUINE_STATE_REQUIRED');
     return armRelease(confirmed,packet,purpose);
   }
@@ -458,7 +512,6 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
   }
 
   function reserve(approval, intent, confirmed, limits = null, packet = null) {
-    if (!synthetic) requireOperationalRelease(options.capability);
     requireThat(confirmed === (synthetic ? 'RUN SYNTHETIC' : 'RUN APPROVED GENUINE TRIAL') && uuid.test(approval) && intent?.synthetic === synthetic &&
       (Object.hasOwn(PLANS, intent.mode) || (releaseWorkflow && isAcquisition(intent.mode))), 'INVALID_APPROVAL');
     if (isAcquisition(intent.mode)) validateAcquisitionScope(intent,synthetic);
@@ -526,14 +579,14 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     return operationId;
   }
 
-  function assertExecutor(id, m, now) {
+  function assertExecutor(id, m, now, verifyGrant = true) {
     const op = operation(id);
     requireThat(op && active.includes(op.status) && op.owner === nonce &&
       m.mode === 'ENABLED' && m.generation === op.generation &&
       op.day === asDay(now) && now < op.expiry, 'EXECUTION_FENCED');
     if (releaseWorkflow) {
       requireThat(get('SELECT operation FROM workflow WHERE id=1').operation === id, 'EXECUTION_FENCED');
-      checkArmedRelease(purposeFor(op.mode));
+      if (verifyGrant) checkArmedRelease(purposeFor(op.mode));
     }
     const p = get('SELECT * FROM allowance WHERE period=?', op.period);
     requireThat(p && p.period === period(now) && now >= p.as_of && now < p.expires,
@@ -593,7 +646,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
       check(profile, fixtureStart) {
         requireThat(detached === once && !checked, 'NO_FRESH_BURN');
         checked = true;
-        return protectedRead(() => {
+        return grantRead(() => {
           stateMatch();
           const m = meta();
           return checkScope(profile, fixtureStart, m, tick(m.wall));
@@ -617,7 +670,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
         }
         // At this point a concurrent seal can fence further work, but must
         // treat this start marker as a possible send. Readback cannot replay it.
-        const budgetMs = protectedRead(() => {
+        const budgetMs = grantRead(() => {
           stateMatch();
           const m = meta();
           return checkScope(profile, fixtureStart, m, tick(m.wall));
@@ -763,21 +816,39 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
     });
   }
 
-  function seal(confirmed) {
-    requireThat(confirmed === (synthetic ? 'SEAL SYNTHETIC' : 'SEAL GENUINE'), 'OWNER_CONFIRMATION_REQUIRED');
-    grant = null;
-    detached = null;
-    return mutate('SEALED', (m, now) => {
+  function sealState(operationId) {
+    const emergency = operationId !== undefined;
+    const result = mutate(emergency ? 'EMERGENCY_SEALED' : 'SEALED', (m, now) => {
       const op = currentActive();
+      if (emergency) requireThat(op?.id === operationId && op.owner === nonce,'EXECUTION_FENCED');
+      else checkRelease('MAINTENANCE');
       run("UPDATE installation SET mode='SEALED', generation=generation+1");
       const audit = {at: now, active: op?.id ?? null};
       return {audit, value: audit};
+    });
+    grant = null;
+    detached = null;
+    return result;
+  }
+
+  function seal(confirmed) {
+    requireThat(confirmed === (synthetic ? 'SEAL SYNTHETIC' : 'SEAL GENUINE'), 'OWNER_CONFIRMATION_REQUIRED');
+    return sealState();
+  }
+
+  function revokeRelease(confirmed) {
+    requireThat(confirmed === 'REVOKE RELEASE GRANT' && grantScoped,'OWNER_CONFIRMATION_REQUIRED');
+    return mutate('RELEASE_GRANT_REVOKED', () => {
+      const release = checkRelease('MAINTENANCE');
+      const retired = {id:release.grant,pin:release.grantPin};
+      return {audit:{active:null,retired},value:{revoked:retired.id}};
     });
   }
 
   function recover(confirmed) {
     requireThat(confirmed === 'RECOVER AND SEAL', 'OWNER_CONFIRMATION_REQUIRED');
     return mutate('RECOVERY_SEALED', (m, now, interrupted) => {
+      checkRelease('MAINTENANCE');
       const op = currentActive();
       requireThat(!op || processStopped(op.pid), 'EXECUTOR_STILL_PRESENT');
       const gap = now - m.wall > GAP;
@@ -818,7 +889,7 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
         protectedRead(() => {
           stateMatch();
           const m = meta();
-          assertExecutor(id, m, tick(m.wall));
+          assertExecutor(id, m, tick(m.wall),false);
         });
       } catch { notify(); }
     });
@@ -827,13 +898,19 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
   }
 
   const handle = {classification: synthetic ? 'SYNTHETIC' : 'GENUINE', releaseWorkflow,
-    watchesRelease:!synthetic || typeof options.releaseCheck === 'function', checkAuthority, watchFence, activate, armGenuine, armReleaseRehearsal, confirmSource, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
-    prepareDetached, recover, reserve, seal, updateAllowance};
-  if (!synthetic) genuineHandles.set(handle,(capability,stage,profile,fixtureStart)=>protectedRead(()=>{
+    watchesRelease:grantScoped,
+    checkAuthority:(packet,now,firstArmAllowed)=>grantRead(()=>checkAuthority(packet,now,firstArmAllowed)),
+    watchFence, activate, armGenuine, armReleaseRehearsal, confirmSource, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
+    prepareDetached, recover, reserve, seal, emergencySeal:sealState, revokeRelease, updateAllowance};
+  if (!synthetic) genuineHandles.set(handle,(capability,stage,profile,fixtureStart)=>grantRead(()=>{
     requireThat(capability === options.capability,'GENUINE_DISPATCH_RELEASE_BLOCKED');
     stateMatch();
     const m = meta();
     const now = tick(m.wall);
+    if (stage === 'session') {
+      requireThat(scopedRelease,'GENUINE_DISPATCH_RELEASE_BLOCKED');
+      return;
+    }
     const activePermit = stage === 'credential' ? detached : dispatched;
     requireThat(activePermit && (stage === 'credential' || stage === 'dispatch' && !dispatchClaimed),
       'EXECUTION_FENCED');
@@ -860,11 +937,7 @@ function openState(location, options = {}) {
 function openGenuineState(location, options = {}) {
   const release = requireOperationalRelease(options.capability);
   requireThat(path.basename(path.resolve(location)) === genuineDirectory, 'GENUINE_STATE_DIRECTORY_REQUIRED');
-  const state = openInstallation(location, options, false, true);
-  try {
-    requireThat(state.read().rows.installation[0].id === release.installation,'RELEASE_GRANT_SCOPE_MISMATCH');
-    return state;
-  } catch (error) { state.close(); throw error; }
+  return openInstallation(location,{...options,expectedInstallation:release.installation},false,true);
 }
 
 function initializeReleaseRehearsal(location, now = Date.now()) {
@@ -876,7 +949,6 @@ function openReleaseRehearsal(location, options = {}) {
 }
 
 function claimGenuineBoundary(state,capability,stage,profile,fixtureStart) {
-  requireOperationalRelease(capability);
   const claim = genuineHandles.get(state);
   requireThat(claim,'GENUINE_DISPATCH_RELEASE_BLOCKED');
   claim(capability,stage,profile,fixtureStart);

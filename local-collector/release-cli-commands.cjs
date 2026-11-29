@@ -43,7 +43,7 @@ async function releaseCommand(argv, host) {
       return await host.run(state,packet,type);
     } finally { state.close(); }
   }
-  requireThat(['status','seal','recover','export'].includes(command) &&
+  requireThat(['status','seal','recover','export','revoke'].includes(command) &&
     (command === 'export' ? argv.length === 2 && path.isAbsolute(type) : argv.length === 1),
   'RELEASE_COMMAND_ARGUMENTS');
   if (command === 'export') host.checkEvidencePath?.(type);
@@ -54,6 +54,7 @@ async function releaseCommand(argv, host) {
       return {...data.status, installationId:data.rows.installation[0].id};
     }
     if (command === 'export') return exportBundle(state,type);
+    if (command === 'revoke') return state.revokeRelease(await host.prompt('Type REVOKE RELEASE GRANT'));
     if (command === 'seal') {
       const phrase = host.synthetic ? 'SEAL SYNTHETIC' : 'SEAL GENUINE';
       return state.seal(await host.prompt('Type ' + phrase));

@@ -121,6 +121,73 @@ test('a new signed session cannot spend an arm bound to the superseded grant',as
   assert.equal(reopened.read().status.reserved,0);
 });
 
+test('observed revocation survives restoring the exact signed grant across sessions',async t=>{
+  const c=setup(t,true);
+  const options={wall:()=>instant,elapsed:()=>0,authority:c.authority};
+  const first=openReleaseRehearsal(c.folder,{...options,releaseCheck:c.signing.qualify().check});
+  const runtime={now:()=>instant,request:assert.fail,readHidden:assert.fail};
+  try {
+    first.armReleaseRehearsal(confirmation(c.packet,'BOOTSTRAP'),c.packet,'BOOTSTRAP');
+    c.signing.revoke();
+    await assert.rejects(runAcquisitionRehearsal(first,c.packet,'RUN SOURCE REHEARSAL',runtime),/RELEASE_GRANT_REVOKED/);
+    assert.equal(first.read().status.reserved,0);
+  } finally { first.close(); }
+  c.signing.restore();
+  const restored=openReleaseRehearsal(c.folder,{...options,releaseCheck:c.signing.qualify().check});
+  c.cleanup.push(()=>restored.close());
+  await assert.rejects(runAcquisitionRehearsal(restored,c.packet,'RUN SOURCE REHEARSAL',runtime),/RELEASE_GRANT_RETIRED/);
+  assert.equal(restored.read().status.reserved,0);
+  assert.equal(restored.read().status.armedPurpose,'BOOTSTRAP');
+});
+
+test('a legitimate replacement can arm unused state and the superseded grant stays retired',async t=>{
+  const c=setup(t,true);
+  const options={wall:()=>instant,elapsed:()=>0,authority:c.authority};
+  const first=openReleaseRehearsal(c.folder,{...options,releaseCheck:c.signing.qualify().check});
+  try { first.checkAuthority(c.packet,instant,true); }
+  finally { first.close(); }
+  c.signing.replace({...c.signing.payload,id:randomUUID()});
+  const next=openReleaseRehearsal(c.folder,{...options,releaseCheck:c.signing.qualify().check});
+  try {
+    next.armReleaseRehearsal(confirmation(c.packet,'BOOTSTRAP'),c.packet,'BOOTSTRAP');
+    const result=await runAcquisitionRehearsal(next,c.packet,'RUN SOURCE REHEARSAL',deps(c.fixture));
+    assert.equal(result.status,'UNREVIEWED_SOURCES_SAVED');
+    assert.equal(next.read().status.reserved,3);
+  } finally { next.close(); }
+  c.signing.restore();
+  const restored=openReleaseRehearsal(c.folder,{...options,releaseCheck:c.signing.qualify().check});
+  c.cleanup.push(()=>restored.close());
+  assert.throws(()=>restored.checkAuthority(c.packet,instant),/RELEASE_GRANT_RETIRED/);
+  assert.equal(restored.read().status.reserved,3);
+});
+
+test('CLI denies external seal, recover and revoke to INIT and operation-only grants',async t=>{
+  const c=setup(t,true);
+  const {releaseCommand}=require('../release-cli-commands.cjs');
+  for(const purposes of [['INIT'],['BOOTSTRAP']]){
+    c.signing.replace({...c.signing.payload,id:randomUUID(),purposes});
+    const options={wall:()=>instant,elapsed:()=>0,releaseCheck:c.signing.qualify().check};
+    const host={synthetic:true,open:()=>openReleaseRehearsal(c.folder,options),prompt:async s=>s.slice(5)};
+    for(const command of ['seal','recover','revoke']){
+      await assert.rejects(releaseCommand([command],host),/RELEASE_GRANT_SCOPE_MISMATCH/);
+    }
+    assert.equal((await releaseCommand(['status'],host)).installation,'DISABLED');
+  }
+});
+
+test('maintenance can seal, recover and explicitly retire its live grant without file removal',async t=>{
+  const c=setup(t,true);
+  const {releaseCommand}=require('../release-cli-commands.cjs');
+  c.signing.replace({...c.signing.payload,id:randomUUID(),purposes:['MAINTENANCE']});
+  const open=()=>openReleaseRehearsal(c.folder,{wall:()=>instant,elapsed:()=>0,releaseCheck:c.signing.qualify().check});
+  const host={synthetic:true,open,prompt:async s=>s.slice(5)};
+  await releaseCommand(['seal'],host);
+  await releaseCommand(['recover'],host);
+  assert.equal((await releaseCommand(['status'],host)).installation,'SEALED');
+  assert.ok((await releaseCommand(['revoke'],host)).revoked);
+  await assert.rejects(releaseCommand(['seal'],host),/RELEASE_GRANT_RETIRED/);
+});
+
 for (const phase of ['after arm','after burn','after first request','during active request']) test('grant invalidation '+phase+' preserves quota and stops future I/O',async t=>{
   const c=setup(t,true);
   const session=c.signing.qualify();

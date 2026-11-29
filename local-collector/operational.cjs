@@ -6,7 +6,6 @@ const {runCredential} = require('./run-credential.cjs');
 const {createHttpsCandidate} = require('./offline-https.cjs');
 const {readHiddenCredential} = require('./credential-input.cjs');
 const {requestProduction} = require('./node-https-boundary.cjs');
-const {requireOperationalRelease} = require('./release-fence.cjs');
 const {claimGenuineBoundary} = require('./state.cjs');
 const {binding, catalogueMatch, observation} = require('./selection.cjs');
 const bootstrap = require('./bootstrap.cjs');
@@ -64,7 +63,7 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
         }});
       if (attempt.status !== 'CONFIRMED_RESPONSE') {
         if (state.watchesRelease && state.read().status.installation !== 'SEALED') {
-          state.seal(synthetic ? 'SEAL SYNTHETIC' : 'SEAL GENUINE');
+          state.emergencySeal(id);
         }
         return {synthetic, id, status: attempt.status, recoveryRequired: Boolean(attempt.recoveryRequired), requested};
       }
@@ -100,7 +99,10 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
         }
       } catch {
         try { state.fail(id, 'OPERATIONAL_VALIDATION_FAILED', acquisition ? null : parsed.digest); }
-        catch { return {synthetic, id, status: 'AMBIGUOUS', recoveryRequired: true, requested}; }
+        catch {
+          try { state.emergencySeal(id); } catch {}
+          return {synthetic, id, status: 'AMBIGUOUS', recoveryRequired: true, requested};
+        }
         return {synthetic, id, status: 'RESPONSE_REJECTED', requested};
       }
       if (acquisition) state.confirmSource(id,ordinal,sourceRecord);
@@ -109,7 +111,7 @@ async function execute(state, packet, synthetic, confirmed, {now, readHidden, re
     return {synthetic, id, status: acquisition ? 'UNREVIEWED_SOURCES_SAVED' : 'COMPLETE', requested};
   } catch {
     if (state.releaseWorkflow) {
-      try { state.seal(synthetic ? 'SEAL SYNTHETIC' : 'SEAL GENUINE'); } catch {}
+      try { state.emergencySeal(id); } catch {}
     }
     return {synthetic, id, status: 'RECOVERY_REQUIRED', requested};
   } finally {
@@ -127,7 +129,7 @@ function runOperationalRehearsal(state, packet, confirmed, {request, readHidden,
 }
 
 function runGenuineTrial(state, packet, confirmed, signal, acquisition = false, capability) {
-  requireOperationalRelease(capability);
+  claimGenuineBoundary(state,capability,'session');
   return execute(state, packet, false, confirmed, {
     now: Date.now, signal, acquisition,
     request: (profile,start,options,receive) => requestProduction(profile,start,options,receive,state,capability),

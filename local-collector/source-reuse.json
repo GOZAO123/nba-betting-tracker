@@ -113,7 +113,7 @@
       "scope": "collector"
     },
     "state.cjs": {
-      "sha256": "1d6ac4e99d2b0c2884fb7ad7e45264d41c9c831b4fae80c5b42ae65017f7bb69",
+      "sha256": "792f0db8a0d5b7d3e72a9046612d069691bb1f709be1b3df4dfa3e9e69d6ed6c",
       "imports": [
         "./evidence-authority.cjs",
         "./format.cjs",
@@ -422,7 +422,7 @@
       "scope": "gated-collector"
     },
     "operational.cjs": {
-      "sha256": "95ac0438e14d6dc7412deb2c9ca0f021e258ef95110229edbee6cdd99b01c844",
+      "sha256": "552333573c14d3ae5b654b0cf2282e56a7da38b1ffcd0c0d408d91f516bd42ab",
       "imports": [
         "./bootstrap.cjs",
         "./credential-input.cjs",
@@ -506,7 +506,7 @@
       "scope": "test-only"
     },
     "release-cli-commands.cjs": {
-      "sha256": "3c2ce67902fa873f377b39f5798254082fca0ba67352892b4e9834693429bc97",
+      "sha256": "b737abc730ef90ba98d7cbfb2c134e0c29cf0cfcebf4a42feafbb6cb3d441a80",
       "imports": [
         "./evidence.cjs",
         "./format.cjs",
@@ -756,7 +756,7 @@
       "scope": "test-only"
     },
     "test/launcher-fixture.cjs": {
-      "sha256": "0399dcaf1a20553048823c03e27e58bb99dfd296fb28f27f8bfa318a53411566",
+      "sha256": "17387d7bd58fab424fd79300587f2cc7f2a2880fbc6ffc29588e5df47e454031",
       "imports": [
         "../format.cjs",
         "../trusted-launcher.cjs",
@@ -766,7 +766,7 @@
       "scope": "test-only"
     },
     "test/trusted-launcher.test.cjs": {
-      "sha256": "c15796e5ed1a84ed9b8bb129190fbed9e5da9b2fc97fa80a3eda6a7237bc4539",
+      "sha256": "d94287bf8806dba5d006d178df8e7b696d7052606e0a2641b1be89c466680daf",
       "imports": [
         "../format.cjs",
         "../node-https-boundary.cjs",
@@ -789,7 +789,7 @@
       "scope": "test-only"
     },
     "trusted-launcher.cjs": {
-      "sha256": "f728f15fd3eb99f8213a01bd25d2254364be65f88262136c278034e67b5e1cad",
+      "sha256": "88f95336ca4d88a1aeab02ec61f29e5c9463488c6e2295110b849adefd33d43d",
       "imports": [
         "node:crypto",
         "node:fs",

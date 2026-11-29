@@ -120,12 +120,20 @@ function session({namespace,rootBytes,readActive,manifestBytes,root,executable,l
   const capability = Object.freeze({});
   const context = (presented,installation,purpose) => {
     need(presented === capability);
-    const current = readActive();
-    need(digest(current.bytes) === pin,'RELEASE_GRANT_SUPERSEDED');
+    let current;
+    try { current = readActive(); }
+    catch (error) {
+      if (error.code === 'RELEASE_GRANT_REVOKED') error.retiredGrant = {id:first.id,pin};
+      throw error;
+    }
     const grant = verifiedGrant(rootBytes,current.bytes,current.signature,namespace,now());
+    if (digest(current.bytes) !== pin) {
+      throw Object.assign(Error('RELEASE_GRANT_SUPERSEDED'),{
+        code:'RELEASE_GRANT_SUPERSEDED',retiredGrant:{id:first.id,pin}});
+    }
     need((installation === undefined || installation === grant.installation) &&
       (purpose === undefined || grant.purposes.includes(purpose)),'RELEASE_GRANT_SCOPE_MISMATCH');
-    return Object.freeze({...measurement,installation:grant.installation,expiresAt:grant.expiresAt,grant:grant.id,grantPin:pin,architecture:grant.architecture,owner:grant.owner});
+    return Object.freeze({...measurement,installation:grant.installation,expiresAt:grant.expiresAt,grant:grant.id,grantPin:pin,purposes:Object.freeze(grant.purposes),architecture:grant.architecture,owner:grant.owner});
   };
   return {load:loader(root,bytes,namespace === 'GENUINE' ? context : undefined),check:(installation,purpose)=>
     context(capability,installation,purpose),capability,measurement};
@@ -159,7 +167,12 @@ async function launch() {
   const readActive = () => {
     // A single atomically replaced envelope is the active grant.
     need(digest(read(file('reviewer.pub'),4096)) === digest(rootBytes),'RELEASE_ROOT_CHANGED');
-    const active = JSON.parse(read(file('release-active.json'),8192));
+    let active;
+    try { active = JSON.parse(read(file('release-active.json'),8192)); }
+    catch (error) {
+      if (error.code === 'ENOENT') throw Object.assign(Error('RELEASE_GRANT_REVOKED'),{code:'RELEASE_GRANT_REVOKED'});
+      throw error;
+    }
     need(fields(active,['grant','signature']) && typeof active.grant==='string' && typeof active.signature==='string');
     return {bytes:Buffer.from(active.grant,'base64'),signature:Buffer.from(active.signature,'base64')};
   };
