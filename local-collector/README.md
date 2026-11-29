@@ -25,3 +25,11 @@ The qualification fixture uses a fixed fake-only PowerShell script and bounded a
 Shared SQLite settings at runtime are rollback journal `DELETE`, `synchronous=EXTRA`, foreign keys enabled, and trusted schema disabled. The checkpoint is a flushed, replaced companion file checked before mock admission. A crash can leave SQLite and the checkpoint temporarily out of agreement. The only supported reconciliation for an interrupted publication requires matching installation lineage and one intervening revision. The app seals and charges the full current day in this case. Existing SQLite databases open with `mode=rw` so missing files cannot be silently recreated. Process-kill tests do not establish physical power-loss durability or protect a coordinated restore of the database and checkpoint.
 
 `source-reuse.json` records exact source blobs and the standalone static dependency closure. The release boundary still requires approved real credential handling, exclusion of all ten legacy provider callers, provider-backed key cutoff, verified Free entitlement and available allowance, and separate approval of one live trial. Production release remains **BLOCKED**.
+
+## Step 52D.72 candidate
+
+The CLI remains synthetic-only. The credential input helper accepts bounded visible ASCII in a Windows interactive TTY, suppresses echo, restores terminal mode on completion or cancellation, and clears its local buffers. It is detached from the operational CLI. It creates no credential file or persistent store.
+
+The detached HTTPS candidate accepts only the reviewed fixed profiles and an explicitly injected Node HTTPS-compatible boundary. This patch supplies synthetic test boundaries only. A durable start marker precedes I/O, no SQLite transaction spans the asynchronous response, and sealing fences future admissions without recalling a started request.
+
+New synthetic observations include exact selected source excerpts. The offline verifier checks semantic consistency and rejects rehashed contradictions. Prior synthetic exports remain readable. The verifier cannot establish provider authenticity or prove bookmaker verification from a hash.

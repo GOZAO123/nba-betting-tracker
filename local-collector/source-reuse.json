@@ -97,7 +97,7 @@
       "scope": "collector"
     },
     "format.cjs": {
-      "sha256": "42bae5b68e2fde7ba4d9f8223eaa0d0d980930f250a0d85c25238c31db473d3e",
+      "sha256": "8eb89df63f52a87477ab653ddebb3369befef2a92133dda7c9d943f390867ab8",
       "imports": [
         "node:crypto",
         "node:fs",
@@ -106,14 +106,14 @@
       "scope": "collector"
     },
     "transport.cjs": {
-      "sha256": "c3f04c008d27ea4d742fe950f290ad45f5ca17e7230c2758f9935c258c7c6c6a",
+      "sha256": "1d1cc5e56aaea1b50d497accb3ad0dd301b21b7dd1cb14a515beca6e76fc9a23",
       "imports": [
         "./format.cjs"
       ],
       "scope": "collector"
     },
     "state.cjs": {
-      "sha256": "6bf33d4529a74050c4cbbffec906de18892b1aa3557074d52ec1e60501304ae2",
+      "sha256": "3cd280dfb7e27dde6c75866ceb7e9279b7e281d9d5082455b2dc3e4bda8d0879",
       "imports": [
         "./format.cjs",
         "./selection.cjs",
@@ -128,7 +128,7 @@
       "scope": "collector"
     },
     "selection.cjs": {
-      "sha256": "f46452c70ea80d488cce285fd2bc4ed0e2dac218d79e72a93f418386e0a7e4ed",
+      "sha256": "d8fd739959e238574902f8cf3451eac4ee62ccd1116aa763901a8a5a9321314b",
       "imports": [
         "./format.cjs",
         "./reviewed/espn-scoreboard.cjs",
@@ -160,8 +160,9 @@
       "scope": "collector"
     },
     "evidence.cjs": {
-      "sha256": "e2c7c1ec25ce5ec9fce52e8c76dcaabedb8ea51f90e055ffd6f07a0b35d02245",
+      "sha256": "d3db7016ba28d3a3f772f885ed021ef334ba356541a7d721580f5ee7f4733b35",
       "imports": [
+        "./evidence-semantics.cjs",
         "./format.cjs",
         "./selection.cjs",
         "./transport.cjs",
@@ -191,7 +192,7 @@
       "scope": "test-only"
     },
     "test/offline-guard.cjs": {
-      "sha256": "7260053c88b13fb9ec894f248f6ae64c5d99ed9af9853af48295cbd4d31a64fb",
+      "sha256": "759df81e5415c7c415b68c6ac9e07a697d71ebf93914fe68ca096494935c428a",
       "imports": [
         "../windows-acl.cjs",
         "node:child_process",
@@ -207,6 +208,7 @@
         "node:os",
         "node:path",
         "node:tls",
+        "node:util",
         "node:worker_threads"
       ],
       "scope": "test-only"
@@ -281,11 +283,112 @@
         "node:test"
       ],
       "scope": "test-only"
+    },
+    "credential-input.cjs": {
+      "sha256": "bc06ab367c015f0dfdbde1b8fb5e7c001a343009929515caef57a75e874b2920",
+      "imports": [
+        "./format.cjs"
+      ],
+      "scope": "detached candidate"
+    },
+    "evidence-semantics.cjs": {
+      "sha256": "b0a1024e590b624821d5e076d45867a2b30d9b455ca65587373e6123febe3dce",
+      "imports": [
+        "./format.cjs",
+        "./reviewed/espn-scoreboard.cjs",
+        "./reviewed/league-market-audit",
+        "./selection.cjs"
+      ],
+      "scope": "collector"
+    },
+    "offline-https.cjs": {
+      "sha256": "ae1ff79a8d2efb32530f400551b8d0af124bfc7cac2aa51630e87239e3429dee",
+      "imports": [
+        "./credential-input.cjs",
+        "./format.cjs",
+        "./transport.cjs",
+        "node:perf_hooks",
+        "node:tls",
+        "node:util"
+      ],
+      "scope": "detached candidate"
+    },
+    "test/console-guard.cjs": {
+      "sha256": "5712a3df1eef049968571931e4c59d5ab51f0fde5fa7c891d805268e660e04c6",
+      "imports": [
+        "./offline-guard.cjs",
+        "node:path"
+      ],
+      "scope": "test-only"
+    },
+    "test/credential-console.cjs": {
+      "sha256": "d3fa468356a4bf4ee4706128f2bab6d59119f7abdc9c2c1b5ed45dc3f29b8724",
+      "imports": [
+        "../credential-input.cjs",
+        "./offline-guard.cjs",
+        "node:assert/strict",
+        "node:process"
+      ],
+      "scope": "test-only"
+    },
+    "test/credential-input.test.cjs": {
+      "sha256": "7d086dbcb0f929ee5f3428283082396339ec6386dc2353aaad209368ed991c83",
+      "imports": [
+        "../credential-input.cjs",
+        "./offline-guard.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:stream",
+        "node:test"
+      ],
+      "scope": "test-only"
+    },
+    "test/evidence-semantics.test.cjs": {
+      "sha256": "e13def9a41b348b3bde92e856394827c33a39238f980d4bcd7594e6842639c96",
+      "imports": [
+        "../collector.cjs",
+        "../evidence.cjs",
+        "../fixture.cjs",
+        "../format.cjs",
+        "../state.cjs",
+        "./offline-guard.cjs",
+        "node:assert/strict",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "scope": "test-only"
+    },
+    "test/offline-https.test.cjs": {
+      "sha256": "f5c3667e20f7127bcae57078cc6049ca35b5bc5b101880b95cc3f384d9adefb3",
+      "imports": [
+        "../fixture.cjs",
+        "../offline-https.cjs",
+        "../state.cjs",
+        "./offline-guard.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:events",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:sqlite",
+        "node:stream",
+        "node:test"
+      ],
+      "scope": "test-only"
     }
   },
   "platformProcesses": {
     "runtime": "Windows PowerShell 5.1 fixed local NTFS ACL command, shell false",
     "testOnly": "Pinned Node worker and fixed fake-only DPAPI PowerShell script"
   },
-  "externalPackages": []
+  "externalPackages": [],
+  "step52D72": {
+    "parent": "4329448691c2a2df34acaf5640fe85546ec14416",
+    "sourcePolicy": "Pinned operational profiles unchanged; new adapter has no default connector and no CLI callers.",
+    "evidence": "Prior donor modules retained; new semantic joins revalidate the saved normalized source and selected raw evidence excerpts.",
+    "console": "Node TTY hidden input is qualified with synthetic data only and never wired to the mock CLI."
+  }
 }

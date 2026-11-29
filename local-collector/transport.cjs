@@ -59,4 +59,9 @@ function decodeMock(profile, start, response, budgetMs, elapsedMs) {
   }
   return parsed;
 }
-module.exports = {PLANS, decodeMock, target};
+function profileLimits(profile) {
+  requireThat(Object.hasOwn(PROFILES, profile), 'UNKNOWN_PROFILE');
+  return PROFILES[profile].slice(1);
+}
+
+module.exports = {PLANS, decodeMock, profileLimits, target};

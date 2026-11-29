@@ -84,4 +84,22 @@ function checkSyntheticAcl(verb, location) {
   return originalSpawnSync(exe, args, options);
 }
 
-module.exports = {checkSyntheticAcl, count: () => attempts, startFakeDpapi, startWorker};
+function enableInteractiveAcl(parent) {
+  const {isDeepStrictEqual} = require('node:util');
+  const folder = path.join(parent, 'NBA-52D71-synthetic-only');
+  cp.spawnSync = (exe, args, options) => {
+    const {aclInvocation} = require('../windows-acl.cjs');
+    if (path.normalize(exe).toLowerCase() !== path.normalize(shell).toLowerCase()) return deny();
+    for (const verb of ['Create','Verify']) {
+      const [expectedExe, expectedArgs, expectedOptions] = aclInvocation(verb, folder);
+      if (exe === expectedExe && isDeepStrictEqual(args, expectedArgs) &&
+          isDeepStrictEqual(options, expectedOptions)) {
+        return originalSpawnSync(exe, args, options);
+      }
+    }
+    return deny();
+  };
+  Module.syncBuiltinESMExports();
+}
+
+module.exports = {checkSyntheticAcl, count: () => attempts, enableInteractiveAcl, startFakeDpapi, startWorker};

@@ -35,6 +35,7 @@ function parse(bytes, limit) {
   const whitespace = /[ \t\r\n]*/y;
   const scalar = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
   const numbers = new WeakMap();
+  const witnesses = new WeakMap();
   let offset = 0;
   let remaining = 2200000;
   function spaces() {
@@ -54,6 +55,7 @@ function parse(bytes, limit) {
     requireThat(depth <= 40 && --remaining > 0, 'JSON_COMPLEXITY_LIMIT');
     spaces();
     const first = text[offset];
+    const began = offset;
     if (first !== '{' && first !== '[') {
       const raw = token();
       const decoded = JSON.parse(raw);
@@ -90,14 +92,25 @@ function parse(bytes, limit) {
       }
       spaces();
       const separator = text[offset++];
-      if (separator === end) return result;
+      if (separator === end) {
+        if (object && (Object.hasOwn(result, 'price') || Object.hasOwn(result, 'handicap'))) {
+          witnesses.set(result, [began, offset]);
+        }
+        return result;
+      }
       requireThat(separator === ',', 'INVALID_JSON');
     }
   }
   const data = value(0);
   spaces();
   requireThat(offset === text.length, 'INVALID_JSON');
-  return {data, digest: sha(bytes), lexical: (object, key) => numbers.get(object)?.[key]};
+  return {
+    data, digest: sha(bytes), lexical: (object, key) => numbers.get(object)?.[key],
+    witness(object) {
+      const span = witnesses.get(object);
+      return span && span[1] - span[0] <= 16384 ? text.slice(...span) : null;
+    }
+  };
 }
 
 function plainPath(location, directory) {

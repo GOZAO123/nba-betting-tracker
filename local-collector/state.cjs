@@ -181,6 +181,7 @@ function openState(location, options = {}) {
   // Explicit recovery is a terminal seal in the mock build.
   let grant = null;
   let dispatched = null;
+  let detached = null;
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const get = (sql, ...args) => db.prepare(sql).get(...args);
   const meta = () => get('SELECT * FROM installation');
@@ -223,6 +224,7 @@ function openState(location, options = {}) {
 
   function clockSeal() {
     grant = null;
+    detached = null;
     dispatched = null;
     poisoned = true;
     try {
@@ -273,6 +275,7 @@ function openState(location, options = {}) {
       if (commitStarted || committed) {
         poisoned = true;
         grant = null;
+        detached = null;
         requireThat(false, 'UNCERTAIN_COMMIT_OR_CHECKPOINT');
       }
       if (error.code === 'CLOCK_ANOMALY') clockSeal();
@@ -364,7 +367,7 @@ function openState(location, options = {}) {
   }
 
   function burn(id, ordinal, profile) {
-    requireThat(grant === null && dispatched === null, 'GRANT_NOT_CONSUMED');
+    requireThat(grant === null && dispatched === null && detached === null, 'GRANT_NOT_CONSUMED');
     const result = mutate('BURNED', (m, now) => {
       const op = assertExecutor(id, m, now);
       const slot = permit(id, ordinal);
@@ -379,6 +382,93 @@ function openState(location, options = {}) {
     });
     grant = {id, ordinal, profile, ...result};
     return Object.freeze({...grant});
+  }
+
+  // Offline candidate authority. The CLI composition never calls this method.
+  // Credential acquisition and the adapter run outside any SQLite transaction.
+  function prepareDetached(authorization) {
+    requireThat(grant && authorization && canonical(grant) === canonical(authorization) &&
+      !poisoned && detached === null, 'NO_FRESH_BURN');
+    const once = grant;
+    grant = null;
+    detached = once;
+    let checked = false;
+    let startUncertain = false;
+    let terminal = false;
+
+    function checkScope(profile, fixtureStart, m, now) {
+      requireThat(!poisoned && profile === once.profile, 'EXECUTION_FENCED');
+      const op = assertExecutor(once.id, m, now);
+      const slot = permit(once.id, once.ordinal);
+      const intent = JSON.parse(op.scope);
+      const reservation = get('SELECT reserved FROM daily WHERE day=?', op.day);
+      const allowance = get('SELECT debit FROM allowance WHERE period=?', op.period);
+      requireThat(reservation?.reserved >= op.slots && reservation.reserved <= CAP &&
+        allowance?.debit >= op.slots, 'EXECUTION_FENCED');
+      requireThat(slot?.id === once.permit && slot.status === 'BURNED' &&
+        fixtureStart === intent.start && now < intent.start - 300000, 'EXECUTION_FENCED');
+      return op.expiry - now;
+    }
+
+    return Object.freeze({
+      check(profile, fixtureStart) {
+        requireThat(detached === once && !checked, 'NO_FRESH_BURN');
+        checked = true;
+        return protectedRead(() => {
+          stateMatch();
+          const m = meta();
+          return checkScope(profile, fixtureStart, m, tick(m.wall));
+        });
+      },
+      start(profile, fixtureStart) {
+        if (detached !== once || !checked) return {status: 'NOT_STARTED'};
+        detached = null;
+        startUncertain = true;
+        try {
+          mutate('DETACHED_SEND_STARTED', (m, now) => {
+            checkScope(profile, fixtureStart, m, now);
+            return {audit: {id: once.id, ordinal: once.ordinal, permit: once.permit, profile}};
+          });
+        } catch (error) {
+          if (error.code === 'EXECUTION_FENCED') {
+            startUncertain = false;
+            return {status: 'NOT_STARTED'};
+          }
+          throw error;
+        }
+        // At this point a concurrent seal can fence further work, but must
+        // treat this start marker as a possible send. Readback cannot replay it.
+        const budgetMs = protectedRead(() => {
+          stateMatch();
+          const m = meta();
+          return checkScope(profile, fixtureStart, m, tick(m.wall));
+        });
+        dispatched = once;
+        return {status: 'STARTED', budgetMs};
+      },
+      stop(status) {
+        requireThat(checked && !terminal && ['NOT_STARTED','AMBIGUOUS'].includes(status),
+          'INVALID_DETACHED_OUTCOME');
+        terminal = true;
+        if (detached === once) detached = null;
+        if (dispatched === once) dispatched = null;
+        const uncertain = startUncertain || status === 'AMBIGUOUS';
+        return mutate('DETACHED_SEND_STOPPED', () => {
+          const op = operation(once.id);
+          const slot = permit(once.id, once.ordinal);
+          requireThat(op?.owner === nonce && active.includes(op.status) &&
+            slot?.id === once.permit && slot.status === 'BURNED', 'EXECUTION_FENCED');
+          // Known local cancellation keeps the original durable burn and quota
+          // debit, but this permit can no longer dispatch.
+          if (!uncertain) {
+            run("UPDATE permit SET status='CANCELLED_UNUSED' WHERE id=?", slot.id);
+          }
+          const audit = stopOperation(op, 'CANCELLED',
+            uncertain ? 'DETACHED_OUTCOME_AMBIGUOUS' : 'DETACHED_CANCELLED_BEFORE_START');
+          return {audit, value: audit};
+        });
+      }
+    });
   }
 
   function dispatchMock(authorization, adapter) {
@@ -444,6 +534,8 @@ function openState(location, options = {}) {
     requireThat(['MOCK_RESULT_INVALID', 'MOCK_TIMEOUT', 'MOCK_REJECTED'].includes(reason) &&
       (responseDigest === null || digest.test(responseDigest)), 'INVALID_FAILURE_CATEGORY');
     grant = null;
+    detached = null;
+    dispatched = null;
     return mutate('ATTEMPT_STOPPED', (m, now) => {
       const op = assertExecutor(id, m, now);
       if (responseDigest) {
@@ -458,6 +550,7 @@ function openState(location, options = {}) {
   function seal(confirmed) {
     requireThat(confirmed === 'SEAL SYNTHETIC', 'OWNER_CONFIRMATION_REQUIRED');
     grant = null;
+    detached = null;
     return mutate('SEALED', (m, now) => {
       const op = currentActive();
       run("UPDATE installation SET mode='SEALED', generation=generation+1");
@@ -501,7 +594,7 @@ function openState(location, options = {}) {
   }
 
   return {activate, burn, close: () => db.close(), confirm, dispatchMock, fail, read,
-    recover, reserve, seal, updateAllowance};
+    prepareDetached, recover, reserve, seal, updateAllowance};
 }
 
 function syntheticSnapshot(now, remaining = 250) {

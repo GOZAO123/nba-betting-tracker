@@ -144,10 +144,13 @@ function observation(scope, catalogue, odds, bound, receipt, now) {
   requireThat(typeof lexical.line === 'string' && typeof lexical.price === 'string' &&
     Number(lexical.line) === scope.line && Number(lexical.price) === quote.outcomes[scope.side].price,
   'ORIGINAL_LEXEME_UNAVAILABLE');
+  const witness = {catalogue: catalogue.witness(market), selected: odds.witness(entry)};
+  requireThat(typeof witness.catalogue === 'string' && typeof witness.selected === 'string',
+    'ORIGINAL_SOURCE_EXCERPT_UNAVAILABLE');
   return {
-    schemaVersion: 1, synthetic: true, kind: 'SYNTHETIC_PLAYER_PROP_TEST_OBSERVATION',
+    schemaVersion: 2, synthetic: true, kind: 'SYNTHETIC_PLAYER_PROP_TEST_OBSERVATION',
     bookmakerVerification: 'UNVERIFIED', scope, capturedAt: ISO(now), bound, identity: match,
-    playerReceipt: receipt, quote, outcomeId, lexical,
+    playerReceipt: receipt, quote, outcomeId, lexical, witness,
     sources: {catalogue: catalogue.digest, odds: odds.digest,
       fixtures: bound.fixtureSource, scoreboard: bound.scoreboardSource}
   };
