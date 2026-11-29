@@ -8,9 +8,10 @@ const {requireThat} = require('./format.cjs');
 const {initializeGenuine,openGenuineState} = require('./state.cjs');
 const {privateFolder,genuineStateName} = require('./windows-acl.cjs');
 const {runGenuineTrial} = require('./operational.cjs');
+const {localAuthority} = require('./evidence-authority.cjs');
 
 function genuineHost() {
-  requireOperationalRelease();
+  const release = requireOperationalRelease();
   requireThat(process.platform === 'win32' && path.isAbsolute(process.env.LOCALAPPDATA ?? ''),'WINDOWS_USER_PROFILE_REQUIRED');
   const folder = path.join(process.env.LOCALAPPDATA,genuineStateName);
   return {
@@ -36,7 +37,7 @@ function genuineHost() {
     },
     open() {
       privateFolder('Verify',folder);
-      return openGenuineState(folder);
+      return openGenuineState(folder,{authority:localAuthority(folder,release.release)});
     },
     arm:(state,confirmation,packet,purpose) => state.armGenuine(confirmation,packet,purpose),
     run:async (state,packet,kind) => {
@@ -44,7 +45,7 @@ function genuineHost() {
       const cancel = () => abort.abort();
       process.once('SIGINT',cancel);
       try {
-        return await runGenuineTrial(state,packet,'RUN APPROVED GENUINE TRIAL',abort.signal,kind === 'source');
+        return await runGenuineTrial(state,packet,'RUN APPROVED GENUINE TRIAL',abort.signal,kind !== 'observation');
       } finally { process.removeListener('SIGINT',cancel); }
     }
   };

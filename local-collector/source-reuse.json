@@ -505,7 +505,7 @@
       "scope": "test-only"
     },
     "release-cli-commands.cjs": {
-      "sha256": "ef23b5b7cc3dcc1c52057f1813dc192ef8a68d14b90a0be65a944e3d462d36ae",
+      "sha256": "3c2ce67902fa873f377b39f5798254082fca0ba67352892b4e9834693429bc97",
       "imports": [
         "./evidence.cjs",
         "./format.cjs",
@@ -517,8 +517,9 @@
       "scope": "gated-release"
     },
     "release-genuine-host.cjs": {
-      "sha256": "59814a1f788fd54a39cc3e2160825aa26d3529eaedd4ec16f567a7a7f9049994",
+      "sha256": "d30f6d31c45e49abb3ae2dc31743cf6a6b47a1019371b6181bf1d990361deff8",
       "imports": [
+        "./evidence-authority.cjs",
         "./format.cjs",
         "./operational.cjs",
         "./release-fence.cjs",
@@ -543,11 +544,9 @@
       "scope": "gated-release"
     },
     "test/make-release-review.cjs": {
-      "sha256": "e979f1fa9fe350fe733e92bed1e4017d26cb2cc4a30410b7a1324af53e9ad7ab",
+      "sha256": "92ce4f183b2ab19212fced57b13ce5607a135acda7e9e8b5c68cfb21e9481d6c",
       "imports": [
-        "../evidence.cjs",
-        "../operational.cjs",
-        "../state.cjs",
+        "../release-measurement.cjs",
         "./authority-fixture.cjs",
         "./isolation-fixture.cjs",
         "./offline-guard.cjs",
@@ -642,7 +641,7 @@
       "scope": "gated-release"
     },
     "evidence-authority.cjs": {
-      "sha256": "b5a97d819cfdebc73a8f3347474ef6ce786d31ce1b4252bad15f2d3c6f70c09b",
+      "sha256": "99a96307214a49a0d784a365673687c66a8ba1ebeafff175251b69f587f06eb1",
       "imports": [
         "./format.cjs",
         "./selection.cjs",
@@ -674,7 +673,7 @@
       "scope": "test-only"
     },
     "test/authority-fixture.cjs": {
-      "sha256": "3cd8878f9394a86e6f06b533d8796fcc93f707bfef460c8ba4381998c068736d",
+      "sha256": "75ca0da41999c4c84bbfe1048b2a1f204e46e310efc0dea21b46310fc0516467",
       "imports": [
         "../evidence-authority.cjs",
         "../format.cjs",
@@ -711,6 +710,36 @@
         "../selection.cjs",
         "../source-acquisition.cjs",
         "../state.cjs",
+        "./authority-fixture.cjs",
+        "./offline-guard.cjs",
+        "./release-fixture.cjs",
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "scope": "test-only"
+    },
+    "release-measurement.cjs": {
+      "sha256": "42422311d0e6068c36bde50401f7687cae19696cb81aae37965f61b8a1db28b4",
+      "imports": [
+        "./format.cjs",
+        "node:fs",
+        "node:path"
+      ],
+      "scope": "gated-release"
+    },
+    "test/runtime-release.test.cjs": {
+      "sha256": "c3ed64f8cf5a1a9051525cd60444635138fca0479e4d0f241b494fefe0507f75",
+      "imports": [
+        "../evidence-authority.cjs",
+        "../format.cjs",
+        "../release-cli-commands.cjs",
+        "../release-measurement.cjs",
+        "../selection.cjs",
+        "../source-acquisition.cjs",
         "./authority-fixture.cjs",
         "./offline-guard.cjs",
         "./release-fixture.cjs",

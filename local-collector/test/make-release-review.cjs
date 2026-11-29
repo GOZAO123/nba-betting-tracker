@@ -4,36 +4,70 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
-const {initializeReleaseRehearsal,openReleaseRehearsal}=require('../state.cjs');
-const {runAcquisitionRehearsal,runOperationalRehearsal}=require('../operational.cjs');
-const {exportBundle,verifyFile}=require('../evidence.cjs');
 const {instant,confirmation,acquisitionPacket,independentlyReviewedDemo,deps}=require('./release-fixture.cjs');
 
 const {applyPolicy} = require('./isolation-fixture.cjs');
 const persistent = process.argv[2] === '--persistent-rehearsal';
 
 const {bootstrapPacket,provision}=require('./authority-fixture.cjs');
-const initial=process.argv[2]==='--bootstrap-rehearsal';
+const composed=process.argv[2]==='--measured-rehearsal';
+const initial=composed || process.argv[2]==='--bootstrap-rehearsal';
+const {verifyMeasuredRelease}=require('../release-measurement.cjs');
 async function main() {
+  const measurement=composed ? verifyMeasuredRelease(process.argv[3],process.execPath,fs.readFileSync(process.argv[4]),process.argv[5]) : null;
+  const runtimeRoot=measurement ? path.dirname(measurement.entrypoint) : path.resolve(__dirname,'..');
+  const {initializeReleaseRehearsal,openReleaseRehearsal}=require(path.join(runtimeRoot,'state.cjs'));
+  const {runAcquisitionRehearsal,runOperationalRehearsal}=require(path.join(runtimeRoot,'operational.cjs'));
+  const {exportBundle,verifyFile}=require(path.join(runtimeRoot,'evidence.cjs'));
+  const {releaseCommand}=require(path.join(runtimeRoot,'release-cli-commands.cjs'));
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'nba74-handoff-'));
   const folder=path.join(temp,'state');
   const init=initializeReleaseRehearsal(folder,instant);
   let currentTrust;
   const authorities=[];
   function provisionDemo(packet) {
-    currentTrust=provision(packet);
+    currentTrust=provision(packet,authority.release,{},composed ? 2 : 1);
     const {pin,manifest,files}=currentTrust.current();
     authorities.push({packet,pin,manifest,files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,v.toString('base64')]))});
   }
-  const authority={release:'a'.repeat(40),current:()=>currentTrust.current()};
-  const state=openReleaseRehearsal(folder,{wall:()=>instant,elapsed:()=>0,...(initial?{authority}:{})});
+  const authority={release:measurement?.release ?? 'a'.repeat(40),requireCaptureTimes:composed,current:()=>currentTrust.current()};
+  const options={wall:()=>instant,elapsed:()=>0,...(initial?{authority}:{})};
+  async function throughCommands(operation,type,purpose,source) {
+    const file=path.join(temp,type+'.json');
+    fs.writeFileSync(file,JSON.stringify(operation.packet),{flag:'wx'});
+    const runtime=deps(operation.fixture);
+    let credentialReads=0;
+    runtime.readHidden=()=>{
+      const data=state.read();
+      assert.equal(data.status.reserved,source?3:6);
+      assert.equal(data.rows.permit.some(p=>p.status==='BURNED'),true);
+      credentialReads++;
+      return require('./release-fixture.cjs').fake();
+    };
+    const host={synthetic:true,now:()=>instant,show:()=>{},prompt:async question=>question.slice(5),
+      open:()=>openReleaseRehearsal(folder,options),arm:(s,a,p,k)=>s.armReleaseRehearsal(a,p,k),
+      run:(s,p)=>source ? runAcquisitionRehearsal(s,p,'RUN SOURCE REHEARSAL',runtime) :
+        runOperationalRehearsal(s,p,'RUN OPERATIONAL REHEARSAL',runtime)};
+    const validated=await releaseCommand(['validate',type,file],host);
+    assert.equal(validated.purpose,purpose);
+    assert.equal(validated.providerMax,3);
+    await releaseCommand(['arm',type,file],host);
+    const result=await releaseCommand(['run',type,file],host);
+    assert.equal(credentialReads,1);
+    return result;
+  }
+  const state=openReleaseRehearsal(folder,options);
   try {
     const src=initial ? bootstrapPacket(init.id) : acquisitionPacket(instant,init.id);
     if(initial)provisionDemo(src.packet);
     const purpose=initial?'BOOTSTRAP':'SOURCE_ACQUISITION';
     if (persistent) applyPolicy(src.packet,instant);
-    state.armReleaseRehearsal(confirmation(src.packet,purpose),src.packet,purpose);
-    const acquired=await runAcquisitionRehearsal(state,src.packet,'RUN SOURCE REHEARSAL',deps(src.fixture));
+    let acquired;
+    if (composed) acquired=await throughCommands(src,'bootstrap',purpose,true);
+    else {
+      state.armReleaseRehearsal(confirmation(src.packet,purpose),src.packet,purpose);
+      acquired=await runAcquisitionRehearsal(state,src.packet,'RUN SOURCE REHEARSAL',deps(src.fixture));
+    }
     assert.equal(acquired.status,'UNREVIEWED_SOURCES_SAVED');
     const sourceOnly=path.join(temp,'source-only.json');
     const sourceExport=exportBundle(state,sourceOnly);
@@ -42,8 +76,12 @@ async function main() {
     const obs=independentlyReviewedDemo(instant,init.id,state,src.packet.catalogue,0,initial?'fresh':'bound');
     if(initial)provisionDemo(obs.packet);
     if (persistent) applyPolicy(obs.packet,instant);
-    state.armReleaseRehearsal(confirmation(obs.packet,'OBSERVATION'),obs.packet,'OBSERVATION');
-    const observed=await runOperationalRehearsal(state,obs.packet,'RUN OPERATIONAL REHEARSAL',deps(obs.fixture));
+    let observed;
+    if (composed) observed=await throughCommands(obs,'observation','OBSERVATION',false);
+    else {
+      state.armReleaseRehearsal(confirmation(obs.packet,'OBSERVATION'),obs.packet,'OBSERVATION');
+      observed=await runOperationalRehearsal(state,obs.packet,'RUN OPERATIONAL REHEARSAL',deps(obs.fixture));
+    }
     assert.equal(observed.status,'COMPLETE');
     const daily=state.read().status;
     assert.equal(daily.reserved,initial?6:3);
@@ -58,7 +96,7 @@ async function main() {
       .map(row=>JSON.parse(row.detail).continuity);
     assert.equal(cutoffs.length,2);
     assert.deepEqual(cutoffs[0],cutoffs[1]);
-    process.stdout.write(JSON.stringify({synthetic:true,persistent,initial,authorities,cutoffs,authorizedDistinct:src.packet.approval.id!==obs.packet.approval.id,
+    process.stdout.write(JSON.stringify({synthetic:true,persistent,initial,measurement,authorities,cutoffs,authorizedDistinct:src.packet.approval.id!==obs.packet.approval.id,
       acquired,observed,daily,sourceExport,combined,externalRequests:0,
       sourceEvidence:fs.readFileSync(sourceOnly,'utf8'),combinedEvidence:fs.readFileSync(file,'utf8')})+'\n');
   } finally {

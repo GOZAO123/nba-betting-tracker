@@ -6,6 +6,7 @@ const {verifyOperationalIntake,readOperationalPacket} = require('./operational-i
 const {verifyAcquisition} = require('./source-acquisition.cjs');
 const {exportBundle} = require('./evidence.cjs');
 const {PLANS} = require('./transport.cjs');
+const purposes = Object.freeze({bootstrap:'BOOTSTRAP',source:'SOURCE_ACQUISITION',observation:'OBSERVATION'});
 
 async function releaseCommand(argv, host) {
   const [command, type, file] = argv;
@@ -15,23 +16,29 @@ async function releaseCommand(argv, host) {
     return host.initialize();
   }
   if (command === 'validate' || command === 'arm' || command === 'run') {
-    requireThat(argv.length === 3 && ['source','observation'].includes(type) && path.isAbsolute(file),
+    requireThat(argv.length === 3 && Object.hasOwn(purposes,type) && path.isAbsolute(file),
       'RELEASE_COMMAND_ARGUMENTS');
-    const purpose = type === 'source' ? 'SOURCE_ACQUISITION' : 'OBSERVATION';
+    const purpose = purposes[type];
     host.checkEvidencePath?.(file);
     const packet = readOperationalPacket(file);
-    const approved = (type === 'source' ? verifyAcquisition : verifyOperationalIntake)(packet,host.synthetic,host.now());
-    const display = {purpose, approval:approved.approval.id, scope:approved.scope,
-      scopeDigest:approved.approval.scopeDigest, supportDigest:approved.approval.supportDigest,
-      installationId:approved.approval.installationId,
-      profiles:approved.plan ?? PLANS[approved.scope.mode], providerMax:approved.approval.providerMax, espnMax:approved.approval.espnMax};
-    if (command === 'validate') return display;
-    host.show(display);
-    const action = (command === 'arm' ? 'ARM ' : 'RUN ') + purpose + ' ' + approved.approval.scopeDigest;
-    const answer = await host.prompt('Type ' + action);
-    requireThat(answer === action, 'OWNER_CONFIRMATION_REQUIRED');
+    requireThat(packet?.scope && (type === 'bootstrap') === (packet.scope.mode === 'bootstrap'),
+      'BOOTSTRAP_PURPOSE_REQUIRED');
     const state = host.open();
     try {
+      const now = host.now();
+      const data = state.read();
+      requireThat(data.rows.installation[0].id === packet.approval?.installationId,'OPERATIONAL_INSTALLATION_MISMATCH');
+      const token = state.checkAuthority(packet,now,command !== 'run');
+      const approved = (type === 'observation' ? verifyOperationalIntake : verifyAcquisition)(packet,host.synthetic,now,token);
+      const display = {purpose, approval:approved.approval.id, scope:approved.scope,
+        scopeDigest:approved.approval.scopeDigest, supportDigest:approved.approval.supportDigest,
+        installationId:approved.approval.installationId,
+        profiles:approved.plan ?? PLANS[approved.scope.mode], providerMax:approved.approval.providerMax, espnMax:approved.approval.espnMax};
+      if (command === 'validate') return display;
+      host.show(display);
+      const action = (command === 'arm' ? 'ARM ' : 'RUN ') + purpose + ' ' + approved.approval.scopeDigest;
+      const answer = await host.prompt('Type ' + action);
+      requireThat(answer === action, 'OWNER_CONFIRMATION_REQUIRED');
       if (command === 'arm') return host.arm(state,answer,packet,purpose);
       return await host.run(state,packet,type);
     } finally { state.close(); }

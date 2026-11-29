@@ -9,7 +9,7 @@ function verifyAuthority(trust,p,synthetic,installation,now) {
   const {pin,manifest:m,files} = trust.current();
   const ns = synthetic ? 'SYNTHETIC_REHEARSAL' : 'OWNER_REVIEWED_GENUINE';
   requireThat(m && signature(m) === pin && exact(m,['version','namespace','installation','release','operation','packet','expires','sources','cutoff']) &&
-    m.version === 1 && m.namespace === ns && p.class === ns && p.cutover.class === ns &&
+    (m.version === 2 || (synthetic && !trust.requireCaptureTimes && m.version === 1)) && m.namespace === ns && p.class === ns && p.cutover.class === ns &&
     p.cutover.policy === 'PERSISTENT_CREDENTIAL_ISOLATION_V1' &&
     m.installation === installation && p.approval.installationId === installation &&
     /^[a-f0-9]{40}$/.test(trust.release) && m.release === trust.release &&
@@ -17,17 +17,24 @@ function verifyAuthority(trust,p,synthetic,installation,now) {
     now >= p.scope.approvedAt && now < m.expires && exact(m.sources,subjects) && exact(files,subjects),'AUTHORITY_REJECTED');
   for (const subject of subjects) {
     const e = m.sources[subject];
-    requireThat(exact(e,['origin','digest','reviewedAt']) && Number.isSafeInteger(e.reviewedAt) && e.reviewedAt>=0 &&
+    const fields = ['origin','digest','reviewedAt'];
+    if (m.version === 2) fields.push('capturedAt');
+    requireThat(exact(e,fields) && Number.isSafeInteger(e.reviewedAt) && e.reviewedAt>=0 &&
       e.reviewedAt<=p.scope.approvedAt && (subject==='cutoff' || now-e.reviewedAt<900000) && typeof e.origin === 'string' && /^[a-zA-Z0-9._:/-]{6,160}$/.test(e.origin) &&
       Buffer.isBuffer(files[subject]) && files[subject].length > 0 && files[subject].length <= (4<<20) &&
       sha(files[subject]) === e.digest,'AUTHORITY_SOURCE_MISMATCH');
+    if (m.version === 2) {
+      requireThat(Number.isSafeInteger(e.capturedAt) && e.capturedAt >= 0 && e.capturedAt <= e.reviewedAt &&
+        (subject === 'cutoff' || now - e.capturedAt < (subject === 'scoreboard' ? 300000 : 900000)),
+        'AUTHORITY_CAPTURE_TIME_INVALID');
+    }
   }
   const c = p.cutover, h = c.history;
   requireThat(exact(h,['account','class','earliest','latest','event','provenance','invalidated','providerDigest','reviewRef','ownerRef']) &&
     ['account','provenance','reviewRef','ownerRef'].every(k=>typeof h[k]==='string' && /^[a-zA-Z0-9._:/-]{6,160}$/.test(h[k])) &&
     /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(h.event) && m.cutoff === signature(h) && h.class === ns && h.invalidated === true &&
     Number.isSafeInteger(h.earliest) && Number.isSafeInteger(h.latest) && h.earliest >= 0 && h.earliest <= h.latest &&
-    h.latest <= m.sources.cutoff.reviewedAt && h.latest <= c.verifiedAt && h.providerDigest === m.sources.cutoff.digest &&
+    h.latest <= (m.sources.cutoff.capturedAt ?? m.sources.cutoff.reviewedAt) && h.latest <= c.verifiedAt && h.providerDigest === m.sources.cutoff.digest &&
     c.snapshot.reviewDigest === m.sources.isolation.digest && c.quota.meteringEvidence === m.sources.metering.digest &&
     c.quota.reconciliation === m.sources.carryIn.digest && p.subscription.evidenceDigest === m.sources.allowance.digest &&
     c.acceptance.architectureReview === m.sources.architecture.digest && c.acceptance.ownerAcceptance === m.sources.owner.digest &&

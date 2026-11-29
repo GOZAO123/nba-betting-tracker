@@ -14,7 +14,7 @@ function bootstrapPacket(id) {
   Object.assign(packet.approval,{purpose:'BOOTSTRAP',providerMax:3});
   return {packet,fixture};
 }
-function provision(p,release='a'.repeat(40),historyFields={}) {
+function provision(p,release='a'.repeat(40),historyFields={}, version=1) {
   applyPolicy(p,instant);
   const c=p.cutover;
   const demo=packetFor('bound',instant,p.approval.installationId);
@@ -34,7 +34,10 @@ function provision(p,release='a'.repeat(40),historyFields={}) {
   c.acceptance.architectureReview=sources.architecture.digest;
   c.acceptance.ownerAcceptance=sources.owner.digest;
   bind(p);
-  const manifest={version:1,namespace:p.class,release,installation:p.approval.installationId,operation:p.approval.id,
+  if (version === 2) for (const [name,e] of Object.entries(sources)) {
+    e.capturedAt = name === 'cutoff' ? c.history.latest : instant;
+  }
+  const manifest={version,namespace:p.class,release,installation:p.approval.installationId,operation:p.approval.id,
     packet:signature(p),expires:p.scope.expiry,sources,cutoff:signature(c.history)};
   const pin=signature(manifest);
   return {release,current:()=>({pin,manifest,files})};
