@@ -2,9 +2,16 @@
    Only the public app shell is cached. Firebase, ESPN and OddsPapi are never cached.
    Navigations are network-first, with an offline fallback to the latest saved HTML.
 */
-const APP_CACHE = 'nba-tracker-shell-v33-1';
+const APP_CACHE = 'nba-tracker-shell-v76-1b';
 const CACHE_PREFIX = 'nba-tracker-';
-const SHELL_ASSETS = ['./index.html', './manifest.webmanifest', './icon.svg'];
+const RESEARCH_ASSETS = [
+  'research-center.mjs', 'research-center-report.mjs', 'research-center-demo.mjs',
+  'research-candidate-ranking.mjs', 'historical-evidence-adapter.mjs', 'player-statistical-features.mjs',
+  'player-projection.mjs', 'market-probabilities.mjs', 'market-count-distributions.mjs',
+  'chronological-evaluation.mjs', 'chronological-evaluation-metrics.mjs',
+  'probability-evaluation.mjs', 'probability-evaluation-metrics.mjs', 'legacy-probability-comparators.mjs'
+];
+const SHELL_ASSETS = ['./index.html', './manifest.webmanifest', './icon.svg', ...RESEARCH_ASSETS.map(path => './' + path)];
 const APP_SCOPE = new URL(self.registration.scope);
 const SHELL_FALLBACK = new URL('./index.html', APP_SCOPE).href;
 
@@ -38,7 +45,7 @@ self.addEventListener('fetch', event => {
   const relativePath = url.pathname.slice(APP_SCOPE.pathname.length);
   const isNavigation = request.mode === 'navigate';
   const isShell = relativePath === '' || relativePath === 'index.html';
-  const isAsset = relativePath === 'manifest.webmanifest' || relativePath === 'icon.svg';
+  const isAsset = relativePath === 'manifest.webmanifest' || relativePath === 'icon.svg' || RESEARCH_ASSETS.includes(relativePath);
   if (!isNavigation && !isShell && !isAsset) return;
 
   event.respondWith((async () => {

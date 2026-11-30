@@ -24,7 +24,7 @@ try{
  .panel,.team{padding:13px;margin-top:12px}
  .tabs{
   position:fixed;left:0;right:0;bottom:0;z-index:100;
-  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
   gap:4px;margin:0;padding:9px 8px calc(9px + env(safe-area-inset-bottom,0px));
   background:#101b2d;border-top:1px solid #354d69;
   box-shadow:0 -8px 28px #0007;
@@ -382,7 +382,37 @@ main{width:100%;min-width:0}
 .batch-capture-result code{overflow-wrap:anywhere;font-size:.76rem}
 .batch-capture-result[data-status="saved"],.batch-capture-result[data-status="verified"]{border-color:#267b65}
 .batch-capture-result[data-status="unconfirmed"],.batch-capture-result[data-status="mismatch"]{border-color:#bd8c50}
-</style></head><body><main><div class="bar"><div><h1>🏀 NBA Betting Tracker</h1><p>One player, one check — synced across devices</p></div><div class="header-actions"><button id="layoutModeToggle" type="button" class="mini" aria-label="Switch between wide and mobile layouts">📱 Mobile view</button><button id="updateAppButton" type="button" class="mini" title="Load the newest app version from GitHub Pages">↻ Update app</button><button id="signout" hidden>Sign out</button></div></div><section class="panel" id="login"><h2>Sign in</h2><p>Use the same Google account on Android and PC to see the same checklist.</p><button class="primary" id="signin">Continue with Google</button><p class="muted" id="loginmsg"></p></section><div id="app"><nav class="tabs" aria-label="App sections"><button type="button" data-tab="scanner" aria-selected="true">🤖 AI Scanner</button><button type="button" data-tab="games" aria-selected="false">🏀 NBA Games</button><button type="button" data-tab="analyzer" aria-selected="false">📊 Props Analyzer</button><button type="button" data-tab="checklist" aria-selected="false">✅ Checklist</button></nav><section id="scannerTab" class="panel scanner-panel">
+.research-center{min-width:0;max-width:100%;overflow-wrap:anywhere;line-height:1.45}
+.research-center [hidden]{display:none!important}
+.rc-header,.rc-overview,.rc-card-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.rc-header h2,.rc-overview h3,.rc-card h4,.rc-group h3{margin:0}
+.rc-header p{margin:5px 0 0}
+.rc-status-badge,.rc-classification{padding:4px 9px;border:1px solid #536a85;border-radius:20px;color:#dcecff;font-size:.81rem}
+.rc-no-picks{margin:13px 0;padding:10px 12px;border-left:3px solid #ffca81;border-radius:6px;background:#282c38;color:#ffe4b9}
+.rc-actions{display:flex;flex-wrap:wrap;gap:8px}.rc-actions button{min-height:44px}
+.rc-status{margin:10px 0;min-height:1.3em}.rc-status[data-error]{color:#ffb8b8}
+.rc-overview{align-items:baseline;margin:16px 0 6px}.rc-overview p,.rc-match{margin:0}
+.rc-stat-grid,.rc-card-metrics,.rc-model-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:8px;margin:10px 0}
+.rc-stat-grid>div,.rc-card-metrics>div,.rc-model{min-width:0;border:1px solid #344b67;border-radius:9px;background:#1a2b42;padding:8px 10px}
+.rc-stat-grid dt,.rc-card-metrics dt,.rc-detail dt{color:#b4c8df;font-size:.8rem}
+.rc-stat-grid dd,.rc-card-metrics dd,.rc-detail dd{margin:2px 0 0;font-weight:650}
+.rc-stat-grid dd{font-size:1.25rem}
+.rc-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;margin:14px 0 9px}
+.rc-filters label{display:grid;gap:4px;min-width:0;font-size:.84rem;color:#c2d3e8}
+.rc-filters select{width:100%;min-height:44px}
+.rc-results{display:grid;gap:16px;margin-top:12px}
+.rc-group,.rc-card{min-width:0}.rc-group h3{color:#e1f3ff;font-size:1rem}
+.rc-group>p,.rc-card-header p{margin:4px 0}
+.rc-card{border:1px solid #3b536d;border-radius:11px;background:#15263b;padding:12px;margin:8px 0 0}
+.rc-card-header>*{min-width:0}.rc-card h4{font-size:.98rem}
+.rc-detail{border-top:1px solid #3b536d;margin-top:9px;padding-top:5px}
+.rc-detail>summary{display:flex;align-items:center;gap:7px;min-height:38px;color:#bce8ff;font-weight:650}
+.rc-detail>summary::before{content:'▸'}.rc-detail[open]>summary::before{content:'▾'}
+.rc-detail h5,.rc-model h5{margin:0;font-size:.9rem}.rc-detail ul{padding-inline-start:20px}
+.rc-detail-terms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
+.rc-detail-terms>div{min-width:0}.rc-model p{margin:4px 0;font-size:.82rem}
+@media(max-width:375px){.rc-actions button{width:100%}.rc-card{padding:9px}}
+</style></head><body><main><div class="bar"><div><h1>🏀 NBA Betting Tracker</h1><p>One player, one check — synced across devices</p></div><div class="header-actions"><button id="layoutModeToggle" type="button" class="mini" aria-label="Switch between wide and mobile layouts">📱 Mobile view</button><button id="updateAppButton" type="button" class="mini" title="Load the newest app version from GitHub Pages">↻ Update app</button><button id="signout" hidden>Sign out</button></div></div><section class="panel" id="login"><h2>Sign in</h2><p>Use the same Google account on Android and PC to see the same checklist.</p><button class="primary" id="signin">Continue with Google</button><p class="muted" id="loginmsg"></p></section><div id="app"><nav class="tabs" role="tablist" aria-label="App sections"><button type="button" id="tab-scanner" role="tab" data-tab="scanner" aria-controls="scannerTab" aria-selected="true" tabindex="0">🤖 AI Scanner</button><button type="button" id="tab-games" role="tab" data-tab="games" aria-controls="gamesTab" aria-selected="false" tabindex="-1">🏀 NBA Games</button><button type="button" id="tab-analyzer" role="tab" data-tab="analyzer" aria-controls="analyzerTab" aria-selected="false" tabindex="-1">📊 Props Analyzer</button><button type="button" id="tab-checklist" role="tab" data-tab="checklist" aria-controls="checklistTab" aria-selected="false" tabindex="-1">✅ Checklist</button><button type="button" id="tab-research" role="tab" data-tab="research" aria-controls="researchTab" aria-selected="false" tabindex="-1">Research Center</button></nav><section id="scannerTab" role="tabpanel" aria-labelledby="tab-scanner" class="panel scanner-panel">
  <header class="scanner-hero"><div><span class="scanner-eyebrow">NBA ANALYTICS · BETANO PT</span><h2>🤖 AI Scanner</h2><p class="muted">Your workspace for NBA player-prop research.</p></div><span class="scanner-badge">● Manual mode</span></header>
  <div class="scanner-overview" aria-label="Scanner overview">
   <div class="scanner-tile"><span>Scan mode</span><strong>Manual</strong><small>No background polling</small></div>
@@ -552,7 +582,33 @@ main{width:100%;min-width:0}
    <div id="oddsDiagnosticHistoryEntries" class="muted"></div>
   </details>
  </div></details>
-</section><div id="gamesTab" hidden><section class="panel" aria-label="NBA games dashboard"><div class="dashboard-head"><div><h2 style="margin:0">🏀 Today's NBA Games</h2><p class="muted" style="margin:5px 0 0">NBA schedule date (US Eastern Time) · Times shown on your device</p></div><button id="refreshGames" class="mini" type="button">↻ Refresh</button></div><div class="game-filters" role="group" aria-label="Filter NBA games"><button type="button" class="game-filter" data-game-filter="all" aria-pressed="true">All <span data-game-count="all">0</span></button><button type="button" class="game-filter" data-game-filter="pre" aria-pressed="false">Upcoming <span data-game-count="pre">0</span></button><button type="button" class="game-filter" data-game-filter="in" aria-pressed="false">Live <span data-game-count="in">0</span></button><button type="button" class="game-filter" data-game-filter="post" aria-pressed="false">Final <span data-game-count="post">0</span></button></div><div class="game-search"><input id="gameTeamSearch" type="search" placeholder="Search NBA teams…" aria-label="Search NBA games by team" autocomplete="off"><button id="clearGameSearch" type="button" class="mini" hidden>Clear</button></div><div id="gamesMessage" class="muted" role="status">Loading games…</div><div id="gamesList"></div><p id="gamesFilterEmpty" class="muted" hidden>No games match this filter.</p><p class="muted notice">Game data is provided by a free public ESPN endpoint and may be delayed or temporarily unavailable. Tap a completed game to view individual player box-score statistics. Tap a game to see available game details and player box scores.</p></section></div><section id="analyzerTab" class="panel" hidden><header class="prop-hero"><span class="prop-eyebrow">PLAYER RESEARCH · ESPN DATA</span><h2>📊 Props Analyzer</h2><p class="muted">Explore recent performance, historical hit rates and consistency.</p></header><div class="prop-info-banner"><strong>Historical analysis only</strong><span>Completed NBA games · Hit rates are not predicted probabilities or betting recommendations.</span></div><h3 class="prop-form-title">Build your analysis</h3><div class="prop-controls"><label class="prop-field"><span>Team</span><select id="propTeam" aria-label="Player team"><option value="">Choose team</option></select></label><label class="prop-field"><span>Player</span><select id="propPlayer" aria-label="Player"><option value="">Choose player</option></select></label><label class="prop-field"><span>Market</span><select id="propMarket" aria-label="Prop market"><option value="PTS">Points</option><option value="REB">Rebounds</option><option value="AST">Assists</option><option value="3PT">3-pointers made</option><option value="PRA">Points + Rebounds + Assists (PRA)</option><option value="PR">Points + Rebounds (PR)</option><option value="PA">Points + Assists (PA)</option><option value="RA">Rebounds + Assists (RA)</option></select></label><label class="prop-field"><span>Recent games</span><select id="propWindow" aria-label="Number of games"><option value="5">Last 5</option><option value="10" selected>Last 10</option><option value="20">Last 20</option></select></label><label class="prop-field"><span>Betting line</span><input id="propLine" type="number" step="0.5" min="0" placeholder="Betting line (e.g. 24.5)" aria-label="Betting line"></label></div><div id="propLinkedQuote" class="prop-verified-identity" role="status" hidden></div><div class="prop-actions"><button class="primary" id="analyzeProp" type="button">Analyze player →</button></div><p id="propMessage" class="muted prop-status" role="status">Select a team and player to begin.</p><div id="propResults" class="prop-results"></div></section><div id="checklistTab"><header class="checklist-hero"><span class="checklist-eyebrow">DAILY WORKSPACE · CLOUD SYNC</span><h2>✅ Player Checklist</h2><p class="muted">Organise your NBA player research and track today’s checks.</p></header><div class="panel checklist-summary"><div class="stats"><strong><span id="marked">0</span> checked today</strong><span id="count" class="muted"></span><span id="date" class="muted"></span></div><div id="status" class="muted">Connecting…</div></div><section class="panel" id="setup" hidden><h2>Import your saved roster</h2><p class="notice">Your cloud checklist is empty. Import your exported JSON backup to preserve your team assignments and checked players. This will replace the empty cloud list.</p><button class="primary" id="importFirst">Import backup JSON</button></section><div class="panel checklist-filters"><h3>Find players</h3><div class="controls"><input id="search" type="text" placeholder="Search players or teams" aria-label="Search players"><select id="team" aria-label="Filter by team"><option value="">All teams</option></select><select id="filter" aria-label="Filter status"><option value="all">All players</option><option value="open">Not checked</option><option value="done">Checked</option></select></div><div class="row" style="margin-top:12px"><button id="export">Export backup</button><button id="import">Import backup</button><button id="reset">Reset today's checks</button></div></div><details class="panel fold checklist-add" id="addPanel"><summary>＋ Add player ▾</summary><div class="row"><input id="newName" type="text" placeholder="Player name"><select id="newTeam" aria-label="Team"></select><button class="primary" id="add">Add</button></div></details><div class="checklist-list-head"><h3>Team rosters</h3><span class="muted">Tap a team to expand</span></div><div id="list"></div><p class="muted notice">Changes save to your private Firebase account. Keep a separate exported backup. Your original roster is never automatically modified.</p></div></div><input id="file" type="file" accept=".json,application/json"></main><script>
+</section><div id="gamesTab" role="tabpanel" aria-labelledby="tab-games" hidden><section class="panel" aria-label="NBA games dashboard"><div class="dashboard-head"><div><h2 style="margin:0">🏀 Today's NBA Games</h2><p class="muted" style="margin:5px 0 0">NBA schedule date (US Eastern Time) · Times shown on your device</p></div><button id="refreshGames" class="mini" type="button">↻ Refresh</button></div><div class="game-filters" role="group" aria-label="Filter NBA games"><button type="button" class="game-filter" data-game-filter="all" aria-pressed="true">All <span data-game-count="all">0</span></button><button type="button" class="game-filter" data-game-filter="pre" aria-pressed="false">Upcoming <span data-game-count="pre">0</span></button><button type="button" class="game-filter" data-game-filter="in" aria-pressed="false">Live <span data-game-count="in">0</span></button><button type="button" class="game-filter" data-game-filter="post" aria-pressed="false">Final <span data-game-count="post">0</span></button></div><div class="game-search"><input id="gameTeamSearch" type="search" placeholder="Search NBA teams…" aria-label="Search NBA games by team" autocomplete="off"><button id="clearGameSearch" type="button" class="mini" hidden>Clear</button></div><div id="gamesMessage" class="muted" role="status">Loading games…</div><div id="gamesList"></div><p id="gamesFilterEmpty" class="muted" hidden>No games match this filter.</p><p class="muted notice">Game data is provided by a free public ESPN endpoint and may be delayed or temporarily unavailable. Tap a completed game to view individual player box-score statistics. Tap a game to see available game details and player box scores.</p></section></div><section id="analyzerTab" role="tabpanel" aria-labelledby="tab-analyzer" class="panel" hidden><header class="prop-hero"><span class="prop-eyebrow">PLAYER RESEARCH · ESPN DATA</span><h2>📊 Props Analyzer</h2><p class="muted">Explore recent performance, historical hit rates and consistency.</p></header><div class="prop-info-banner"><strong>Historical analysis only</strong><span>Completed NBA games · Hit rates are not predicted probabilities or betting recommendations.</span></div><h3 class="prop-form-title">Build your analysis</h3><div class="prop-controls"><label class="prop-field"><span>Team</span><select id="propTeam" aria-label="Player team"><option value="">Choose team</option></select></label><label class="prop-field"><span>Player</span><select id="propPlayer" aria-label="Player"><option value="">Choose player</option></select></label><label class="prop-field"><span>Market</span><select id="propMarket" aria-label="Prop market"><option value="PTS">Points</option><option value="REB">Rebounds</option><option value="AST">Assists</option><option value="3PT">3-pointers made</option><option value="PRA">Points + Rebounds + Assists (PRA)</option><option value="PR">Points + Rebounds (PR)</option><option value="PA">Points + Assists (PA)</option><option value="RA">Rebounds + Assists (RA)</option></select></label><label class="prop-field"><span>Recent games</span><select id="propWindow" aria-label="Number of games"><option value="5">Last 5</option><option value="10" selected>Last 10</option><option value="20">Last 20</option></select></label><label class="prop-field"><span>Betting line</span><input id="propLine" type="number" step="0.5" min="0" placeholder="Betting line (e.g. 24.5)" aria-label="Betting line"></label></div><div id="propLinkedQuote" class="prop-verified-identity" role="status" hidden></div><div class="prop-actions"><button class="primary" id="analyzeProp" type="button">Analyze player →</button></div><p id="propMessage" class="muted prop-status" role="status">Select a team and player to begin.</p><div id="propResults" class="prop-results"></div></section><div id="checklistTab" role="tabpanel" aria-labelledby="tab-checklist"><header class="checklist-hero"><span class="checklist-eyebrow">DAILY WORKSPACE · CLOUD SYNC</span><h2>✅ Player Checklist</h2><p class="muted">Organise your NBA player research and track today’s checks.</p></header><div class="panel checklist-summary"><div class="stats"><strong><span id="marked">0</span> checked today</strong><span id="count" class="muted"></span><span id="date" class="muted"></span></div><div id="status" class="muted">Connecting…</div></div><section class="panel" id="setup" hidden><h2>Import your saved roster</h2><p class="notice">Your cloud checklist is empty. Import your exported JSON backup to preserve your team assignments and checked players. This will replace the empty cloud list.</p><button class="primary" id="importFirst">Import backup JSON</button></section><div class="panel checklist-filters"><h3>Find players</h3><div class="controls"><input id="search" type="text" placeholder="Search players or teams" aria-label="Search players"><select id="team" aria-label="Filter by team"><option value="">All teams</option></select><select id="filter" aria-label="Filter status"><option value="all">All players</option><option value="open">Not checked</option><option value="done">Checked</option></select></div><div class="row" style="margin-top:12px"><button id="export">Export backup</button><button id="import">Import backup</button><button id="reset">Reset today's checks</button></div></div><details class="panel fold checklist-add" id="addPanel"><summary>＋ Add player ▾</summary><div class="row"><input id="newName" type="text" placeholder="Player name"><select id="newTeam" aria-label="Team"></select><button class="primary" id="add">Add</button></div></details><div class="checklist-list-head"><h3>Team rosters</h3><span class="muted">Tap a team to expand</span></div><div id="list"></div><p class="muted notice">Changes save to your private Firebase account. Keep a separate exported backup. Your original roster is never automatically modified.</p></div>
+<section id="researchTab" class="panel research-center" role="tabpanel" aria-labelledby="tab-research" hidden>
+ <header class="rc-header">
+  <div><h2>AI Research Center</h2><p>Review projections, model probabilities and the evidence behind each observation.</p></div>
+  <span class="rc-status-badge">Experimental · unvalidated</span>
+ </header>
+ <p class="rc-no-picks">No qualifying betting picks. Validated betting recommendations: <strong>0</strong>.</p>
+ <div class="rc-actions">
+  <button type="button" class="primary" data-rc="import">Import research report</button>
+  <button type="button" data-rc="demo">Load synthetic demonstration</button>
+  <button type="button" data-rc="clear" disabled>Clear loaded report</button>
+  <input type="file" data-rc="file" accept=".json,application/json" aria-label="Local research report JSON file" hidden>
+ </div>
+ <p class="rc-status muted" data-rc="status" role="status">No report loaded. Import a local JSON report or load the synthetic demonstration.</p>
+ <div data-rc="report" hidden>
+  <div class="rc-overview"><h3 data-rc="source"></h3><p class="muted" data-rc="cutoff"></p></div>
+  <dl class="rc-stat-grid" data-rc="summary"></dl>
+  <div class="rc-filters" aria-label="Research filters">
+   <label>Market<select data-rc="market"></select></label>
+   <label>Classification<select data-rc="classification"></select></label>
+   <label>Evidence mode<select data-rc="mode"></select></label>
+  </div>
+  <p class="muted rc-match" data-rc="matches" aria-live="polite"></p>
+  <div class="rc-results" data-rc="results"></div>
+ </div>
+</section>
+</div><input id="file" type="file" accept=".json,application/json"></main><script>
 /* Layout preference is local to this device. Wide by default: desktop-width page
    automatically fits the phone, and pinch zoom remains enabled. No API usage. */
 (function(){
@@ -5287,10 +5343,24 @@ if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWo
 // Tabs and read-only player props analyzer. The Firebase checklist is untouched.
 (()=>{
  const $=id=>document.getElementById(id);
- document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{
-  document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));
-  ['scanner','games','analyzer','checklist'].forEach(t=>$(t+'Tab').hidden=t!==b.dataset.tab);
- }));
+ const tabs=[...document.querySelectorAll('.tabs [data-tab]')];
+ tabs.forEach((button,index)=>{
+  button.addEventListener('click',()=>{
+   for(const tab of tabs){
+    const selected=tab===button;
+    tab.setAttribute('aria-selected',String(selected));
+    tab.tabIndex=selected?0:-1;
+    $(tab.getAttribute('aria-controls')).hidden=!selected;
+   }
+  });
+  button.addEventListener('keydown',event=>{
+   const offset=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+   const next=offset?(index+offset+tabs.length)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:null;
+   if(next===null)return;
+   event.preventDefault();
+   tabs[next].focus();
+  });
+ });
  const scanButton=$('scanToday'),scanStatus=$('scanStatus'),scanGames=$('scanGames'),scanSummary=$('scanSummary');
  const scanDate=()=>{const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const get=t=>parts.find(p=>p.type===t).value;return get('year')+get('month')+get('day')};
  const scanAdd=(parent,tag,content,cls)=>{const e=document.createElement(tag);if(cls)e.className=cls;e.textContent=content;parent.append(e);return e};
@@ -6405,4 +6475,4 @@ if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWo
   button.addEventListener('click',loadGames);
   loadGames();
 })();
-</script></body></html>
+</script><script type="module" src="./research-center.mjs"></script></body></html>
