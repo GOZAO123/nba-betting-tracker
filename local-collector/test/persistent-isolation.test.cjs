@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const {signature} = require('../selection.cjs');
 const {randomUUID} = require('node:crypto');
 const {verifyOperationalIntake} = require('../operational-intake.cjs');
 const {verifyAcquisition} = require('../source-acquisition.cjs');
@@ -12,7 +13,9 @@ const {applyPolicy,bind,proof} = require('./isolation-fixture.cjs');
 const now = Date.parse('2026-12-01T12:00:00Z');
 function packetForPolicy(source) {
   const id = randomUUID();
-  return applyPolicy((source ? acquisitionPacket(now,id) : packetFor('bound',now,id)).packet,now);
+  const {packet} = source ? acquisitionPacket(now,id) : packetFor('bound',now,id);
+  packet.subscription.remaining = 224;
+  return applyPolicy(packet,now);
 }
 for (const [purpose,source,verify] of [['source',true,verifyAcquisition],['observation',false,verifyOperationalIntake]]) {
   test(purpose+' accepts an independently pinned historical interval older than 24 hours', () => {
@@ -35,6 +38,15 @@ for (const [purpose,source,verify] of [['source',true,verifyAcquisition],['obser
     ['missing architecture acceptance',c=>c.acceptance.architectureReview=''],['missing owner acceptance',c=>c.acceptance.ownerAcceptance=''],
     ['unknown metering',c=>c.quota.invalidKeyMetering='UNKNOWN'],['unbounded exposure',c=>c.quota.externalExposure='UNKNOWN'],
     ['missing day evidence',c=>c.quota.reconciliation=''],['prior UTC day',c=>c.reconciledThrough-=86400000],
+    ['missing usage',c=>delete c.quota.usage],
+    ['unexplained increase',c=>c.quota.usage.baselineUsed--],
+    ['contradictory remaining',c=>{c.quota.usage.baselineUsed++; c.quota.usage.observedUsed++;}],
+    ['contradictory carry-in',c=>c.quota.usage.baselineCarryIn++],
+    ['stale usage baseline',c=>c.quota.usage.baselineAt=now-900000],
+    ['wrong usage day',c=>c.quota.usage.day='2026-11-30'],
+    ['wrong usage period',c=>c.quota.usage.period='2026-11'],
+    ['legacy exposure assertion',c=>c.quota.externalExposure='PROVEN_ZERO_FUTURE_DEBIT'],
+    ['daily carry-in above cap',c=>c.dailyCarryIn=7],
     ['unconfirmed month',c=>c.quota.periodConfirmed=false],['ambiguous policy',c=>c.policy='override'],
     ['unsupported drain claim',c=>c.snapshot.drain='PROVEN']
   ]) {
@@ -45,6 +57,25 @@ for (const [purpose,source,verify] of [['source',true,verifyAcquisition],['obser
       assert.throws(() => verify(p,true,now),/ISOLATION_|HISTORICAL_CUTOFF_|EXTERNAL_QUOTA_/);
     });
   }
+  test(purpose+' accepts a reviewed increase and charges it to daily carry-in', () => {
+    const p = packetForPolicy(source);
+    p.cutover.quota.usage.baselineUsed--;
+    p.cutover.quota.usage.reviewedExternalDebits = 1;
+    p.cutover.dailyCarryIn = 1;
+    bind(p);
+    assert.equal(verify(p,true,now).limits.carryIn,1);
+  });
+  test(purpose+' rejects low headroom and missing or invalid owner authorization', () => {
+    const p = packetForPolicy(source);
+    p.subscription.remaining = 0;
+    p.cutover.quota.allowanceDigest = signature(p.subscription);
+    p.cutover.quota.usage.baselineUsed = p.cutover.quota.usage.observedUsed = 250;
+    bind(p);
+    assert.throws(()=>verify(p,true,now),/ENTITLEMENT_OR_HEADROOM_UNKNOWN/);
+    const approved = packetForPolicy(source);
+    delete approved.approval.supportDigest;
+    assert.throws(()=>verify(approved,true,now),/OWNER_APPROVAL_MISMATCH/);
+  });
   test(purpose+' rejects substituted acceptance or evidence after approval',() => {
     const p = packetForPolicy(source);
     p.cutover.acceptance.binding = proof('other');

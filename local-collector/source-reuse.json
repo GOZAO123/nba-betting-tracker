@@ -596,7 +596,7 @@
       "scope": "test-only"
     },
     "persistent-isolation.cjs": {
-      "sha256": "c3ec4aaeaf81838291612bf4f6c2534b9eca25beb9972a939bae2192c6a6d483",
+      "sha256": "aa33f281092fd2c9a4514b810f0de1a7b034ed2ffe004a6f8e0a3978d1183165",
       "imports": [
         "./evidence-authority.cjs",
         "./format.cjs",
@@ -605,10 +605,11 @@
       "scope": "gated-collector"
     },
     "test/persistent-isolation.test.cjs": {
-      "sha256": "d06d92879cb0d71c0a98f738c5ac99a251864eb72e8f9998a34a1cc5ff85e32f",
+      "sha256": "ebd4fe48cb2fd9d75aaddae9ce17d1b96abf268024d6c7073fe6ebe8ebc9208a",
       "imports": [
         "../operational-intake.cjs",
         "../release-fence.cjs",
+        "../selection.cjs",
         "../source-acquisition.cjs",
         "./isolation-fixture.cjs",
         "./operational-fixture.cjs",
@@ -625,7 +626,7 @@
       "scope": "test-only"
     },
     "test/isolation-fixture.cjs": {
-      "sha256": "5f92e21aa793d686b39a070acbee969482a964deb407331020f6c9feccd507d2",
+      "sha256": "b741f837e7b3bb07e443f01e5e67429ca2882035b13bb59ed0f46487edd0ad5e",
       "imports": [
         "../operational-intake.cjs",
         "../persistent-isolation.cjs",
@@ -644,7 +645,7 @@
       "scope": "gated-release"
     },
     "evidence-authority.cjs": {
-      "sha256": "99a96307214a49a0d784a365673687c66a8ba1ebeafff175251b69f587f06eb1",
+      "sha256": "eb040d3cd977e3928a08ba3cfc8e9450b3ab3532aaf153d5c75dec7a76a413d1",
       "imports": [
         "./format.cjs",
         "./selection.cjs",
@@ -654,9 +655,10 @@
       "scope": "gated-release"
     },
     "test/authority-bootstrap.test.cjs": {
-      "sha256": "aa8b98500524040fa63024f67cda330ca3163f13ec2da83dbdedc8a49afca8a5",
+      "sha256": "820204b97bf0979b909cf014dab3d0084f22eb2d73c4c2f86044de71671d225b",
       "imports": [
         "../evidence-authority.cjs",
+        "../format.cjs",
         "../operational.cjs",
         "../release-fence.cjs",
         "../selection.cjs",
@@ -676,7 +678,7 @@
       "scope": "test-only"
     },
     "test/authority-fixture.cjs": {
-      "sha256": "75ca0da41999c4c84bbfe1048b2a1f204e46e310efc0dea21b46310fc0516467",
+      "sha256": "86fd47944f4ec3476639896be15fd41def74ef1d22eda587a8bf54df0dee1d2d",
       "imports": [
         "../evidence-authority.cjs",
         "../format.cjs",

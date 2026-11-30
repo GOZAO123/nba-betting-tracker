@@ -15,8 +15,11 @@ function applyPolicy(packet, now) {
     callers:CALLERS.map(name => ({name,publicGrant:false,invokerCheck:true,evidence:proof(name)})),
     protected:Object.fromEntries(protectedServices.map(name => [name,{baseline:proof(name),observed:proof(name)}]))};
   const quota = {day:new Date(now).toISOString().slice(0,10),period:new Date(now).toISOString().slice(0,7),periodConfirmed:true,invalidKeyMetering:'PROVEN_NO_ACCOUNT_DEBIT',
-    externalExposure:'PROVEN_ZERO_FUTURE_DEBIT',reconciliation:proof('day'),meteringEvidence:proof('provider'),
+    externalExposure:'REVIEWED_AND_RECONCILED',reconciliation:proof('day'),meteringEvidence:proof('provider'),
     allowanceDigest:signature(packet.subscription)};
+  const observedUsed = 250 - packet.subscription.remaining;
+  quota.usage = {day:quota.day,period:quota.period,baselineAt:now-1000,baselineUsed:observedUsed,
+    observedAt:now,observedUsed,baselineCarryIn:0,reviewedExternalDebits:0,exposureEvidence:proof('exposure')};
   packet.cutover = {class:'SYNTHETIC_REHEARSAL',policy,history:structuredClone(history),snapshot,quota,
     verifiedAt:now,reconciledThrough:now,dailyCarryIn:0,
     acceptance:{architectureReview:proof('architecture'),ownerAcceptance:proof('acceptance'),binding:''}};

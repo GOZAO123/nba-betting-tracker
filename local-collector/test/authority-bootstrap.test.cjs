@@ -5,6 +5,7 @@ const path=require('node:path');
 const os=require('node:os');
 const fs=require('node:fs');
 const {randomUUID}=require('node:crypto');
+const {sha}=require('../format.cjs');
 const {signature}=require('../selection.cjs');
 const {verifyAuthority}=require('../evidence-authority.cjs');
 const {verifyAcquisition}=require('../source-acquisition.cjs');
@@ -14,12 +15,12 @@ const {bootstrapPacket,provision}=require('./authority-fixture.cjs');
 const {instant,deps,fake,confirmation}=require('./release-fixture.cjs');
 const guard=require('./offline-guard.cjs');
 
-function setup(t) {
+function setup(t, carryIn=0) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nba75f-'));
   const folder=path.join(dir,'state');
   const {id}=initializeReleaseRehearsal(folder,instant);
   const {packet,fixture}=bootstrapPacket(id);
-  const authority=provision(packet);
+  const authority=provision(packet,undefined,{},1,carryIn);
   const state=openReleaseRehearsal(folder,{wall:()=>instant,elapsed:()=>0,authority});
   t.after(()=>{state.close();assert.equal(path.dirname(dir),path.resolve(os.tmpdir()));
     assert.match(path.basename(dir),/^nba75f-[a-zA-Z0-9]+$/);fs.rmSync(dir,{recursive:true});});
@@ -46,6 +47,28 @@ for(const [name,change] of [
   assert.throws(arm);
   assert.equal(state.read().status.reserved,0);
 });
+
+for (const [subject,field] of [['carryIn','baselineUsed'],['allowance','used'],['externalExposure','reviewedExternalDebits']]) {
+  test('authority denies contradictory '+subject+' even after repinning',t=>{
+    const {packet,authority,arm,state}=setup(t);
+    const active=authority.current();
+    const source=JSON.parse(active.files[subject]);
+    source[field]++;
+    active.files[subject]=Buffer.from(JSON.stringify(source));
+    const digest=active.manifest.sources[subject].digest=sha(active.files[subject]);
+    if (subject==='carryIn') packet.cutover.quota.reconciliation=digest;
+    if (subject==='allowance') {
+      packet.subscription.evidenceDigest=digest;
+      packet.cutover.quota.allowanceDigest=signature(packet.subscription);
+    }
+    if (subject==='externalExposure') packet.cutover.quota.usage.exposureEvidence=digest;
+    require('./isolation-fixture.cjs').bind(packet);
+    active.manifest.packet=signature(packet);
+    authority.current=()=>({...active,pin:signature(active.manifest)});
+    assert.throws(arm,/AUTHORITY_ACCOUNTING_MISMATCH/);
+    assert.equal(state.read().status.reserved,0);
+  });
+}
 
 test('configured namespace and genuine release denial are independent',t=>{
   const {packet,authority}=setup(t);
@@ -94,14 +117,7 @@ test('bootstrap reserves all three before credential access and consumes one app
   assert.equal(guard.count(),0);
 });
 test('bootstrap carry-in denies a three-plus-three day',async t=>{
-  const {packet,fixture,authority,state,id,arm}=setup(t);
-  packet.cutover.dailyCarryIn=1;
-  // Rebuild the reviewed exact packet after reconciling legacy occupancy.
-  require('./isolation-fixture.cjs').bind(packet);
-  const active=authority.current();
-  active.manifest.packet=signature(packet);
-  active.pin=signature(active.manifest);
-  authority.current=()=>active;
+  const {packet,fixture,authority,state,id,arm}=setup(t,1);
   arm();
   const start=await runAcquisitionRehearsal(state,packet,'RUN SOURCE REHEARSAL',deps(fixture));
   assert.equal(start.status,'UNREVIEWED_SOURCES_SAVED');

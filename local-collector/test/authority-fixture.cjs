@@ -14,13 +14,21 @@ function bootstrapPacket(id) {
   Object.assign(packet.approval,{purpose:'BOOTSTRAP',providerMax:3});
   return {packet,fixture};
 }
-function provision(p,release='a'.repeat(40),historyFields={}, version=1) {
+function provision(p,release='a'.repeat(40),historyFields={}, version=1, carryIn=0) {
   applyPolicy(p,instant);
   const c=p.cutover;
   const demo=packetFor('bound',instant,p.approval.installationId);
   const files=Object.fromEntries(subjects.map(s=>[s,Buffer.from('synthetic reviewed '+s)]));
   files.scoreboard=demo.fixture.response('scoreboard').body;
   files.roster=Buffer.from(JSON.stringify(demo.packet.receipt.roster));
+  c.dailyCarryIn=carryIn;
+  c.quota.usage.baselineCarryIn=carryIn;
+  const {day,period,baselineAt,observedAt,reviewedExternalDebits}=c.quota.usage;
+  files.externalExposure=Buffer.from(JSON.stringify({day,period,baselineAt,observedAt,reviewedExternalDebits}));
+  c.quota.usage.exposureEvidence=sha(files.externalExposure);
+  files.carryIn=Buffer.from(JSON.stringify(c.quota.usage));
+  files.allowance=Buffer.from(JSON.stringify({period:c.quota.period,checkedAt:p.subscription.checkedAt,
+    renewalAt:p.subscription.renewalAt,used:c.quota.usage.observedUsed,remaining:p.subscription.remaining}));
   const sources=Object.fromEntries(subjects.map(s=>[s,{origin:'synthetic-review/'+s,reviewedAt:instant,digest:sha(files[s])}]));
   c.history.providerDigest=sources.cutoff.digest;
   Object.assign(c.history,historyFields);

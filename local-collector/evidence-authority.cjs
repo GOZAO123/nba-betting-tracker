@@ -39,6 +39,22 @@ function verifyAuthority(trust,p,synthetic,installation,now) {
     c.quota.reconciliation === m.sources.carryIn.digest && p.subscription.evidenceDigest === m.sources.allowance.digest &&
     c.acceptance.architectureReview === m.sources.architecture.digest && c.acceptance.ownerAcceptance === m.sources.owner.digest &&
     m.sources.owner.digest !== m.sources.architecture.digest,'AUTHORITY_PROVENANCE_MISMATCH');
+  // Reviewed accounting records must agree with the admission values.
+  const usage = c.quota.usage;
+  const carryIn = parse(files.carryIn,4<<20).data;
+  const exposure = parse(files.externalExposure,4<<20).data;
+  const allowance = parse(files.allowance,4<<20).data;
+  const observedAt = m.sources.allowance.capturedAt ?? m.sources.allowance.reviewedAt;
+  requireThat(usage && signature(carryIn) === signature(usage) &&
+    usage.exposureEvidence === m.sources.externalExposure.digest &&
+    exact(exposure,['day','period','baselineAt','observedAt','reviewedExternalDebits']) &&
+    ['day','period','baselineAt','observedAt','reviewedExternalDebits'].every(key=>exposure[key] === usage[key]) &&
+    usage.observedAt === observedAt && usage.observedAt <= m.sources.carryIn.reviewedAt &&
+    usage.observedAt <= m.sources.externalExposure.reviewedAt &&
+    exact(allowance,['period','checkedAt','renewalAt','used','remaining']) &&
+    allowance.period === usage.period && allowance.checkedAt === p.subscription.checkedAt &&
+    allowance.renewalAt === p.subscription.renewalAt && allowance.used === usage.observedUsed &&
+    allowance.remaining === p.subscription.remaining,'AUTHORITY_ACCOUNTING_MISMATCH');
   if (p.scope.mode==='bootstrap') {
     const s=p.scope, board=JSON.parse(files.scoreboard), roster=JSON.parse(files.roster);
     const events=board.events.filter(e=>e.id===s.eventId);

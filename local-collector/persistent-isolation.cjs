@@ -11,6 +11,20 @@ const protectedServices = ['oddsBackendStatus','ledgerCaptureProspective','ledge
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const fresh = (value,now) => Number.isSafeInteger(value) && value <= now && now-value < 900000;
 
+function verifyReconciliation(r, q, c, subscription, now) {
+  const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 250;
+  const utcDay = value => new Date(value).toISOString().slice(0,10);
+  requireThat(exact(r,['day','period','baselineAt','baselineUsed','observedAt','observedUsed',
+    'baselineCarryIn','reviewedExternalDebits','exposureEvidence']) && r.day === q.day && r.period === q.period &&
+    fresh(r.baselineAt,now) && utcDay(r.baselineAt) === q.day && r.baselineAt < r.observedAt &&
+    r.observedAt === c.reconciledThrough && r.observedAt === subscription?.checkedAt &&
+    [r.baselineUsed,r.observedUsed,r.baselineCarryIn,r.reviewedExternalDebits].every(count) &&
+    r.observedUsed - r.baselineUsed === r.reviewedExternalDebits &&
+    r.observedUsed + subscription.remaining === 250 &&
+    r.baselineCarryIn + r.reviewedExternalDebits === c.dailyCarryIn &&
+    digest(r.exposureEvidence), 'EXTERNAL_QUOTA_UNVERIFIED');
+}
+
 function verifyIsolation(c, synthetic, scope, now, approval, subscription, callers, authorityCutoff) {
   requireThat((synthetic === true || authorityCutoff) && exact(c,['policy','class','history','snapshot','quota','acceptance',
     'verifiedAt','reconciledThrough','dailyCarryIn']) && c.policy === policy &&
@@ -36,12 +50,13 @@ function verifyIsolation(c, synthetic, scope, now, approval, subscription, calle
     }), 'ISOLATION_INVENTORY_INVALID');
   const day = new Date(now).toISOString().slice(0,10);
   requireThat(exact(q,['day','period','periodConfirmed','invalidKeyMetering','externalExposure','reconciliation',
-    'meteringEvidence','allowanceDigest']) && q.day === day && q.period === day.slice(0,7) &&
+    'meteringEvidence','allowanceDigest','usage']) && q.day === day && q.period === day.slice(0,7) &&
     q.periodConfirmed === true && q.invalidKeyMetering === 'PROVEN_NO_ACCOUNT_DEBIT' &&
-    q.externalExposure === 'PROVEN_ZERO_FUTURE_DEBIT' && digest(q.reconciliation) && digest(q.meteringEvidence) &&
+    q.externalExposure === 'REVIEWED_AND_RECONCILED' && digest(q.reconciliation) && digest(q.meteringEvidence) &&
     q.allowanceDigest === signature(subscription) && fresh(c.reconciledThrough,now) &&
     c.reconciledThrough >= c.verifiedAt && new Date(c.reconciledThrough).toISOString().slice(0,10) === day &&
     Number.isInteger(c.dailyCarryIn) && c.dailyCarryIn >= 0 && c.dailyCarryIn <= 6, 'EXTERNAL_QUOTA_UNVERIFIED');
+  verifyReconciliation(q.usage,q,c,subscription,now);
   requireThat(exact(a,['architectureReview','ownerAcceptance','binding']) && digest(a.architectureReview) &&
     digest(a.ownerAcceptance) && a.ownerAcceptance !== a.architectureReview &&
     a.binding === signature([policy,h.event,cutoff,s,c.verifiedAt,q,c.reconciledThrough,c.dailyCarryIn,
