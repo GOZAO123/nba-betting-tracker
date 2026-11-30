@@ -45,7 +45,7 @@ function readObservations(protocol, keys) {
   return indexed;
 }
 
-function checkLine(line, target, admitted, strict) {
+export function checkLine(line, target, admitted, strict) {
   if (line === null) return { status: 'line_missing', provenanceStatus: 'not_supplied' };
   const supported = line.kind === 'synthetic_research' || Boolean(line.sourceId && isTime(line.observedAt) && line.availabilityRef);
   const provenanceStatus = line.kind === 'synthetic_research' ? 'declared_synthetic'
