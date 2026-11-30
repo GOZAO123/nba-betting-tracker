@@ -45,6 +45,92 @@ function validProbability(model, line) {
     (Number.isInteger(line.value) || p.push === 0) && (line.value !== 0 || p.under === 0);
 }
 
+const CONSISTENCY_TOLERANCE = 1e-12;
+const equalIds = (left, right) => left.length === right.length && left.every((id, i) => id === right[i]);
+
+function validTraining(row) {
+  const { training, history, target } = row;
+  const { admittedEventIds, recentEventIds, precedingEventIds, provenance } = training;
+  if (!list(admittedEventIds) || !list(recentEventIds, 5) || !list(precedingEventIds, 15) ||
+      !equalIds(recentEventIds, admittedEventIds.slice(-5)) ||
+      !equalIds(precedingEventIds, admittedEventIds.slice(-20, -5)) ||
+      (history && history.appearanceCount !== Math.min(20, admittedEventIds.length)) ||
+      (row.archiveCoverage.acceptedRecentCount !== null &&
+        row.archiveCoverage.acceptedRecentCount !== Math.min(20, admittedEventIds.length)) ||
+      !Array.isArray(provenance) || provenance.length > 1000 || !target) return false;
+
+  const ids = new Set();
+  const strict = row.evidence.mode === 'strict_point_in_time';
+  for (const entry of provenance) {
+    if (!isObject(entry) || !label(entry.id) || ids.has(entry.id) || entry.id === target.eventId ||
+        !nullable(entry.finalAt, time) || !nullable(entry.observedAt, time) || !nullable(entry.availableAt, time) ||
+        (strict ? entry.observedAt === null || entry.observedAt >= target.cutoff || entry.classification !== undefined
+          : row.evidence.mode !== 'retrospective_chronological' || entry.classification !== 'retrospective_only' ||
+            entry.finalAt === null || entry.finalAt >= target.cutoff) ||
+        (entry.finalAt !== null && entry.observedAt !== null && entry.finalAt > entry.observedAt) ||
+        (entry.availableAt !== null && (entry.availableAt >= target.cutoff ||
+          (entry.finalAt !== null && entry.availableAt < entry.finalAt) ||
+          (entry.observedAt !== null && entry.availableAt > entry.observedAt)))) return false;
+    ids.add(entry.id);
+  }
+  // An explicit DNP can appear in the provenance without entering a played sample.
+  return admittedEventIds.every(id => ids.has(id));
+}
+
+function checkModelSupport(row, eligibleModels) {
+  const { pointProjection: point, history, training, probabilities } = row;
+  if ((point?.eligible || eligibleModels.length) && (!history || !training)) {
+    throw new Error('Eligible outputs require historical sample and training evidence.');
+  }
+  if (point) {
+    const baseline = point.longerTermBaseline;
+    const recent = point.recentProductionPerMinute;
+    const preceding = point.precedingProductionPerMinute;
+    const recentSize = training?.recentEventIds.length ?? 0;
+    const precedingSize = training?.precedingEventIds.length ?? 0;
+    const validRate = (rate, size) => isObject(rate) && count(rate.sampleSize) && rate.sampleSize <= size &&
+      (rate.sampleSize ? nonnegative(rate.value) : rate.value === null);
+    if (!history || !training || point.modelVersion !== 'minutes-rate-v1' ||
+        baseline?.sampleSize !== history.validSampleSize ||
+        !validRate(recent, recentSize) || !validRate(preceding, precedingSize) ||
+        recent.sampleSize + preceding.sampleSize > history.validSampleSize ||
+        (point.eligible && (!nonnegative(point.expectedProductionPerMinute) ||
+          recent.sampleSize < Math.max(3, Math.ceil(recentSize * 0.6)) ||
+          preceding.sampleSize < Math.max(8, Math.ceil(precedingSize * 0.6))))) {
+      throw new Error('Point projection contradicts the supplied historical sample or rate windows.');
+    }
+  }
+
+  if (probabilities?.P0.eligible) {
+    const counts = history.counts;
+    if (history.validSampleSize < 12 || history.coverage < 0.75 || !isObject(counts) ||
+        !OUTCOMES.every(key => count(counts[key])) || counts.over + counts.under + counts.push !== history.validSampleSize ||
+        (!Number.isInteger(row.line.value) && counts.push !== 0) || (row.line.value === 0 && counts.under !== 0)) {
+      throw new Error('P0 eligibility contradicts the supplied historical sample or counts.');
+    }
+  }
+  if (probabilities?.P1.eligible && (!point?.eligible || history.validSampleSize < 2 ||
+      history.sampleStandardDeviation === null || probabilities.P1.normalLocation !== point.projection ||
+      probabilities.P1.effectiveSigma !== Math.max(0.5, history.sampleStandardDeviation))) {
+    throw new Error('P1 eligibility contradicts the supplied point projection or dispersion.');
+  }
+  if (probabilities?.P2.eligible && (!point?.eligible || probabilities.P2.rate !== point.projection ||
+      probabilities.P2.rate > 10000)) {
+    throw new Error('P2 eligibility contradicts the supplied point projection or rate.');
+  }
+}
+
+function validDisagreement(disagreement, eligibleModels) {
+  if (disagreement === null) return eligibleModels.length < 2;
+  if (!isObject(disagreement)) return false;
+  return OUTCOMES.every(key => {
+    if (eligibleModels.length < 2) return disagreement[key] === null;
+    const values = eligibleModels.map(model => model.probabilities[key]);
+    const expected = Math.max(...values) - Math.min(...values);
+    return fraction(disagreement[key]) && Math.abs(disagreement[key] - expected) <= CONSISTENCY_TOLERANCE;
+  });
+}
+
 function checkObservation(row, group, report, ids, events, observations) {
   if (!isObject(row) || !label(row.observationId) || ids.has(row.observationId) ||
       !Object.hasOwn(CLASSIFICATIONS, row.classification) || row.datasetKind !== report.datasetKind ||
@@ -61,6 +147,10 @@ function checkObservation(row, group, report, ids, events, observations) {
   }
   ids.add(row.observationId);
   const invalid = row.classification === 'invalid_or_conflicting_input';
+  const { targetLinkage, targetSourceRef } = row.evidence;
+  if (!['linked_with_caller_source_ref', 'linked_without_source_ref', 'declared_only', 'conflicting'].includes(targetLinkage) ||
+      (targetLinkage !== 'conflicting' && (targetSourceRef !== null) !== (targetLinkage === 'linked_with_caller_source_ref')) ||
+      (targetLinkage === 'conflicting' && !invalid)) throw new Error('Target linkage contradicts its caller source reference.');
   if (!(invalid && row.target === null) && !validTarget(row.target, report.reportCutoff)) {
     throw new Error('Invalid target identity or cutoff.');
   }
@@ -74,6 +164,20 @@ function checkObservation(row, group, report, ids, events, observations) {
       !nullable(line.availabilityRef, label) || !nullable(line.bookmaker, label) ||
       (!invalid && line.observedAt !== null && line.observedAt >= row.target.cutoff))) {
     throw new Error('The market line contradicts its group or observation cutoff.');
+  }
+  if (line?.kind === 'observed_bookmaker' && row.lineStatus === 'eligible' && group.evidenceMode === 'strict_point_in_time') {
+    const original = line.originalLine;
+    const numericOriginal = typeof original === 'number' ||
+      (typeof original === 'string' && /^\d+(?:\.\d+)?$/.test(original.trim()));
+    if (row.evidence.lineProvenance !== 'caller_attested_observation' ||
+        !label(line.sourceId) || !label(line.availabilityRef) || !time(line.observedAt) ||
+        !row.target || line.observedAt >= row.target.cutoff ||
+        (line.sourceEventId != null && line.sourceEventId !== row.target.eventId) ||
+        (numericOriginal && Number(original) !== line.value) || line.derivation === 'target_outcome' ||
+        (line.derivedFromEventIds != null && (!list(line.derivedFromEventIds) ||
+          !line.derivedFromEventIds.every(id => row.training?.admittedEventIds?.includes?.(id))))) {
+      throw new Error('Strict observed line contradicts its pre-cutoff availability evidence.');
+    }
   }
   if (row.history !== null) {
     const h = row.history;
@@ -91,7 +195,8 @@ function checkObservation(row, group, report, ids, events, observations) {
       !Object.keys(MODELS).every(key => validProbability(row.probabilities[key], line)))) {
     throw new Error('Invalid model probabilities or abstention.');
   }
-  const eligible = Object.keys(MODELS).filter(key => row.probabilities?.[key]?.eligible).length;
+  const eligibleModels = Object.keys(MODELS).map(key => row.probabilities?.[key]).filter(model => model?.eligible);
+  const eligible = eligibleModels.length;
   if (row.eligibleModelOutputCount !== eligible + Number(point?.eligible === true) ||
       (row.classification === 'research_ready' && (!line || row.lineStatus !== 'eligible' || eligible !== 3 ||
         !point?.eligible || !row.history || row.evidence.targetLinkage !== 'linked_with_caller_source_ref')) ||
@@ -102,8 +207,9 @@ function checkObservation(row, group, report, ids, events, observations) {
       (row.lineStatus !== 'eligible' && eligible !== 0)) {
     throw new Error('Research classification contradicts the supplied outputs.');
   }
-  if (row.disagreement !== null && (!isObject(row.disagreement) ||
-      !OUTCOMES.every(key => nullable(row.disagreement[key], fraction)))) throw new Error('Invalid model disagreement.');
+  if (!validDisagreement(row.disagreement, eligibleModels)) {
+    throw new Error('Model disagreement contradicts the eligible probabilities.');
+  }
   if (row.training !== null) {
     const training = row.training;
     const diagnostics = training?.chronologyExclusions;
@@ -113,10 +219,11 @@ function checkObservation(row, group, report, ids, events, observations) {
         training.admittedEventIds.includes(row.target?.eventId) ||
         !optionalList(diagnostics?.declaredPhaseConflictEventIds) ||
         !optionalList(diagnostics?.declaredAthleteTeamConflictEventIds) ||
-        !optionalList(quality?.strictConflictingEventIds) || !optionalList(quality?.retrospectiveConflictingEventIds)) {
+        !optionalList(quality?.strictConflictingEventIds) || !optionalList(quality?.retrospectiveConflictingEventIds) || !validTraining(row)) {
       throw new Error('Invalid training evidence diagnostics.');
     }
   }
+  checkModelSupport(row, eligibleModels);
   if (invalid) return; // Upstream can report contradictory declarations as quarantined rows.
   const target = row.target;
   const identity = JSON.stringify([target.startAt, target.season, target.phase]);

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSyntheticResearchDemo } from '../research-center-demo.mjs';
+import { rankResearchCandidates } from '../research-candidate-ranking.mjs';
 import {
   MAX_REPORT_BYTES, MAX_OBSERVATIONS, MARKETS, readResearchReport, validateResearchReport, filterResearchGroups, formatLisbon
 } from '../research-center-report.mjs';
@@ -76,6 +77,91 @@ test('rejects duplicate IDs, contradictory groups, probabilities, forecasts and 
     ...ready.probabilities, P0: { ...ready.probabilities.P0, probabilities: { over: 1, under: 1, push: 0 } }
   } };
   assert.throws(() => validateResearchReport(clone(ready, badProbability)), /probabilities/);
+});
+
+test('rejects all four independently reproduced ready-row contradictions', () => {
+  const cases = [
+    [row => { row.history.validSampleSize = 0; row.history.coverage = 0; }, /historical sample/],
+    [row => { row.evidence.targetSourceRef = null; }, /Target linkage/],
+    [row => { row.training = null; }, /training evidence/],
+    [row => { row.disagreement = { over: 1, under: 1, push: 1 }; }, /Model disagreement/]
+  ];
+  for (const [mutate, error] of cases) {
+    const report = demo();
+    const ready = all(report).find(row => row.classification === 'research_ready');
+    mutate(ready);
+    assert.throws(() => validateResearchReport(report), error);
+  }
+});
+
+test('accepts original ranking contract states and rejects incompatible windows, provenance and model support', () => {
+  const report = demo();
+  for (const row of all(report)) delete row.playerLabel;
+  assert.equal(validateResearchReport(report), report);
+  const sparse = all(report).find(row => row.classification === 'partial_research');
+  assert.equal(sparse.evidence.mode, 'retrospective_chronological');
+  assert.deepEqual(sparse.disagreement, { over: null, under: null, push: null });
+  sparse.disagreement = null;
+  assert.equal(validateResearchReport(report), report);
+  const cases = [
+    [row => { row.training.recentEventIds.reverse(); }, /training/],
+    [row => { row.training.precedingEventIds.pop(); }, /training/],
+    [row => { row.training.provenance.shift(); }, /training/],
+    [row => { row.training.provenance[0].observedAt = row.target.cutoff; }, /training/],
+    [row => { row.pointProjection.recentProductionPerMinute.sampleSize = 2; }, /rate windows/],
+    [row => { row.probabilities.P1.effectiveSigma += 1; }, /dispersion/],
+    [row => { row.probabilities.P2.rate += 1; }, /rate/],
+    [row => { row.history.counts.over = 0; }, /P0 eligibility/],
+    [row => { row.disagreement = null; }, /Model disagreement/]
+  ];
+  for (const [mutate, error] of cases) {
+    const changed = demo();
+    mutate(all(changed).find(row => row.classification === 'research_ready'));
+    assert.throws(() => validateResearchReport(changed), error);
+  }
+  const { target } = all(demo()).find(row => row.classification === 'research_ready');
+  const quarantine = rankResearchCandidates({
+    schemaVersion: 1, reportCutoff: target.cutoff, datasetKind: 'synthetic',
+    candidates: [
+      { observationId: 'original', target, targetEvidence: { ...target, sourceRef: 'source' },
+        evidenceMode: 'strict_point_in_time', market: 'PTS', line: null },
+      { observationId: 'contradictory', target: { ...target, teamId: target.opponentId, opponentId: target.teamId },
+        evidenceMode: 'strict_point_in_time', market: 'PTS', line: null }
+    ]
+  });
+  assert.ok(all(quarantine).every(row => row.classification === 'invalid_or_conflicting_input'));
+  assert.equal(validateResearchReport(quarantine), quarantine);
+  const altered = demo();
+  all(altered).find(row => row.classification === 'partial_research').training.provenance[0].finalAt =
+    altered.reportCutoff;
+  assert.throws(() => validateResearchReport(altered), /training/);
+  const rounded = demo();
+  all(rounded).find(row => row.classification === 'research_ready').disagreement.over += 5e-13;
+  assert.equal(validateResearchReport(rounded), rounded);
+});
+
+test('strict observed-line eligibility requires internally consistent pre-cutoff evidence', () => {
+  function observedReport() {
+    const report = demo();
+    const ready = all(report).find(row => row.classification === 'research_ready');
+    ready.line = { ...ready.line, kind: 'observed_bookmaker', sourceId: 'caller-book', availabilityRef: 'source-receipt',
+      observedAt: ready.target.cutoff - 1, originalLine: String(ready.line.value), sourceEventId: ready.target.eventId };
+    ready.evidence.lineProvenance = 'caller_attested_observation';
+    report.groups = [{ evidenceMode: ready.evidence.mode, lineKind: ready.line.kind, observations: [ready] }];
+    return report;
+  }
+  assert.equal(validateResearchReport(observedReport()).groups[0].lineKind, 'observed_bookmaker');
+  for (const mutate of [
+    row => { row.line.sourceId = null; }, row => { row.line.availabilityRef = null; },
+    row => { row.line.observedAt = null; }, row => { row.line.observedAt = row.target.cutoff; },
+    row => { row.line.sourceEventId = 'wrong-event'; }, row => { row.line.originalLine = '999'; },
+    row => { row.evidence.lineProvenance = 'missing_or_unverified'; },
+    row => { row.line.derivedFromEventIds = [row.target.eventId]; }
+  ]) {
+    const report = observedReport();
+    mutate(all(report)[0]);
+    assert.throws(() => validateResearchReport(report), /line contradicts/);
+  }
 });
 
 test('market, classification and evidence filters preserve the report order and handle empty results', () => {

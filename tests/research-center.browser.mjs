@@ -226,6 +226,14 @@ try {
   await click('.rc-detail summary');
   await wait("document.querySelector('.rc-detail')?.textContent.includes('onerror')");
   assert.ok(await fit());
+  const invalid = structuredClone(report);
+  invalid.groups[0].observations[0].training = null;
+  await setFile('contradictory.json', JSON.stringify(invalid));
+  await wait("document.querySelector('[data-rc=status]').textContent.includes('require historical sample and training evidence')");
+  assert.equal(await js("document.querySelector('[data-rc=source]').textContent"), 'Imported synthetic research');
+  assert.equal(await js("document.querySelectorAll('.rc-card').length"), 120);
+  assert.equal(await js("document.querySelector('.rc-card h4').textContent"), untrusted);
+  assert.match(await js("document.querySelector('.rc-no-picks').textContent"), /recommendations: 0/);
   await click('[data-rc=clear]');
   assert.equal(await js("document.querySelector('[data-rc=report]').hidden"), true);
   assert.equal(await js("document.querySelectorAll('.rc-card').length"), 0);
