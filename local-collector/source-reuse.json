@@ -788,8 +788,23 @@
       ],
       "scope": "test-only"
     },
+    "test/startup-custody.test.cjs": {
+      "sha256": "694b6b332f82ec5b0f607f33e3c34e5eeceb08bc9a5eb0c6cb960c8d9fdcb9b8",
+      "imports": [
+        "../format.cjs",
+        "../windows-acl.cjs",
+        "node:assert/strict",
+        "node:child_process",
+        "node:crypto",
+        "node:fs",
+        "node:os",
+        "node:path",
+        "node:test"
+      ],
+      "scope": "test-only"
+    },
     "trusted-launcher.cjs": {
-      "sha256": "88f95336ca4d88a1aeab02ec61f29e5c9463488c6e2295110b849adefd33d43d",
+      "sha256": "16a2bee85f8d0f49655045ad3f9a278275603f712456bf16233818d27817a1a0",
       "imports": [
         "node:crypto",
         "node:fs",

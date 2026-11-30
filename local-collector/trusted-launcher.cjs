@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const {isBuiltin} = require('node:module');
 
 const custodyPins = Object.freeze({
-  'format.cjs':'8eb89df63f52a87477ab653ddebb3369bfef2a92133dda7c9d943f390867ab8',
+  'format.cjs':'8eb89df63f52a87477ab653ddebb3369befef2a92133dda7c9d943f390867ab8',
   'windows-acl.cjs':'9ee901871f0bcf7b1cc3736034e1d55ec76d0e6a81884ebd4c9a4e3c9c587184'
 });
 const policy = 'PERSISTENT_CREDENTIAL_ISOLATION_V1';
