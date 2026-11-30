@@ -19,7 +19,7 @@ const isTime = value => Number.isSafeInteger(value) && value >= 0 && value <= 86
 const isSeason = value => Number.isInteger(value) && value >= 1947 && value <= 9999;
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
 const compares = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-const keyOf = ({ eventId, athleteId }) => eventId + ':' + athleteId;
+export const keyOf = ({ eventId, athleteId }) => eventId + ':' + athleteId;
 
 function marketValue(stats, market) {
   const values = COMPONENTS[market].map(key => stats?.[key]);
@@ -28,9 +28,9 @@ function marketValue(stats, market) {
   return isCount(total) ? total : null;
 }
 
-function readProtocol(protocol) {
+function readProtocol(protocol, modelSet) {
   const { phase, seasons, markets, period, targets, thresholds } = protocol;
-  if (protocol.schemaVersion !== 1 || protocol.modelSet !== 'point-v1' ||
+  if (protocol.schemaVersion !== 1 || protocol.modelSet !== modelSet ||
       !['strict_point_in_time', 'retrospective_chronological'].includes(protocol.evidenceMode) ||
       !['synthetic', 'historical'].includes(protocol.datasetKind) ||
       protocol.cutoffPolicy !== 'explicit_pre_start' ||
@@ -68,7 +68,7 @@ function readProtocol(protocol) {
   return { events, keys };
 }
 
-function coverageStatus(attestation, appearances) {
+export function coverageStatus(attestation, appearances) {
   if (attestation == null) return { status: 'unknown', acceptedRecentCount: appearances.length };
   if (!['complete', 'known_incomplete', 'unknown'].includes(attestation.status)) {
     throw new TypeError('Invalid archive completeness status.');
@@ -89,7 +89,7 @@ function coverageStatus(attestation, appearances) {
   };
 }
 
-function trainingFor(target, protocol, evidence, events) {
+export function trainingFor(target, protocol, evidence, events) {
   const strict = protocol.evidenceMode === 'strict_point_in_time';
   let excludedScopeOrTarget = 0;
   let missingRetrospectiveCompletion = 0;
@@ -124,13 +124,15 @@ function trainingFor(target, protocol, evidence, events) {
     evidence: candidates, cutoff: target.cutoff, athleteId: target.athleteId, season: target.season, phase: protocol.phase
   });
   const records = strict ? adapted.featureInput.appearances : adapted.retrospectiveOnly.map(entry => entry.record);
-  const profile = strict ? buildPlayerStatisticalFeatures(adapted.featureInput)
-    : buildRetrospectivePlayerStatisticalFeatures({ ...adapted.featureInput, retrospectiveOnly: adapted.retrospectiveOnly });
+  const profileForLines = lines => strict ? buildPlayerStatisticalFeatures({ ...adapted.featureInput, lines })
+    : buildRetrospectivePlayerStatisticalFeatures({ ...adapted.featureInput, retrospectiveOnly: adapted.retrospectiveOnly, lines });
+  const profile = profileForLines({});
   const byId = new Map(records.map(record => [record.id, record]));
   const appearances = profile.appearances.map(({ id }) => byId.get(id));
   return {
     appearances,
     profile,
+    profileForLines,
     audit: {
       evidenceMode: protocol.evidenceMode, pointInTimeVerified: strict,
       excludedScopeOrTarget, missingRetrospectiveCompletion, separatelyScopedRetrospective, retrospectiveValuesKnownLate,
@@ -154,13 +156,16 @@ function meanForecast(appearances, market, size) {
   return forecast(values.reduce((sum, value) => sum + value, 0) / size, rows);
 }
 
-function minutesAwareForecast(appearances, market) {
-  const rows = appearances.map(row => ({
+export function marketTrainingRows(appearances, market) {
+  return appearances.map(row => ({
     id: row.id, value: marketValue(row.stats, market), minutes: row.stats?.MIN
   })).filter(row => row.value !== null).slice(-M2.sampleCount);
-  if (rows.length !== M2.sampleCount) return forecast(null, rows, ['insufficient_valid_market_values']);
+}
+
+export function minutesAwareAdjustedMean(rows) {
+  if (rows.length !== M2.sampleCount) return { value: null, reasons: ['insufficient_valid_market_values'] };
   if (rows.some(row => !Number.isFinite(row.minutes) || row.minutes <= 0 || row.minutes > 60)) {
-    return forecast(null, rows, ['invalid_minutes_in_last_12_market_values']);
+    return { value: null, reasons: ['invalid_minutes_in_last_12_market_values'] };
   }
 
   // Point estimate from btMinutesAwareForecast in index.html. Its probability is outside this protocol.
@@ -177,6 +182,13 @@ function minutesAwareForecast(appearances, market) {
   const rate12 = sum(rows, 'value') / totalMinutes;
   const rate4 = sum(recent, 'value') / recentMinutes;
   const value = nextMinutes * (M2.rateWeights[0] * rate12 + M2.rateWeights[1] * rate4);
+  return { value, reasons: [] };
+}
+
+function minutesAwareForecast(appearances, market) {
+  const rows = marketTrainingRows(appearances, market);
+  const { value, reasons } = minutesAwareAdjustedMean(rows);
+  if (reasons.length) return forecast(null, rows, reasons);
   return Number.isFinite(value) ? forecast(value, rows) : forecast(null, rows, ['nonfinite_adjusted_mean']);
 }
 
@@ -201,7 +213,7 @@ function targetForecast(target, protocol, evidence, attestation, events) {
   };
 }
 
-function outcomeFor(rows, target, phase, knownTeams) {
+export function outcomeFor(rows, target, phase, knownTeams) {
   if (!rows.length) return { status: 'missing_outcome' };
   const states = rows.map(row => {
     const { event, result } = row ?? {};
@@ -233,7 +245,7 @@ function outcomeFor(rows, target, phase, knownTeams) {
     ? { status: 'conflicting_result' } : states[0];
 }
 
-function marketOutcome(outcome, market) {
+export function marketOutcome(outcome, market) {
   if (outcome.status !== 'played') return { status: outcome.status, value: null };
   const value = marketValue(outcome.fields, market);
   if (value !== null) return { status: 'eligible', value };
@@ -241,7 +253,7 @@ function marketOutcome(outcome, market) {
   return { status: missing ? 'missing_statistics' : 'invalid_statistics', value: null };
 }
 
-function indexEnvelopes(entries, keys, field) {
+export function indexEnvelopes(entries, keys, field) {
   const index = new Map();
   for (const entry of entries) {
     const key = keyOf(entry);
@@ -251,7 +263,7 @@ function indexEnvelopes(entries, keys, field) {
   return index;
 }
 
-export function evaluatePlayerProjections({ protocol, historyByAthlete, outcomes = [], archiveCoverage = [] }) {
+export function prepareChronologicalInputs({ protocol, historyByAthlete, outcomes = [], archiveCoverage = [] }, modelSet) {
   // Inputs are finite JSON data. Store a detached copy without rewriting the evidence or its values.
   const input = JSON.parse(JSON.stringify({ protocol, historyByAthlete, outcomes, archiveCoverage }, (_key, value) => {
     if (typeof value === 'number' && !Number.isFinite(value)) throw new TypeError('Input numbers must be finite.');
@@ -263,10 +275,15 @@ export function evaluatePlayerProjections({ protocol, historyByAthlete, outcomes
     throw new TypeError('Expected athlete-scoped history and arrays of outcome and archive envelopes.');
   }
   const config = input.protocol;
-  const { events, keys } = readProtocol(config);
-  const coverage = indexEnvelopes(input.archiveCoverage, keys, 'attestation');
+  const { events, keys } = readProtocol(config, modelSet);
   const ordered = [...config.targets].sort((a, b) => a.startAt - b.startAt ||
     compares(a.eventId, b.eventId) || compares(a.athleteId, b.athleteId));
+  return { input, config, events, keys, ordered };
+}
+
+export function evaluatePlayerProjections(options) {
+  const { input, config, events, keys, ordered } = prepareChronologicalInputs(options, 'point-v1');
+  const coverage = indexEnvelopes(input.archiveCoverage, keys, 'attestation');
   const forecasts = ordered.map(target => targetForecast(target, config,
     Object.hasOwn(input.historyByAthlete, target.athleteId) ? input.historyByAthlete[target.athleteId] : [],
     coverage.get(keyOf(target)), events));
