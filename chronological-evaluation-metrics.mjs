@@ -56,6 +56,7 @@ function byGroup(rows, identityField, baseline, thresholds, minimumGroups) {
   const included = Object.values(metrics).filter(metric => metric.meetsMinimum);
   return {
     groups: metrics,
+    weighting: identityField === 'teamId' ? 'equal_team_weight_on_target_mean_deltas' : 'equal_player_weight_on_target_mean_deltas',
     groupsMeetingMinimum: included.length,
     pairedCountInIncludedGroups: included.reduce((sum, group) => sum + group.pairedCount, 0),
     status: included.length >= minimumGroups ? 'meets_reporting_floor' : 'insufficient',

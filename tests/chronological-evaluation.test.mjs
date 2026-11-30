@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SourceTextModule, createContext } from 'node:vm';
 import { evaluatePlayerProjections as evaluate } from '../chronological-evaluation.mjs';
+import { buildPlayerStatisticalFeatures, buildRetrospectivePlayerStatisticalFeatures } from '../player-statistical-features.mjs';
+import { projectPlayerMarkets } from '../player-projection.mjs';
 
 const hour = 3600000;
 const day = 24 * hour;
@@ -97,7 +99,98 @@ test('separates retrospective evidence and requires a real earlier completion ti
   assert.equal(retro.targets[0].training.provenance[0].finalAt, time(4) + 2 * hour);
   assert.equal(retro.targets[0].training.provenance[0].observedAt, time(40));
   assert.equal(retro.targets[0].forecasts.PTS.M2.value, 10);
-  assert.deepEqual(retro.targets[0].forecasts.PTS.M3.reasons, ['strict_feature_profile_unavailable']);
+  assert.equal(retro.targets[0].forecasts.PTS.M3.value, 10);
+  assert.equal(retro.targets[0].challenger.evidenceMode, 'retrospective_chronological');
+  assert.equal(retro.targets[0].challenger.pointInTimeVerified, false);
+});
+
+test('retrospective and strict M3 share statistics and ordered windows on identical eligible appearances', () => {
+  const t = target();
+  const archived = history('a', 20, i => ({ ...shift(i), REB: 6, AST: 4, '3PT': 2 }));
+  const retrospective = archived.map(row => ({ ...row, observation: { kind: 'retrospective_download' } })).reverse();
+  const { forecasts, challenger } = run([t], { a: archived }).targets[0];
+  const strict = run([t], { a: retrospective });
+  assert.equal(strict.targets[0].training.records.length, 0);
+  assert.equal(strict.targets[0].forecasts.PTS.M3.value, null);
+  const retro = run([t], { a: retrospective }, [], { evidenceMode: 'retrospective_chronological' });
+  assert.deepEqual(retro.targets[0].forecasts, forecasts);
+  assert.deepEqual(retro.targets[0].challenger.markets, challenger.markets);
+  const expected = archived.map(row => row.event.id);
+  for (const market of ids) {
+    const row = retro.targets[0].forecasts[market];
+    assert.deepEqual(row.M0.trainingEventIds, expected);
+    assert.deepEqual(row.M1.trainingEventIds, expected.slice(-5));
+    assert.deepEqual(row.M2.trainingEventIds, expected.slice(-12));
+    assert.deepEqual(row.M3.trainingEventIds, expected);
+  }
+  assert.ok(retro.targets[0].training.provenance.every(row => row.observedAt === null && row.availableAt === null));
+  assert.equal(retro.targets[0].archiveCoverage.status, 'unknown');
+});
+
+test('retrospective evaluation excludes target and future records and quarantines conflicting identity duplicates', () => {
+  const t = target();
+  const retrospective = row => ({ ...row, observation: { kind: 'retrospective_download' } });
+  const result = run([t], { a: [
+    ...history().map(retrospective),
+    retrospective(record(25)),
+    retrospective(record(26)),
+    retrospective(record(27, 'a', { PTS: 99, MIN: 30 })),
+    retrospective(record(2, 'wrong-athlete')),
+    retrospective({ ...record(3), result: { ...record(3).result, eventId: 'event-4' } }),
+    retrospective({ ...record(5), result: { ...record(5).result, teamId: 'wrong-team' } })
+  ] }, [output(t, { PTS: 900, MIN: 48 })], { evidenceMode: 'retrospective_chronological' });
+  const targetRow = result.targets[0];
+  assert.deepEqual(targetRow.training.adapterQuality.retrospectiveConflictingEventIds,
+    ['event-2', 'event-3', 'event-4', 'event-5']);
+  assert.ok(targetRow.forecasts.PTS.M3.trainingEventIds.every(id =>
+    !['event-2', 'event-3', 'event-4', 'event-5', 'event-25', 'event-26', 'event-27'].includes(id)));
+  assert.equal(targetRow.forecasts.PTS.M3.value, 10);
+  assert.equal(targetRow.actuals.PTS.value, 900);
+});
+
+test('retrospective comparisons preserve abstentions and compare only common eligible outcomes', () => {
+  const a = target('a', 25);
+  const b = target('b', 26);
+  const c = target('c', 27);
+  const retrospective = rows => rows.map(row => ({ ...row, observation: { kind: 'retrospective_download' } }));
+  const report = run([a, b, c], {
+    a: retrospective(history('a', 20, shift)), b: retrospective(history('b', 5)), c: retrospective(history('c'))
+  }, [output(a, { PTS: 30 }), output(b, { PTS: 100 })], { evidenceMode: 'retrospective_chronological' });
+  assert.equal(report.targets[1].forecasts.PTS.M3.value, null);
+  assert.ok(report.targets[1].forecasts.PTS.M3.reasons.includes('insufficient_preceding_matched_rate'));
+  assert.equal(report.targets[2].actuals.PTS.status, 'missing_outcome');
+  const metrics = report.metrics.PTS;
+  assert.equal(metrics.models.M3.predeclaredCount, 3);
+  assert.equal(metrics.models.M3.forecastCount, 2);
+  assert.equal(metrics.models.M3.pairedCount, 1);
+  for (const comparison of Object.values(metrics.challengerComparisons)) {
+    assert.equal(comparison.pairedCount, 1);
+    assert.deepEqual(comparison.pairs.map(row => row.eventId), [a.eventId]);
+  }
+  assert.equal(metrics.challengerComparisons.M1.baseline.mae, 0);
+  assert.equal(metrics.challengerComparisons.M1.challenger.mae, 15);
+});
+
+test('retrospective profile exposes original provenance without satisfying the strict interface', () => {
+  const entry = {
+    classification: 'retrospective_only',
+    record: { id: 'one', athleteId: 'a', date: time(1), completed: true, played: true, stats: { PTS: 4, MIN: 20 } },
+    finalAt: time(1) + 2 * hour, observedAt: time(30), availableAt: null
+  };
+  const options = { athleteId: 'a', cutoff: time(25), season: 2027 };
+  const profile = buildRetrospectivePlayerStatisticalFeatures({ ...options, retrospectiveOnly: [
+    entry, { ...entry, record: { ...entry.record, id: 'missing-final' }, finalAt: null },
+    { ...entry, record: { ...entry.record, id: 'late-values' }, availableAt: options.cutoff }
+  ] });
+  assert.equal(profile.evidenceMode, 'retrospective_chronological');
+  assert.equal(profile.pointInTimeVerified, false);
+  assert.equal(profile.appearances.length, 1);
+  assert.equal(profile.appearances[0].finalAt, entry.finalAt);
+  assert.equal(profile.appearances[0].observedAt, entry.observedAt);
+  assert.equal(profile.appearances[0].availableAt, null);
+  assert.ok(!Object.hasOwn(profile.appearances[0], 'completedAt'));
+  assert.equal(buildPlayerStatisticalFeatures({ ...options, appearances: [entry.record] }).appearances.length, 0);
+  assert.equal(projectPlayerMarkets(profile).pointInTimeVerified, false);
 });
 
 test('archive status relies on an external attestation and exact ordered coverage', () => {
@@ -236,6 +329,7 @@ test('equal-player and team summaries avoid weighting repeat observations as sep
   assert.equal(comparison.playerBalanced.groups.a.pairedCount, 2);
   assert.equal(comparison.playerBalanced.equalWeightMaeDelta, 0);
   assert.equal(comparison.teamBalanced.equalWeightMaeDelta, 0);
+  assert.equal(comparison.teamBalanced.weighting, 'equal_team_weight_on_target_mean_deltas');
   assert.equal(comparison.teamBalanced.groups.blue.maeDelta, -15);
   const stricter = run(targets, { a: history('a', 20, shift), b: history('b', 20, shift, 'blue') },
     targets.map((t, i) => output(t, { PTS: i < 2 ? 30 : 15 })),

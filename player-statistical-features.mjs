@@ -18,7 +18,7 @@ function isSeason(value) {
   return Number.isInteger(value) && value >= 1947 && value <= 9999;
 }
 
-function normalize(row, quality) {
+function normalize(row, quality, retrospective) {
   const stats = {};
   for (const market of BASE_MARKETS) {
     const value = row.stats?.[market];
@@ -38,7 +38,9 @@ function normalize(row, quality) {
   const validMinutes = Number.isFinite(minutes) && minutes >= MINIMUM_MINUTES && minutes <= 60;
   if (minutes != null && !validMinutes) quality.invalidMinutesValues++;
   return {
-    id: row.id, date: row.date, completedAt: row.completedAt, played: row.played,
+    id: row.id, date: row.date, played: row.played,
+    ...(retrospective ? { finalAt: row.finalAt, observedAt: row.observedAt, availableAt: row.availableAt }
+      : { completedAt: row.completedAt }),
     season: row.season ?? null, teamId: isId(row.teamId) ? row.teamId : null,
     opponentId: isId(row.opponentId) ? row.opponentId : null,
     venue: ['home', 'away', 'neutral'].includes(row.venue) ? row.venue : null,
@@ -46,7 +48,7 @@ function normalize(row, quality) {
   };
 }
 
-function collect(rows, cutoff, identity, quality) {
+function collect(rows, cutoff, identity, quality, retrospective) {
   const events = new Map();
   const conflicts = new Set();
   for (const row of rows) {
@@ -55,7 +57,9 @@ function collect(rows, cutoff, identity, quality) {
       quality.invalidRecords++;
       continue;
     }
-    if (row.date >= cutoff || (isTimestamp(row.completedAt) && row.completedAt >= cutoff)) {
+    const completionBound = retrospective ? row.finalAt : row.completedAt;
+    if (row.date >= cutoff || (isTimestamp(completionBound) && completionBound >= cutoff) ||
+        (retrospective && isTimestamp(row.availableAt) && row.availableAt >= cutoff)) {
       quality.atOrAfterCutoff++;
       continue;
     }
@@ -64,7 +68,8 @@ function collect(rows, cutoff, identity, quality) {
       quality.identityMismatches++;
       continue;
     }
-    if (row.completed !== true || !isTimestamp(row.completedAt) || row.completedAt < row.date) {
+    if (row.completed !== true || !isTimestamp(completionBound) || completionBound < row.date ||
+        (retrospective && !validRetrospectiveTimes(row))) {
       quality.unverifiedCompletion++;
       continue;
     }
@@ -74,7 +79,7 @@ function collect(rows, cutoff, identity, quality) {
       continue;
     }
     if (!row.played) quality.didNotPlay++;
-    const event = normalize(row, quality);
+    const event = normalize(row, quality, retrospective);
     const signature = JSON.stringify(event);
     const existing = events.get(event.id);
     if (existing) {
@@ -88,6 +93,12 @@ function collect(rows, cutoff, identity, quality) {
   return [...events.values()].map(({ event }) => event)
     .filter(event => event.played && !conflicts.has(event.id))
     .sort((a, b) => a.date - b.date || (a.id < b.id ? -1 : Number(a.id > b.id)));
+}
+
+function validRetrospectiveTimes({ finalAt, observedAt, availableAt }) {
+  return (observedAt === null || (isTimestamp(observedAt) && observedAt >= finalAt)) &&
+    (availableAt === null || (isTimestamp(availableAt) && availableAt >= finalAt &&
+      (observedAt === null || availableAt <= observedAt)));
 }
 
 function summarize(values) {
@@ -187,7 +198,20 @@ function comparison(recent, baseline, valueKey) {
   };
 }
 
-export function buildPlayerStatisticalFeatures({ appearances, cutoff, athleteId, teamId = null, season, lines = {} }) {
+export function buildPlayerStatisticalFeatures(options) {
+  return buildFeatures(options, false);
+}
+
+// Accept only normalized retrospective entries from the historical evidence adapter.
+export function buildRetrospectivePlayerStatisticalFeatures({ retrospectiveOnly, ...options }) {
+  if (!Array.isArray(retrospectiveOnly)) throw new TypeError('Expected normalized retrospective evidence.');
+  const appearances = retrospectiveOnly.map(entry => entry?.classification === 'retrospective_only'
+    ? { ...entry.record, finalAt: entry.finalAt, observedAt: entry.observedAt ?? null, availableAt: entry.availableAt ?? null }
+    : null);
+  return buildFeatures({ ...options, appearances }, true);
+}
+
+function buildFeatures({ appearances, cutoff, athleteId, teamId = null, season, lines = {} }, retrospective) {
   if (!Array.isArray(appearances) || !isTimestamp(cutoff) || !isId(athleteId) ||
       (teamId !== null && !isId(teamId)) || !isSeason(season)) {
     throw new TypeError('Expected appearances, cutoff in UTC milliseconds, athlete ID and season ending year.');
@@ -204,7 +228,7 @@ export function buildPlayerStatisticalFeatures({ appearances, cutoff, athleteId,
     identityMismatches: 0, unverifiedCompletion: 0, didNotPlay: 0,
     duplicateRows: 0, conflictingEvents: 0, invalidStatisticValues: 0, invalidMinutesValues: 0
   };
-  const accepted = collect(appearances, cutoff, identity, quality);
+  const accepted = collect(appearances, cutoff, identity, quality, retrospective);
   const seasonRows = accepted.filter(row => row.season === season);
   const fields = ['season', 'teamId', 'venue', 'opponentId', 'minutes'];
   const missing = Object.fromEntries(fields.map(field => [
@@ -229,6 +253,7 @@ export function buildPlayerStatisticalFeatures({ appearances, cutoff, athleteId,
   };
   return {
     schemaVersion: 1, cutoff, identity, season, seasonHistoryCoverage: 'available_only',
+    ...(retrospective ? { evidenceMode: 'retrospective_chronological', pointInTimeVerified: false } : {}),
     appearances: accepted.map(({ stats, played, ...metadata }) => metadata),
     windows,
     trends: {

@@ -1,5 +1,5 @@
 import { adaptHistoricalEvidence } from './historical-evidence-adapter.mjs';
-import { buildPlayerStatisticalFeatures } from './player-statistical-features.mjs';
+import { buildPlayerStatisticalFeatures, buildRetrospectivePlayerStatisticalFeatures } from './player-statistical-features.mjs';
 import { projectPlayerMarkets } from './player-projection.mjs';
 import { summarizeMarket } from './chronological-evaluation-metrics.mjs';
 
@@ -124,10 +124,13 @@ function trainingFor(target, protocol, evidence, events) {
     evidence: candidates, cutoff: target.cutoff, athleteId: target.athleteId, season: target.season, phase: protocol.phase
   });
   const records = strict ? adapted.featureInput.appearances : adapted.retrospectiveOnly.map(entry => entry.record);
-  const appearances = records.filter(record => record.played);
+  const profile = strict ? buildPlayerStatisticalFeatures(adapted.featureInput)
+    : buildRetrospectivePlayerStatisticalFeatures({ ...adapted.featureInput, retrospectiveOnly: adapted.retrospectiveOnly });
+  const byId = new Map(records.map(record => [record.id, record]));
+  const appearances = profile.appearances.map(({ id }) => byId.get(id));
   return {
     appearances,
-    profile: strict ? buildPlayerStatisticalFeatures(adapted.featureInput) : null,
+    profile,
     audit: {
       evidenceMode: protocol.evidenceMode, pointInTimeVerified: strict,
       excludedScopeOrTarget, missingRetrospectiveCompletion, separatelyScopedRetrospective, retrospectiveValuesKnownLate,
@@ -180,8 +183,8 @@ function minutesAwareForecast(appearances, market) {
 function targetForecast(target, protocol, evidence, attestation, events) {
   const training = trainingFor(target, protocol, evidence, events);
   const { appearances } = training;
-  const challenger = training.profile ? projectPlayerMarkets(training.profile) : null;
-  const challengerWindow = challenger ? appearances.slice(-20) : [];
+  const challenger = projectPlayerMarkets(training.profile);
+  const challengerWindow = appearances.slice(-20);
   return {
     target: { ...target },
     archiveCoverage: coverageStatus(attestation, appearances.slice(-20)),
@@ -191,8 +194,7 @@ function targetForecast(target, protocol, evidence, attestation, events) {
         M0: meanForecast(appearances, market, 20),
         M1: meanForecast(appearances, market, 5),
         M2: minutesAwareForecast(appearances, market),
-        M3: challenger ? forecast(challenger.markets[market].projection, challengerWindow, challenger.markets[market].reasons)
-          : forecast(null, [], ['strict_feature_profile_unavailable'])
+        M3: forecast(challenger.markets[market].projection, challengerWindow, challenger.markets[market].reasons)
       }
     ])),
     challenger

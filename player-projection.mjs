@@ -68,6 +68,8 @@ export function projectPlayerMarkets(profile) {
   return {
     schemaVersion: 1,
     modelVersion: 'minutes-rate-v1',
+    ...(profile.evidenceMode === 'retrospective_chronological'
+      ? { evidenceMode: profile.evidenceMode, pointInTimeVerified: false } : {}),
     configuration: { ...CONFIG },
     cutoff: profile.cutoff,
     identity: { ...profile.identity },

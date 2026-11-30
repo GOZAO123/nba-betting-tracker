@@ -48,18 +48,24 @@ function classify(source, scope) {
   const archived = observation?.kind === 'archived_snapshot' && observedAt !== null;
   if (finalAt !== null && finalAt >= scope.cutoff) return { reason: 'final_at_or_after_cutoff' };
   if (archived && observedAt >= scope.cutoff) return { reason: 'snapshot_at_or_after_cutoff' };
+  const retrospectiveConflict = observation?.kind === 'retrospective_download' && finalAt !== null &&
+    (availableAt === null || availableAt < scope.cutoff);
   if (result.eventId !== event.id || result.athleteId !== scope.athleteId ||
       !isId(result.teamId) || !Array.isArray(event.teamIds) ||
       event.teamIds.length !== 2 || !event.teamIds.every(isId) ||
       event.teamIds[0] === event.teamIds[1] || !event.teamIds.includes(result.teamId)) {
-    return { reason: 'identity_mismatch', conflictId: archived ? event.id : null };
+    return {
+      reason: 'identity_mismatch', conflictId: archived ? event.id : null,
+      retrospectiveConflictIds: retrospectiveConflict ? [event.id, result.eventId].filter(isId) : []
+    };
   }
 
   if (!['played', 'dnp'].includes(result.participation)) return { reason: 'unverified_participation' };
   const parsed = readStats(result.stats);
   if (!parsed) return { reason: 'invalid_stats' };
   if (result.participation === 'dnp' && Object.values(parsed.stats ?? {}).some(value => value !== null && value !== 0)) {
-    return { reason: 'contradictory_dnp', conflictId: archived ? event.id : null };
+    return { reason: 'contradictory_dnp', conflictId: archived ? event.id : null,
+      retrospectiveConflictIds: retrospectiveConflict ? [event.id] : [] };
   }
   const record = {
     id: event.id, date: event.startAt, athleteId: result.athleteId, teamId: result.teamId,
@@ -110,6 +116,7 @@ export function adaptHistoricalEvidence({ evidence, cutoff, athleteId, teamId = 
     if (entry.reason) {
       rejections.set(entry.reason, (rejections.get(entry.reason) ?? 0) + 1);
       if (entry.conflictId) strictConflicts.add(entry.conflictId);
+      for (const id of entry.retrospectiveConflictIds ?? []) retrospectiveConflicts.add(id);
       continue;
     }
     quality.invalidStatValues += entry.invalidStatValues;
