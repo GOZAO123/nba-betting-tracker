@@ -152,7 +152,9 @@ function inspectCandidates(candidates, reportCutoff) {
     if (identityConflict || teams.size > 2) {
       conflicted.add(eventId);
       for (const row of present) row.issues.push('conflicting_target_identity');
-    } else consistent.set(eventId, { startAt: first.startAt, season: first.season, teams });
+    } else consistent.set(eventId, {
+      startAt: first.startAt, season: first.season, phase: first.phase, teams, athleteTeams
+    });
   }
   for (const copies of duplicates.values()) {
     if (copies.length > 1) for (const row of copies) row.issues.push('duplicate_observation');
@@ -246,6 +248,8 @@ function process(row, getTraining) {
       chronologyExclusions: {
         scopeOrTarget: training.audit.excludedScopeOrTarget,
         conflictingDeclaredEvents: training.audit.conflictingDeclaredEventsExcluded,
+        declaredPhaseConflictEventIds: training.audit.declaredPhaseConflictEventIds,
+        declaredAthleteTeamConflictEventIds: training.audit.declaredAthleteTeamConflictEventIds,
         missingRetrospectiveCompletion: training.audit.missingRetrospectiveCompletion,
         knownLateRetrospectiveValues: training.audit.retrospectiveValuesKnownLate
       }
@@ -277,9 +281,26 @@ export function rankResearchCandidates({ schemaVersion, reportCutoff, datasetKin
     const key = JSON.stringify([keyOf(target), target.cutoff, mode]);
     if (cache.has(key)) return cache.get(key);
     const sources = Object.hasOwn(historyByAthlete, target.athleteId) ? historyByAthlete[target.athleteId] : [];
-    const scope = sources.filter(item => !conflicted.has(item?.event?.id) && !conflicted.has(item?.result?.eventId));
+    const phaseConflicts = new Set();
+    const athleteTeamConflicts = new Set();
+    const scope = sources.filter(item => {
+      const event = item?.event;
+      const result = item?.result;
+      if (conflicted.has(event?.id) || conflicted.has(result?.eventId)) return false;
+      const declared = events.get(event?.id);
+      if (!declared) return true;
+      const declaredTeam = declared.athleteTeams.get(result?.athleteId);
+      const phaseConflict = event.phase !== declared.phase;
+      const athleteTeamConflict = result?.eventId === event.id && declaredTeam !== undefined &&
+        result.teamId !== declaredTeam;
+      if (phaseConflict) phaseConflicts.add(event.id);
+      if (athleteTeamConflict) athleteTeamConflicts.add(event.id);
+      return !phaseConflict && !athleteTeamConflict;
+    });
     const training = trainingFor(target, { evidenceMode: mode, seasons: [target.season], phase: target.phase }, scope, events);
     training.audit.conflictingDeclaredEventsExcluded = sources.length - scope.length;
+    training.audit.declaredPhaseConflictEventIds = [...phaseConflicts].sort(compare);
+    training.audit.declaredAthleteTeamConflictEventIds = [...athleteTeamConflicts].sort(compare);
     cache.set(key, training);
     return training;
   };

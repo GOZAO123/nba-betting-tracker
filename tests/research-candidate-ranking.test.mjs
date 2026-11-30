@@ -187,6 +187,54 @@ test('quarantines contradictory declarations, linked identity mismatches and his
   assert.ok(!rows.separate.training.admittedEventIds.includes('event-1'));
 });
 
+test('declared event phase and exact athlete-team conflicts exclude only the contradicting historical rows in both modes', () => {
+  for (const evidenceMode of ['strict_point_in_time', 'retrospective_chronological']) {
+    const rows = history();
+    if (evidenceMode === 'retrospective_chronological') {
+      for (const row of rows) row.observation = { kind: 'retrospective_download' };
+    }
+    const earlierPhase = { ...target('a', 18), phase: 'postseason' };
+    const earlierTeam = { ...target('a', 19), teamId: 'blue', opponentId: 'red' };
+    const observations = [
+      candidate('phase', { target: earlierPhase, evidenceMode }),
+      candidate('team', { target: earlierTeam, evidenceMode }),
+      candidate('matching', { target: target('a', 20), evidenceMode }),
+      candidate('later', { evidenceMode })
+    ];
+    const report = rank(request(observations, { a: rows }));
+    const later = keyed(report).later;
+    assert.deepEqual(later.training.chronologyExclusions.declaredPhaseConflictEventIds, ['event-18']);
+    assert.deepEqual(later.training.chronologyExclusions.declaredAthleteTeamConflictEventIds, ['event-19']);
+    assert.equal(later.training.chronologyExclusions.conflictingDeclaredEvents, 2);
+    assert.ok(codes(later).includes('historical_event_conflict'));
+    assert.deepEqual(later.training.admittedEventIds,
+      rows.map(row => row.event.id).filter(id => !['event-18', 'event-19'].includes(id)));
+    assert.equal(later.classification, 'research_ready');
+    assert.equal(report.bettingRecommendations.count, 0);
+    assert.deepEqual(rank(request([...observations].reverse(), { a: rows })), report);
+  }
+});
+
+test('team assignments are scoped to an exact game and athlete, preserving trades and undeclared players', () => {
+  for (const evidenceMode of ['strict_point_in_time', 'retrospective_chronological']) {
+    const rows = history();
+    if (evidenceMode === 'retrospective_chronological') {
+      for (const row of rows) row.observation = { kind: 'retrospective_download' };
+    }
+    rows[17].result.teamId = 'blue';
+    const observations = [
+      candidate('before-trade', { target: { ...target('a', 18), teamId: 'blue', opponentId: 'red' }, evidenceMode }),
+      candidate('after-trade', { target: target('a', 19), evidenceMode }),
+      candidate('other-athlete', { target: { ...target('b', 20), teamId: 'blue', opponentId: 'red' }, evidenceMode }),
+      candidate('later', { evidenceMode })
+    ];
+    const later = keyed(rank(request(observations, { a: rows }))).later;
+    assert.deepEqual(later.training.admittedEventIds, rows.map(row => row.event.id));
+    assert.deepEqual(later.training.chronologyExclusions.declaredAthleteTeamConflictEventIds, []);
+    assert.deepEqual(later.training.chronologyExclusions.declaredPhaseConflictEventIds, []);
+  }
+});
+
 test('classifications distinguish partial results, no statistical evidence and unknown observed provenance', () => {
   const report = rank(request([
     candidate('no-source', { targetEvidence: null }),
