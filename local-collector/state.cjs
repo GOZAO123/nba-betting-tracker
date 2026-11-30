@@ -458,7 +458,14 @@ function openInstallation(location, options, synthetic, releaseWorkflow = false)
       'BOOTSTRAP_REVIEW_LINK_MISMATCH');
     }
     if (!synthetic || packet.scope.mode === 'bootstrap' || prior || options.authority) {
-      return verifyAuthority(options.authority,packet,synthetic,meta().id,now);
+      const authority = verifyAuthority(options.authority,packet,synthetic,meta().id,now);
+      // Reviewed local debits already occupy durable slots. External carry-in is added separately.
+      const daily = get('SELECT reserved,conservative FROM daily WHERE day=?', asDay(now));
+      const localReservations = daily ? daily.reserved - daily.conservative : 0;
+      const localDebits = packet.cutover.quota.usage.localDebitsBeforeBaseline;
+      requireThat(Number.isSafeInteger(localDebits) && localDebits >= 0 && localDebits <= localReservations,
+        'LOCAL_QUOTA_RECONCILIATION_MISMATCH');
+      return authority;
     }
   }
 

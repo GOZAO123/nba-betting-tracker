@@ -15,12 +15,12 @@ const {bootstrapPacket,provision}=require('./authority-fixture.cjs');
 const {instant,deps,fake,confirmation}=require('./release-fixture.cjs');
 const guard=require('./offline-guard.cjs');
 
-function setup(t, carryIn=0) {
+function setup(t, carryIn=0, localDebits=0) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nba75f-'));
   const folder=path.join(dir,'state');
   const {id}=initializeReleaseRehearsal(folder,instant);
   const {packet,fixture}=bootstrapPacket(id);
-  const authority=provision(packet,undefined,{},1,carryIn);
+  const authority=provision(packet,undefined,{},1,carryIn,localDebits);
   const state=openReleaseRehearsal(folder,{wall:()=>instant,elapsed:()=>0,authority});
   t.after(()=>{state.close();assert.equal(path.dirname(dir),path.resolve(os.tmpdir()));
     assert.match(path.basename(dir),/^nba75f-[a-zA-Z0-9]+$/);fs.rmSync(dir,{recursive:true});});
@@ -48,7 +48,7 @@ for(const [name,change] of [
   assert.equal(state.read().status.reserved,0);
 });
 
-for (const [subject,field] of [['carryIn','baselineUsed'],['allowance','used'],['externalExposure','reviewedExternalDebits']]) {
+for (const [subject,field] of [['carryIn','baselineUsed'],['allowance','dayStartAt'],['allowance','dayStartUsed'],['allowance','used'],['externalExposure','reviewedExternalDebits']]) {
   test('authority denies contradictory '+subject+' even after repinning',t=>{
     const {packet,authority,arm,state}=setup(t);
     const active=authority.current();
@@ -116,19 +116,56 @@ test('bootstrap reserves all three before credential access and consumes one app
   assert.throws(arm);
   assert.equal(guard.count(),0);
 });
-test('bootstrap carry-in denies a three-plus-three day',async t=>{
-  const {packet,fixture,authority,state,id,arm}=setup(t,1);
-  arm();
-  const start=await runAcquisitionRehearsal(state,packet,'RUN SOURCE REHEARSAL',deps(fixture));
-  assert.equal(start.status,'UNREVIEWED_SOURCES_SAVED');
-  const {independentlyReviewedDemo}=require('./release-fixture.cjs');
-  const obs=independentlyReviewedDemo(instant,id,state,null,1,'fresh');
-  authority.current=provision(obs.packet).current;
-  state.armReleaseRehearsal(confirmation(obs.packet,'OBSERVATION'),obs.packet,'OBSERVATION');
-  const {runOperationalRehearsal}=require('../operational.cjs');
-  await assert.rejects(runOperationalRehearsal(state,obs.packet,'RUN OPERATIONAL REHEARSAL',deps(obs.fixture)),/DAILY_CAP/);
-  assert.equal(state.read().status.reserved,4);
+test('four pre-baseline requests cannot disappear between two monthly readings of 30',t=>{
+  const {packet,authority,state,arm}=setup(t);
+  packet.subscription.remaining=220;
+  const active=provision(packet).current();
+  const usage=packet.cutover.quota.usage;
+  usage.dayStartUsed=26;
+  const allowance=JSON.parse(active.files.allowance);
+  allowance.dayStartUsed=26;
+  active.files.allowance=Buffer.from(JSON.stringify(allowance));
+  active.files.carryIn=Buffer.from(JSON.stringify(usage));
+  packet.subscription.evidenceDigest=active.manifest.sources.allowance.digest=sha(active.files.allowance);
+  packet.cutover.quota.allowanceDigest=signature(packet.subscription);
+  packet.cutover.quota.reconciliation=active.manifest.sources.carryIn.digest=sha(active.files.carryIn);
+  require('./isolation-fixture.cjs').bind(packet);
+  active.manifest.packet=signature(packet);
+  authority.current=()=>({...active,pin:signature(active.manifest)});
+  assert.throws(arm,/EXTERNAL_QUOTA_UNVERIFIED/);
+  assert.equal(state.read().status.reserved,0);
+
+  authority.current=provision(packet,undefined,{},1,4).current;
+  assert.throws(arm,/ENTITLEMENT_OR_HEADROOM_UNKNOWN/);
+  assert.equal(state.read().status.reserved,0);
 });
+test('reviewed local debits require existing durable local reservations',t=>{
+  const {arm,state}=setup(t,0,4);
+  assert.throws(arm,/LOCAL_QUOTA_RECONCILIATION_MISMATCH/);
+  assert.equal(state.read().status.reserved,0);
+});
+for (const carryIn of [0,1]) {
+  test(carryIn ? 'bootstrap carry-in denies a three-plus-three day' :
+    'reviewed local debits do not consume a second set of daily slots',async t=>{
+    const {packet,fixture,authority,state,id,arm}=setup(t,carryIn);
+    arm();
+    const start=await runAcquisitionRehearsal(state,packet,'RUN SOURCE REHEARSAL',deps(fixture));
+    assert.equal(start.status,'UNREVIEWED_SOURCES_SAVED');
+    const {independentlyReviewedDemo}=require('./release-fixture.cjs');
+    const obs=independentlyReviewedDemo(instant,id,state,null,carryIn,'fresh');
+    authority.current=provision(obs.packet,undefined,{},1,carryIn,3).current;
+    state.armReleaseRehearsal(confirmation(obs.packet,'OBSERVATION'),obs.packet,'OBSERVATION');
+    const {runOperationalRehearsal}=require('../operational.cjs');
+    const run=()=>runOperationalRehearsal(state,obs.packet,'RUN OPERATIONAL REHEARSAL',deps(obs.fixture));
+    if (carryIn) {
+      await assert.rejects(run,/DAILY_CAP/);
+      assert.equal(state.read().status.reserved,4);
+    } else {
+      assert.equal((await run()).status,'COMPLETE');
+      assert.equal(state.read().status.reserved,6);
+    }
+  });
+}
 test('superseding approval after arming denies the old packet',async t=>{
   const {packet,state,authority,arm,fixture}=setup(t);
   arm();

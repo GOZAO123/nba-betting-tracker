@@ -19,7 +19,7 @@ function applyPolicy(packet, now) {
     allowanceDigest:signature(packet.subscription)};
   const observedUsed = 250 - packet.subscription.remaining;
   quota.usage = {day:quota.day,period:quota.period,baselineAt:now-1000,baselineUsed:observedUsed,
-    observedAt:now,observedUsed,baselineCarryIn:0,reviewedExternalDebits:0,exposureEvidence:proof('exposure')};
+    observedAt:now,observedUsed,dayStartUsed:observedUsed,localDebitsBeforeBaseline:0,baselineCarryIn:0,reviewedExternalDebits:0,exposureEvidence:proof('exposure')};
   packet.cutover = {class:'SYNTHETIC_REHEARSAL',policy,history:structuredClone(history),snapshot,quota,
     verifiedAt:now,reconciledThrough:now,dailyCarryIn:0,
     acceptance:{architectureReview:proof('architecture'),ownerAcceptance:proof('acceptance'),binding:''}};

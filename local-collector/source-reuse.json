@@ -113,7 +113,7 @@
       "scope": "collector"
     },
     "state.cjs": {
-      "sha256": "792f0db8a0d5b7d3e72a9046612d069691bb1f709be1b3df4dfa3e9e69d6ed6c",
+      "sha256": "842ab39346f3b20355b09ab5680ef2cc65b05d224d30b43c743224252a4eb1f0",
       "imports": [
         "./evidence-authority.cjs",
         "./format.cjs",
@@ -596,7 +596,7 @@
       "scope": "test-only"
     },
     "persistent-isolation.cjs": {
-      "sha256": "aa33f281092fd2c9a4514b810f0de1a7b034ed2ffe004a6f8e0a3978d1183165",
+      "sha256": "a268543a49046df5b55826035b101e5e60ac0542e36ffe732a35925b3fbd1836",
       "imports": [
         "./evidence-authority.cjs",
         "./format.cjs",
@@ -605,7 +605,7 @@
       "scope": "gated-collector"
     },
     "test/persistent-isolation.test.cjs": {
-      "sha256": "ebd4fe48cb2fd9d75aaddae9ce17d1b96abf268024d6c7073fe6ebe8ebc9208a",
+      "sha256": "89fcb83a6014802f88f41f4b95078268c13fbd033144aa90bd0da7c5f061edc3",
       "imports": [
         "../operational-intake.cjs",
         "../release-fence.cjs",
@@ -626,7 +626,7 @@
       "scope": "test-only"
     },
     "test/isolation-fixture.cjs": {
-      "sha256": "b741f837e7b3bb07e443f01e5e67429ca2882035b13bb59ed0f46487edd0ad5e",
+      "sha256": "418af5569c6949eff9a9da01d51357d8f205604ca0aac0e25e454753ab47404e",
       "imports": [
         "../operational-intake.cjs",
         "../persistent-isolation.cjs",
@@ -645,7 +645,7 @@
       "scope": "gated-release"
     },
     "evidence-authority.cjs": {
-      "sha256": "eb040d3cd977e3928a08ba3cfc8e9450b3ab3532aaf153d5c75dec7a76a413d1",
+      "sha256": "77fad7eb935f671c4ea9d015435a0c1f3a4d8644ae3b96a251001d8a5a4a5cd1",
       "imports": [
         "./format.cjs",
         "./selection.cjs",
@@ -655,7 +655,7 @@
       "scope": "gated-release"
     },
     "test/authority-bootstrap.test.cjs": {
-      "sha256": "820204b97bf0979b909cf014dab3d0084f22eb2d73c4c2f86044de71671d225b",
+      "sha256": "2516affb8161c8f4d1e56d818bbd5765ae6d3bbacbebea27ffec27c1800f30ee",
       "imports": [
         "../evidence-authority.cjs",
         "../format.cjs",
@@ -678,7 +678,7 @@
       "scope": "test-only"
     },
     "test/authority-fixture.cjs": {
-      "sha256": "86fd47944f4ec3476639896be15fd41def74ef1d22eda587a8bf54df0dee1d2d",
+      "sha256": "609de32e5c04094d469f558bedc3b0ab4aefafa4928cc84f4b902d827791a10e",
       "imports": [
         "../evidence-authority.cjs",
         "../format.cjs",

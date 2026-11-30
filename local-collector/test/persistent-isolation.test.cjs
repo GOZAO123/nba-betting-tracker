@@ -41,6 +41,11 @@ for (const [purpose,source,verify] of [['source',true,verifyAcquisition],['obser
     ['missing usage',c=>delete c.quota.usage],
     ['unexplained increase',c=>c.quota.usage.baselineUsed--],
     ['contradictory remaining',c=>{c.quota.usage.baselineUsed++; c.quota.usage.observedUsed++;}],
+    ['missing day-opening usage',c=>delete c.quota.usage.dayStartUsed],
+    ['carry-in greater than monthly usage',c=>{
+      Object.assign(c.quota.usage,{dayStartUsed:0,baselineUsed:1,baselineCarryIn:2});
+      c.dailyCarryIn=2;
+    }],
     ['contradictory carry-in',c=>c.quota.usage.baselineCarryIn++],
     ['stale usage baseline',c=>c.quota.usage.baselineAt=now-900000],
     ['wrong usage day',c=>c.quota.usage.day='2026-11-30'],
@@ -57,9 +62,18 @@ for (const [purpose,source,verify] of [['source',true,verifyAcquisition],['obser
       assert.throws(() => verify(p,true,now),/ISOLATION_|HISTORICAL_CUTOFF_|EXTERNAL_QUOTA_/);
     });
   }
+  test(purpose+' accepts zero usage at confirmed UTC renewal', () => {
+    const p = packetForPolicy(source);
+    p.subscription.remaining = 250;
+    p.cutover.quota.allowanceDigest = signature(p.subscription);
+    Object.assign(p.cutover.quota.usage,{dayStartUsed:0,baselineUsed:0,observedUsed:0});
+    bind(p);
+    assert.equal(verify(p,true,now).limits.carryIn,0);
+  });
   test(purpose+' accepts a reviewed increase and charges it to daily carry-in', () => {
     const p = packetForPolicy(source);
     p.cutover.quota.usage.baselineUsed--;
+    p.cutover.quota.usage.dayStartUsed--;
     p.cutover.quota.usage.reviewedExternalDebits = 1;
     p.cutover.dailyCarryIn = 1;
     bind(p);
@@ -69,7 +83,7 @@ for (const [purpose,source,verify] of [['source',true,verifyAcquisition],['obser
     const p = packetForPolicy(source);
     p.subscription.remaining = 0;
     p.cutover.quota.allowanceDigest = signature(p.subscription);
-    p.cutover.quota.usage.baselineUsed = p.cutover.quota.usage.observedUsed = 250;
+    p.cutover.quota.usage.dayStartUsed = p.cutover.quota.usage.baselineUsed = p.cutover.quota.usage.observedUsed = 250;
     bind(p);
     assert.throws(()=>verify(p,true,now),/ENTITLEMENT_OR_HEADROOM_UNKNOWN/);
     const approved = packetForPolicy(source);

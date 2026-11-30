@@ -15,10 +15,12 @@ function verifyReconciliation(r, q, c, subscription, now) {
   const count = value => Number.isSafeInteger(value) && value >= 0 && value <= 250;
   const utcDay = value => new Date(value).toISOString().slice(0,10);
   requireThat(exact(r,['day','period','baselineAt','baselineUsed','observedAt','observedUsed',
-    'baselineCarryIn','reviewedExternalDebits','exposureEvidence']) && r.day === q.day && r.period === q.period &&
+    'dayStartUsed','localDebitsBeforeBaseline','baselineCarryIn','reviewedExternalDebits','exposureEvidence']) && r.day === q.day && r.period === q.period &&
     fresh(r.baselineAt,now) && utcDay(r.baselineAt) === q.day && r.baselineAt < r.observedAt &&
     r.observedAt === c.reconciledThrough && r.observedAt === subscription?.checkedAt &&
-    [r.baselineUsed,r.observedUsed,r.baselineCarryIn,r.reviewedExternalDebits].every(count) &&
+    [r.dayStartUsed,r.baselineUsed,r.observedUsed,r.localDebitsBeforeBaseline,
+      r.baselineCarryIn,r.reviewedExternalDebits].every(count) &&
+    r.baselineUsed - r.dayStartUsed === r.localDebitsBeforeBaseline + r.baselineCarryIn &&
     r.observedUsed - r.baselineUsed === r.reviewedExternalDebits &&
     r.observedUsed + subscription.remaining === 250 &&
     r.baselineCarryIn + r.reviewedExternalDebits === c.dailyCarryIn &&

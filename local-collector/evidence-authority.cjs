@@ -47,12 +47,13 @@ function verifyAuthority(trust,p,synthetic,installation,now) {
   const observedAt = m.sources.allowance.capturedAt ?? m.sources.allowance.reviewedAt;
   requireThat(usage && signature(carryIn) === signature(usage) &&
     usage.exposureEvidence === m.sources.externalExposure.digest &&
-    exact(exposure,['day','period','baselineAt','observedAt','reviewedExternalDebits']) &&
-    ['day','period','baselineAt','observedAt','reviewedExternalDebits'].every(key=>exposure[key] === usage[key]) &&
+    exact(exposure,['day','period','baselineAt','observedAt','baselineCarryIn','localDebitsBeforeBaseline','reviewedExternalDebits']) &&
+    ['day','period','baselineAt','observedAt','baselineCarryIn','localDebitsBeforeBaseline','reviewedExternalDebits'].every(key=>exposure[key] === usage[key]) &&
     usage.observedAt === observedAt && usage.observedAt <= m.sources.carryIn.reviewedAt &&
     usage.observedAt <= m.sources.externalExposure.reviewedAt &&
-    exact(allowance,['period','checkedAt','renewalAt','used','remaining']) &&
-    allowance.period === usage.period && allowance.checkedAt === p.subscription.checkedAt &&
+    exact(allowance,['period','dayStartAt','dayStartUsed','checkedAt','renewalAt','used','remaining']) &&
+    allowance.dayStartAt === Date.parse(usage.day + 'T00:00:00.000Z') &&
+    allowance.dayStartUsed === usage.dayStartUsed && allowance.period === usage.period && allowance.checkedAt === p.subscription.checkedAt &&
     allowance.renewalAt === p.subscription.renewalAt && allowance.used === usage.observedUsed &&
     allowance.remaining === p.subscription.remaining,'AUTHORITY_ACCOUNTING_MISMATCH');
   if (p.scope.mode==='bootstrap') {
