@@ -123,6 +123,17 @@ function candidateFor(audit, target, context) {
   };
 }
 
+function readVerifiedExport(file, verifyFile, format) {
+  const verified = verifyFile(file);
+  const bytes = format.readBounded(file, MAX_EXPORT_BYTES);
+  if (format.sha(bytes) !== verified.fileSha256) {
+    throw Object.assign(new Error('Export changed after verification.'), { code: 'EXPORT_CHANGED_AFTER_VERIFICATION' });
+  }
+  return { verified, bundle: format.parse(bytes, MAX_EXPORT_BYTES).data };
+}
+
+const captureKey = audit => JSON.stringify([audit.eventId, audit.athleteId, audit.market, audit.line, audit.captureAt]);
+
 function buildReport(exportFiles, context, targets, verifyFile, format) {
   const exports = [];
   const diagnostics = [];
@@ -133,10 +144,7 @@ function buildReport(exportFiles, context, targets, verifyFile, format) {
     let verified;
     let bundle;
     try {
-      verified = verifyFile(file);
-      const bytes = format.readBounded(file, MAX_EXPORT_BYTES);
-      if (format.sha(bytes) !== verified.fileSha256) throw Object.assign(new Error(), { code: 'EXPORT_CHANGED_AFTER_VERIFICATION' });
-      bundle = format.parse(bytes, MAX_EXPORT_BYTES).data;
+      ({ verified, bundle } = readVerifiedExport(file, verifyFile, format));
     } catch (error) {
       const code = /^[A-Z][A-Z_]{1,63}$/.test(error.code ?? '') ? error.code : 'EXPORT_VERIFICATION_FAILED';
       diagnostics.push({ exportIndex, code });
@@ -162,7 +170,7 @@ function buildReport(exportFiles, context, targets, verifyFile, format) {
         actualStartSourceRef: reference(target?.sourceRef) ? target.sourceRef : null,
         season: Number.isSafeInteger(target?.season) ? target.season : null, phase: target?.phase === 'regular' ? 'regular' : null,
         cutoff: time(target?.cutoff) ? target.cutoff : null, status: mapped.reason ?? 'admitted' };
-      const key = JSON.stringify([audit.eventId, audit.athleteId, audit.market, audit.line, audit.captureAt]);
+      const key = captureKey(audit);
       if (!keys.has(key)) keys.set(key, []);
       keys.get(key).push({ row, candidate: mapped.candidate });
       observations.push(row);
@@ -204,6 +212,29 @@ function buildReport(exportFiles, context, targets, verifyFile, format) {
 }
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
+
+export function readProspectiveCollectorObservation({ exportFile, observationDigest, repository = repoRoot }) {
+  if (!reference(exportFile) || typeof observationDigest !== 'string' || !/^[a-f0-9]{64}$/.test(observationDigest)) {
+    throw new TypeError('Expected an explicit export path and observation digest.');
+  }
+  return withPinnedVerifier(repository, (verify, format) => {
+    const { verified, bundle } = readVerifiedExport(exportFile, verify, format);
+    const completed = bundle.content.attempts.filter(entry => entry.operation.status === 'COMPLETE' && entry.observation);
+    const matches = completed.filter(entry => entry.observation.digest === observationDigest);
+    if (matches.length !== 1) throw new Error('Exactly one completed observation must match the requested digest.');
+    const [entry] = matches;
+    const observation = observationAudit(entry, bundle);
+    if (completed.filter(copy => captureKey(observationAudit(copy, bundle)) === captureKey(observation)).length !== 1) {
+      throw new Error('Duplicate or conflicting capture evidence.');
+    }
+    const { bound } = entry.observation.body;
+    return {
+      observation, verifierSourceCommit: COLLECTOR_SOURCE_COMMIT, exportFileSha256: verified.fileSha256,
+      pregame: { status: bound.event.status.type.state, observedAt: bound.capturedAt,
+        source: 'ESPN_SCOREBOARD', sourceSha256: bound.scoreboardSource }
+    };
+  });
+}
 
 export function generateEvidenceBridgeReport({ exportFiles, context, repository = repoRoot }) {
   if (!Array.isArray(exportFiles) || exportFiles.length > 32 || !exportFiles.every(reference)) {
