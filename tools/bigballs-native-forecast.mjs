@@ -67,7 +67,7 @@ export function freezeNativeForecast(request, directory) {
   check(isDatasetKind(datasetKind), 'Explicit forecast dataset classification is required');
   const cutoff = utc(request.cutoffUtc);
   check(cutoff <= startedAt, 'Forecast cutoff is in the future');
-  const { target, receipts, deadline } = targetEvidence(request, startedAt, cutoff);
+  const { target, receipts, deadline, policy } = targetEvidence(request, startedAt, cutoff);
   const research = buildBigBallsResearch({ contract: researchContract, cutoffUtc: request.cutoffUtc,
     subjectKey: target.namespaced.player.key, rawEvidence: request.rawHistory, syntheticLines: request.syntheticLines });
   check(research.seasonStartingYear === target.seasonStartingYear &&
@@ -82,7 +82,7 @@ export function freezeNativeForecast(request, directory) {
     last20: research.features.windows.last20.markets[market].mean
   }]));
   const forecast = write(path, 'forecast.json', { contract, kind: 'forecast', datasetKind, cutoff, generatedAt, deadline,
-    target, receipts, historicalProvenance: { ...research.provenance, sources: historySources }, features: research.features,
+    target, receipts, evidencePolicy: policy, participationCondition: 'conditional_on_playing', historicalProvenance: { ...research.provenance, sources: historySources }, features: research.features,
     projection: research.projection, baselines, syntheticProbabilities: research.probabilityDemonstrations,
     timing: 'schedule_only', qualificationLimit: 'provider_schedule_and_locally_observed_evidence',
     purpose: 'experimental_statistical_evaluation_only' });
@@ -280,8 +280,22 @@ export function evaluateNativeForecasts(directories) {
     }
     groups[timing] = byStatus;
   }
+  const descriptive = rows.filter(row => row.qualification === 'schedule_only' &&
+    row.forecast.evidencePolicy?.id === 'evening-research:v1');
+  const byEvidenceStatus = {};
+  for (const status of new Set(descriptive.map(row => row.result.status))) {
+    const group = descriptive.filter(row => row.result.status === status);
+    byEvidenceStatus[status] = { observations: group.length,
+      distinctGames: new Set(group.map(row => row.forecast.target.matchId)).size,
+      markets: Object.fromEntries(markets.map(market => [market, evaluateMarket(group, market, status === 'played')])) };
+  }
+  const scheduleOnlyDescriptive = {
+    interpretation: 'timing_unverified_descriptive_only',
+    distinctGames: new Set(descriptive.map(row => row.forecast.target.matchId)).size,
+    byEvidenceStatus
+  };
   return { contract, kind: 'evaluation', datasetKind, distinctGames: new Set(rows.map(row => row.forecast.target.matchId)).size,
-    subjects: rows.length, interpretation: 'experimental_out_of_sample_statistics_only', groups };
+    subjects: rows.length, interpretation: 'experimental_out_of_sample_statistics_only', groups, scheduleOnlyDescriptive };
 }
 
 function evaluateMarket(group, market, scored) {

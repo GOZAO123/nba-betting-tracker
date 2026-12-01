@@ -5,6 +5,13 @@ import { bigBallsIdentity } from './bigballs-history.mjs';
 export const origin = 'https://api.bigballsdata.com';
 export const maxAge = 5 * 60000;
 export const buffer = 10 * 60000;
+const hour = 3600000;
+const strictPolicy = Object.freeze({ id: 'strict-pregame:v1',
+  fixtureMaxAgeMs: maxAge, membershipMaxAgeMs: maxAge, preservationBufferMs: buffer,
+  forecastHorizonMs: null, membership: 'game_lineup' });
+const eveningPolicy = Object.freeze({ id: 'evening-research:v1',
+  fixtureMaxAgeMs: 6 * hour, membershipMaxAgeMs: 24 * hour, preservationBufferMs: buffer,
+  forecastHorizonMs: 12 * hour, membership: 'current_profile' });
 export const sides = ['home', 'away'];
 export const count = value => Number.isSafeInteger(value) && value >= 0;
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -101,27 +108,77 @@ export function subjectRows(payload, target) {
   return sides.flatMap(side => data[side].filter(row => row.player_id === target.playerId).map(row => ({ side, row })));
 }
 
+export function eveningFreshness(artifact, time, maxAgeMs) {
+  const { receipt } = artifact;
+  const { cached, ageMs } = receipt.cache;
+  const retrievedAt = utc(receipt.retrievedAtUtc);
+  check((cached === null || typeof cached === 'boolean') && (ageMs === null || count(ageMs)) &&
+    (cached !== true || ageMs !== null) && (cached !== false || ageMs === null || ageMs === 0),
+  'Unsupported or conflicting evening cache metadata');
+  const effective = receipt.providerReportedAsOf;
+  const effectiveAt = effective === null ? null : utc(effective);
+  check(effectiveAt === null || utc(effective, true) <= receipt.observedAt, 'Effective time follows retrieval');
+  const deadline = Math.min(retrievedAt + maxAgeMs, retrievedAt - (ageMs ?? 0) + maxAgeMs,
+    effectiveAt === null ? Infinity : effectiveAt + maxAgeMs);
+  check(time >= receipt.observedAt && time < deadline, 'Evening evidence is stale');
+  return { deadline, effectiveAt,
+    upstreamFreshness: effectiveAt === null ? 'unknown' : 'provider_reported_effective_time',
+    cacheState: cached === true ? 'cached' : cached === false ? 'reported_not_cached' :
+      ageMs > 0 ? 'cache_age_reported' : 'unknown' };
+}
+
+export function verifyCurrentProfile(artifact, target) {
+  const player = artifact.payload.data;
+  // The profile route has an open schema. Authorize only an explicit current-team UUID.
+  check(player && typeof player === 'object' && !Array.isArray(player) &&
+    player.id === target.playerId && player.sport === 'basketball' && player.current_team_id === target.teamId &&
+    [player.team_id, player.team?.id, player.current_team?.id].every(id => id == null || id === target.teamId) &&
+    [player.player_id].every(id => id == null || id === target.playerId),
+  'Player profile current membership is unsupported or conflicts with the target');
+}
+
+function requireLineup(artifact, target) {
+  const rows = subjectRows(artifact.payload, target);
+  check(rows.length === 1 && rows[0].side === target.side &&
+    (rows[0].row.team_id == null || rows[0].row.team_id === target.teamId),
+  'Missing, conflicting or ambiguous game-specific membership');
+}
 export function targetEvidence(request, now, cutoff) {
+  const requestedPolicy = request.evidencePolicy === undefined ? strictPolicy.id : request.evidencePolicy;
+  check(requestedPolicy === strictPolicy.id || requestedPolicy === eveningPolicy.id, 'Unknown forecast evidence policy');
+  const evening = requestedPolicy === eveningPolicy.id;
+  const policy = evening ? eveningPolicy : strictPolicy;
+  check(evening || request.supportingLineup === undefined, 'Supporting lineup is only available in evening mode');
   const target = request.target;
   const { playerId, homeTeamId, awayTeamId, teamId, matchId, scheduledStartAt } = target;
   const namespaced = { player: bigBallsIdentity('player', playerId), match: bigBallsIdentity('match', matchId),
     homeTeam: bigBallsIdentity('team', homeTeamId), awayTeam: bigBallsIdentity('team', awayTeamId) };
   check(homeTeamId !== awayTeamId && [homeTeamId, awayTeamId].includes(teamId) && count(scheduledStartAt) &&
-    scheduledStartAt > now + buffer, 'Invalid target identity or schedule buffer');
+    scheduledStartAt > now + policy.preservationBufferMs, 'Invalid target identity or schedule buffer');
+  check(!evening || scheduledStartAt - now <= policy.forecastHorizonMs, 'Evening forecast horizon exceeds 12 hours');
   const scope = { playerId, homeTeamId, awayTeamId, teamId, matchId, scheduledStartAt,
     side: teamId === homeTeamId ? 'home' : 'away', gameDate: target.gameDate,
     seasonStartingYear: target.seasonStartingYear, phase: 'regular', actualTipOffUtc: null, namespaced };
   const event = readArtifact(request.fixture, fixturePath(scope, true), now, request.datasetKind);
-  const membership = readArtifact(request.membership, '/v1/nba/games/' + matchId + '/lineups', now, request.datasetKind);
-  const freshnessDeadlines = [event, membership].map(artifact => {
+  const membershipPath = evening ? '/v1/players/' + playerId + '/profile' : '/v1/nba/games/' + matchId + '/lineups';
+  const membership = readArtifact(request.membership, membershipPath, now, request.datasetKind);
+  const sources = [event, membership];
+  if (evening && request.supportingLineup !== undefined) {
+    sources.push(readArtifact(request.supportingLineup, '/v1/nba/games/' + matchId + '/lineups',
+      now, request.datasetKind));
+  }
+  const freshness = sources.map((artifact, index) => {
     check(artifact.receipt.observedAt < cutoff, 'Target evidence must precede the cutoff');
-    return recent(artifact, now);
+    if (!evening) return { deadline: recent(artifact, now) };
+    return eveningFreshness(artifact, now, index === 1 ? policy.membershipMaxAgeMs : policy.fixtureMaxAgeMs);
   });
   const schedule = fixture(event, scope, true);
-  const rows = subjectRows(membership.payload, scope);
-  check(rows.length === 1 && rows[0].side === scope.side &&
-    (rows[0].row.team_id == null || rows[0].row.team_id === teamId),
-  'Missing, conflicting or ambiguous game-specific membership');
-  return { target: { ...scope, ...schedule }, receipts: [event.receipt, membership.receipt],
-    deadline: Math.min(scheduledStartAt - buffer, ...freshnessDeadlines) };
+  if (evening) {
+    verifyCurrentProfile(membership, scope);
+    if (sources.length === 3) requireLineup(sources[2], scope);
+  } else requireLineup(membership, scope);
+  return { target: { ...scope, ...schedule }, policy,
+    receipts: sources.map((artifact, index) => evening
+      ? { ...artifact.receipt, freshness: freshness[index] } : artifact.receipt),
+    deadline: Math.min(scheduledStartAt - policy.preservationBufferMs, ...freshness.map(item => item.deadline)) };
 }

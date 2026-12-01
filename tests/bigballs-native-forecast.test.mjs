@@ -13,8 +13,8 @@ const capture = '2026-11-01T10:00:00.000Z';
 const day = n => '2026-10-' + String(n).padStart(2, '0');
 const markets = ['PTS', 'REB', 'AST', '3PT', 'PR', 'PA', 'RA', 'PRA'];
 
-function fixture(t) {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-01T14:00:00Z') });
+function fixture(t, reuseClock = false) {
+  if (!reuseClock) t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-01T14:00:00Z') });
   const root = mkdtempSync(join(tmpdir(), 'bigballs-research-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const rawEvidence = Object.fromEntries(['lookupStem', 'logStem', 'matchStem', 'firstBoxStem', 'batchDirectory']
@@ -63,19 +63,22 @@ import { contract as forecastContract, freezeNativeForecast, recordNativeTiming,
   evaluateNativeForecasts } from '../tools/bigballs-native-forecast.mjs';
 import { fixturePath } from '../tools/bigballs-native-evidence.mjs';
 
-function pilot(t, datasetKind = 'synthetic') {
-  const { request } = fixture(t);
+function pilot(t, datasetKind = 'synthetic', options = {}) {
+  const { request } = fixture(t, options.reuseClock);
+  if (options.now !== undefined) t.mock.timers.setTime(options.now);
   const root = mkdtempSync(join(tmpdir(), 'native-forecast-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const directory = join(root, 'forecast');
   mkdirSync(directory);
   const now = Date.now();
   const target = { matchId: id(900), playerId: player, teamId: team, homeTeamId: team, awayTeamId: away,
-    scheduledStartAt: now + 30 * 60000, seasonStartingYear: 2026, gameDate: '2026-12-01' };
+    scheduledStartAt: options.scheduledStartAt ?? now + 30 * 60000, seasonStartingYear: 2026, gameDate: '2026-12-01' };
   const game = { id: target.matchId, match_id: target.matchId, home: { id: team }, away: { id: away },
     season: 2026, season_type: 'Regular Season', game_date: target.gameDate, status: 'scheduled', sport: 'basketball',
     league: 'NBA', time_precision: 'timestamp', kickoff_utc: new Date(target.scheduledStartAt).toISOString() };
   const membership = { data: { home: [{ player_id: player }], away: [] }, meta: { cached: false } };
+  const profile = { data: { id: player, sport: 'basketball', current_team_id: team },
+    meta: { cached: true, cache_age_ms: 120000 } };
   const box = { data: { home: [{ player_id: player, minutes: 31, seconds_played: 1840,
     points: 15, rebounds: 0, assists: 3, three_pointers_made: 1 }], away: [] },
   meta: { players_returned: 1, players_unassigned: 0, box_available: true, box_rows_revised: 0 } };
@@ -94,6 +97,7 @@ function pilot(t, datasetKind = 'synthetic') {
   function saveMembership(time = now - 1000) {
     return artifact('lineup', '/v1/nba/games/' + target.matchId + '/lineups', membership, time);
   }
+  const saveProfile = time => artifact('profile', '/v1/players/' + player + '/profile', profile, time);
   const { batchDirectory, ...historyStems } = request.rawEvidence;
   const historyAcquisition = [...Object.values(historyStems), ...readdirSync(batchDirectory)
     .filter(name => name.endsWith('.json')).map(name => join(batchDirectory, name.slice(0, -5)))].map((stem, index) => {
@@ -119,7 +123,7 @@ function pilot(t, datasetKind = 'synthetic') {
   function finalBox(name = 'box') {
     return artifact(name, '/v1/nba/games/' + target.matchId + '/box', box, Date.now());
   }
-  return { directory, input, target, now, lifecycle, membership, saveMembership, box, finalBox, reviewedTiming };
+  return { directory, input, target, now, lifecycle, membership, saveMembership, profile, saveProfile, box, finalBox, reviewedTiming };
 }
 
 test('freezes eight models and baselines, reconciles and scores a qualified synthetic result once', t => {
@@ -340,3 +344,118 @@ for (const actualFirst of [true, false]) {
     assert.equal(evaluateNativeForecasts([p.directory]).groups.quarantined.pending_result.scored, false);
   });
 }
+
+function eveningPilot(t) {
+  const evening = Date.parse('2026-12-01T22:00:00Z');
+  const p = pilot(t, 'synthetic', { now: evening, scheduledStartAt: Date.parse('2026-12-02T03:00:00Z') });
+  p.input.evidencePolicy = 'evening-research:v1';
+  p.input.fixture = p.lifecycle('evening-fixture', {}, evening - 2 * 3600000, true);
+  p.input.membership = p.saveProfile(evening - 8 * 3600000);
+  return p;
+}
+
+test('evening profile-only forecast at 22:00 Lisbon for 03:00 reconciles at 09:00 without overnight evidence', t => {
+  const p = eveningPilot(t);
+  const seal = freezeNativeForecast(p.input, p.directory);
+  const snapshot = seal.forecast.value;
+  assert.equal(new Date(seal.seal.value.preservedAt).toISOString(), '2026-12-01T22:00:00.000Z');
+  assert.equal(snapshot.participationCondition, 'conditional_on_playing');
+  assert.deepEqual(snapshot.evidencePolicy, { id: 'evening-research:v1', fixtureMaxAgeMs: 6 * 3600000,
+    membershipMaxAgeMs: 24 * 3600000, preservationBufferMs: 600000,
+    forecastHorizonMs: 12 * 3600000, membership: 'current_profile' });
+  assert.equal(snapshot.receipts[0].freshness.upstreamFreshness, 'unknown');
+  assert.equal(snapshot.receipts[1].freshness.cacheState, 'cached');
+  assert.equal(snapshot.target.actualTipOffUtc, null);
+  const strict = pilot(t, 'synthetic', { reuseClock: true });
+  const strictForecast = freezeNativeForecast(strict.input, strict.directory).forecast.value;
+  assert.deepEqual(snapshot.projection, strictForecast.projection);
+  assert.deepEqual(snapshot.baselines, strictForecast.baselines);
+  assert.deepEqual(snapshot.syntheticProbabilities, strictForecast.syntheticProbabilities);
+  assert.throws(() => freezeNativeForecast(p.input, p.directory), /existing frozen forecast/);
+  t.mock.timers.setTime(Date.parse('2026-12-02T09:00:00Z'));
+  const lifecycle = p.lifecycle('morning-final', { status: 'finished' });
+  const result = reconcileNativeResult({ datasetKind: 'synthetic', lifecycle, box: p.finalBox() }, p.directory);
+  assert.equal(result.value.status, 'played');
+  const evaluation = evaluateNativeForecasts([p.directory]);
+  assert.equal(evaluation.groups.schedule_only.played.scored, false);
+  assert.equal(evaluation.scheduleOnlyDescriptive.interpretation, 'timing_unverified_descriptive_only');
+  assert.equal(evaluation.scheduleOnlyDescriptive.distinctGames, 1);
+  const { markets: scored } = evaluation.scheduleOnlyDescriptive.byEvidenceStatus.played;
+  assert.equal(Object.keys(scored).length, 8);
+  assert.equal(scored.PTS.point.models.M3.pairedCount, 1);
+  assert.equal(scored.PTS.probability.integer.models.P0.pairedEvaluationCount, 1);
+  assert.deepEqual(evaluation.groups.provider_nonstarted_after_preservation, {});
+  assert.deepEqual(evaluation.groups.independent_pre_tipoff, {});
+  t.diagnostic('Lisbon 22:00 seal → 03:00 scheduled → 09:00 reconciliation → 1 timing-unverified game, 0 qualified games.');
+  t.mock.timers.tick(1000);
+  p.box.data.home[0] = { player_id: player, did_not_play: true };
+  reconcileNativeResult({ datasetKind: 'synthetic', lifecycle, box: p.finalBox('dnp') }, p.directory);
+  assert.equal(evaluateNativeForecasts([p.directory]).scheduleOnlyDescriptive.byEvidenceStatus.explicit_dnp
+    .markets.PTS.point.models.M3.pairedCount, 0);
+});
+
+test('enforces evening horizon and both clocks, and rejects unsupported or contradictory membership', t => {
+  const p = eveningPilot(t);
+  const run = () => freezeNativeForecast(p.input, p.directory);
+  p.input.evidencePolicy = 'unknown';
+  assert.throws(run, /Unknown forecast evidence policy/);
+  p.input.evidencePolicy = 'evening-research:v1';
+  p.input.target.scheduledStartAt = p.now + 12 * 3600000 + 1;
+  assert.throws(run, /horizon/);
+  p.input.target.scheduledStartAt = Date.parse('2026-12-02T03:00:00Z');
+  const initial = p.input.fixture;
+  p.input.fixture = p.lifecycle('six-hours', {}, p.now - 6 * 3600000, true);
+  assert.throws(run, /Evening evidence is stale/);
+  p.input.fixture = initial;
+  p.input.membership = p.saveProfile(p.now - 24 * 3600000);
+  assert.throws(run, /Evening evidence is stale/);
+  p.profile.meta.as_of = new Date(p.now - 25 * 3600000).toISOString();
+  p.input.membership = p.saveProfile(p.now - 1000);
+  assert.throws(run, /Evening evidence is stale/);
+  p.profile.meta.as_of = new Date(p.now - 60 * 60000).toISOString();
+  p.profile.meta.cache_age_ms = 24 * 3600000;
+  p.input.membership = p.saveProfile(p.now - 1000);
+  assert.throws(run, /Evening evidence is stale/);
+  p.profile.meta.cache_age_ms = 120000;
+  p.profile.data.current_team_id = away;
+  p.input.membership = p.saveProfile(p.now - 1000);
+  assert.throws(run, /membership is unsupported or conflicts/);
+  delete p.profile.data.current_team_id;
+  p.profile.data.team_id = team;
+  p.input.membership = p.saveProfile(p.now - 1000);
+  assert.throws(run, /membership is unsupported or conflicts/);
+  p.profile.data.current_team_id = team;
+  p.profile.data.team = { id: away };
+  p.input.membership = p.saveProfile(p.now - 1000);
+  assert.throws(run, /membership is unsupported or conflicts/);
+  delete p.profile.data.team;
+  p.input.membership = p.saveProfile(p.now - 1000);
+  p.membership.data.away.push({ player_id: player });
+  p.input.supportingLineup = p.saveMembership();
+  assert.throws(run, /ambiguous game-specific membership/);
+  delete p.input.supportingLineup;
+  assert.equal(run().forecast.value.receipts[1].freshness.upstreamFreshness, 'provider_reported_effective_time');
+});
+
+test('quarantines evening forecasts on schedule changes or contrary timing claims', t => {
+  const p = eveningPilot(t);
+  freezeNativeForecast(p.input, p.directory);
+  t.mock.timers.setTime(p.now + 3000);
+  const lifecycle = p.lifecycle('post-seal');
+  const review = p.reviewedTiming(lifecycle, { kind: 'provider_nonstarted', effectiveAt: Date.now() });
+  assert.equal(recordNativeTiming({ datasetKind: 'synthetic', lifecycle, review },
+    p.directory, review.reviewSha256).value.category, 'provider_nonstarted_after_preservation');
+  t.mock.timers.setTime(Date.parse('2026-12-02T09:00:00Z'));
+  const morning = p.lifecycle('morning-final', { status: 'finished' });
+  const contradiction = p.reviewedTiming(morning, { kind: 'independent_actual_tipoff', actualTipOffAt: p.now + 1000 });
+  assert.equal(recordNativeTiming({ datasetKind: 'synthetic', lifecycle: morning, review: contradiction },
+    p.directory, contradiction.reviewSha256).value.category, 'quarantined');
+  assert.equal(reconcileNativeResult({ datasetKind: 'synthetic', lifecycle: p.lifecycle('postponed', { status: 'postponed' }) },
+    p.directory).value.status, 'schedule_conflict');
+  assert.equal(reconcileNativeResult({ datasetKind: 'synthetic', lifecycle: p.lifecycle('rescheduled', {
+    kickoff_utc: '2026-12-02T04:00:00Z'
+  }) }, p.directory).value.status, 'schedule_conflict');
+  const evaluation = evaluateNativeForecasts([p.directory]);
+  assert.equal(evaluation.scheduleOnlyDescriptive.distinctGames, 0);
+  assert.equal(evaluation.groups.quarantined.schedule_conflict.scored, false);
+});
