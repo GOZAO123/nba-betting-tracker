@@ -9,7 +9,7 @@ const players = [
   { id: 'demo-cove', label: 'Casey Cove · synthetic', games: 4 }
 ];
 
-export function createSyntheticResearchDemo() {
+export function createSyntheticResearchDemo({ workflow = false } = {}) {
   const historyByAthlete = Object.fromEntries(players.map(({ id, games }) => [id, Array.from({ length: games }, (_, i) => {
     const eventId = id + '-game-' + (i + 1);
     const start = reportCutoff - (games - i) * day;
@@ -35,8 +35,11 @@ export function createSyntheticResearchDemo() {
   };
   const report = rankResearchCandidates({
     schemaVersion: 1, reportCutoff, datasetKind: 'synthetic', historyByAthlete,
-    candidates: [candidate(0, 'PTS', 17), candidate(0, 'PRA', 24.5), candidate(0, 'AST', null),
-      candidate(1, 'REB', 4.5), candidate(2, '3PT', 1.5)]
+    candidates: workflow
+      ? Object.entries({ PTS: 17.5, REB: 4.5, AST: 2.5, '3PT': 1.5, PR: 22.5, PA: 20.5, RA: 7.5, PRA: 25.5 })
+        .map(([market, line]) => candidate(0, market, line))
+      : [candidate(0, 'PTS', 17), candidate(0, 'PRA', 24.5), candidate(0, 'AST', null),
+        candidate(1, 'REB', 4.5), candidate(2, '3PT', 1.5)]
   });
   const labels = new Map(players.map(({ id, label }) => [id, label]));
   for (const group of report.groups) for (const row of group.observations) {

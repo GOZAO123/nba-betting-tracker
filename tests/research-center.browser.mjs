@@ -14,12 +14,14 @@ const chromeBin = process.env.CHROME_BIN || 'C:/Program Files/Google/Chrome/Appl
 const scratch = await mkdtemp(join(tmpdir(), 'nba-research-center-browser-'));
 await mkdir(output, { recursive: true });
 const prefix = '/preview/nba-betting-tracker/';
+let blockWorkflow = false;
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   const name = path.startsWith(prefix) ? path.slice(prefix.length) || 'index.html' : '';
   if (!/^[\w.-]+$/.test(name) || name.startsWith('.')) { res.writeHead(404).end(); return; }
+  if (blockWorkflow && name === 'research-workflow.mjs') { res.writeHead(503).end(); return; }
   try {
-    const data = await readFile(join(root, name));
+    const data = (await readFile(join(root, name), 'utf8')).replace(/\r\n/g, '\n');
     const type = name.endsWith('.mjs') || name.endsWith('.js') ? 'text/javascript'
       : name.endsWith('.html') ? 'text/html; charset=utf-8' : name.endsWith('.svg') ? 'image/svg+xml' : 'application/json';
     res.writeHead(200, { 'Content-Type': type }).end(data);
@@ -43,6 +45,7 @@ const stubs = {
   'firebase-functions.js': 'export const getFunctions=()=>({}),httpsCallable=()=>()=>{fixtureFirestoreCalls++;};'
 };
 const chrome = spawn(chromeBin, ['--headless=new', '--disable-background-networking', '--no-first-run',
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
   '--disable-component-update', '--disable-sync', '--remote-debugging-port=0', '--user-data-dir=' + scratch, 'about:blank'],
 { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
 let webSocket;
@@ -144,6 +147,7 @@ try {
     fixtureFirestoreCalls===1`);
   assert.equal(await js(`document.querySelector('[aria-selected=true]').dataset.tab`), 'scanner');
   assert.equal(await js(`document.getElementById('researchTab').hidden`), true);
+  assert.equal(await js(`document.getElementById('researchWorkflow').hidden`), true);
   await js("document.getElementById('tab-scanner').focus()");
   await call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
@@ -245,7 +249,67 @@ try {
   assert.equal(external.length, externalBefore);
   assert.equal(await js('fixtureFirestoreCalls'), operationsBefore);
   assert.deepEqual(pageErrors, []);
-  console.log('Chromium passed desktop, mobile, zoom, navigation, import, rendering, filters, and side-effect checks.');
+
+  await dimensions(1080, 1300, false);
+  await call('Page.navigate', { url: origin + prefix + '?researchPrototype=1' });
+  await wait(`document.readyState === 'complete' && document.getElementById('refreshGames').disabled === false &&
+    document.querySelector('[data-rw=analyze]').disabled === false && fixtureFirestoreCalls === 1`);
+  // The app registers only on HTTPS. Loopback is secure for workers in this test.
+  await js("navigator.serviceWorker.register('./sw.js').then(() => true)");
+  await wait('Boolean(navigator.serviceWorker.controller)');
+  await click('[data-tab=research]');
+  const workflowExternal = external.length;
+  await click('[data-rw=review]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('No completed observations')");
+  await call('Network.enable');
+  await call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+  assert.equal(await js(`(() => {
+    document.querySelector('[data-rw=analyze]').click();
+    return document.getElementById('researchWorkflow').getAttribute('aria-busy');
+  })()`), 'true');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('Synthetic analysis complete')");
+  assert.equal(await js("document.querySelectorAll('#researchWorkflow .rc-card').length"), 8);
+  await click('#researchWorkflow details summary');
+  assert.ok(await fit());
+  assert.match(await js("document.querySelector('#researchWorkflow .rc-card').textContent"), /Over model disagreement \d+\.\d pp/);
+  await screenshot('research-workflow-desktop.png');
+  await click('[data-rw=review]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('Errors are descriptive')");
+  const workflowSummary = () => js("document.querySelector('[data-rw=summary]').textContent");
+  assert.match(await workflowSummary(), /Completed fixtures: 1 · Resolved player observations: 1 · Unresolved participation: 0 · Scored observations: 1 · Timing-qualified: 0/);
+  await dimensions(390, 1050, true);
+  await wait('innerWidth === 390');
+  await click('#researchWorkflow details summary');
+  await js("document.getElementById('researchWorkflow').scrollIntoView()");
+  await screenshot('research-workflow-android-390.png');
+  await dimensions(320, 1050, true);
+  await wait('innerWidth === 320');
+  assert.ok(await fit());
+  for (const scenario of ['dnp', 'unresolved']) {
+    await js(`(() => {
+      const field = document.querySelector('[data-rw=scenario]');
+      field.value = ${JSON.stringify(scenario)};
+      field.dispatchEvent(new Event('change'));
+    })()`);
+    await wait("document.querySelector('[data-rw=status]').textContent.includes('unscored')");
+    const summary = await workflowSummary();
+    assert.ok(summary.includes('Completed fixtures: 1'));
+    assert.ok(summary.includes('Resolved player observations: ' + Number(scenario === 'dnp')));
+    assert.ok(summary.includes('Unresolved participation: ' + Number(scenario === 'unresolved')));
+    assert.ok(summary.includes('Scored observations: 0'));
+    assert.equal(await js("document.querySelectorAll('#researchWorkflow .rc-card').length"), 0);
+  }
+  assert.equal(external.length, workflowExternal);
+  assert.equal(await js('fixtureFirestoreCalls'), 1);
+  await call('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await call('Network.setBypassServiceWorker', { bypass: true });
+  blockWorkflow = true;
+  await call('Page.navigate', { url: origin + prefix + '?researchPrototype=1&moduleFailure=1' });
+  await wait("document.querySelector('[data-rw=status]').hasAttribute('data-error')");
+  assert.equal(await js("document.querySelector('[data-rw=analyze]').disabled"), true);
+  assert.equal(await js("document.getElementById('researchTab').dataset.researchState"), 'ready');
+  assert.deepEqual(pageErrors, []);
+  console.log('Chromium passed startup, desktop/mobile navigation and zoom, report import, and the offline workflow including empty, success, DNP, unresolved and module error states.');
   console.log('Screenshots: ' + output);
 } finally {
   webSocket?.close();

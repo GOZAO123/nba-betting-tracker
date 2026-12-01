@@ -208,11 +208,11 @@ test('service worker allowlist covers every same-origin static or lazy Research 
     const imports = [...read(path).matchAll(/(?:from\s+|import\()['"]\.\/([^'"]+\.mjs)['"]/g)];
     for (const match of imports) walk(match[1]);
   };
-  walk('research-center.mjs');
+  walk('index.html');
   assert.match(worker, /url\.origin !== APP_SCOPE\.origin/);
   const manifest = Object.fromEntries([...worker.matchAll(/'([^']+)': '([a-f0-9]{64})'/g)]
     .map(([, path, digest]) => [path, digest]));
-  assert.deepEqual(Object.keys(manifest).sort(), ['index.html', 'manifest.webmanifest', 'icon.svg', ...visited].sort());
+  assert.deepEqual(Object.keys(manifest).sort(), ['manifest.webmanifest', 'icon.svg', ...visited].sort());
   for (const [path, digest] of Object.entries(manifest)) {
     assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g, '\n')).digest('hex'), digest, path);
   }

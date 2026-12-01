@@ -411,6 +411,10 @@ main{width:100%;min-width:0}
 .rc-detail h5,.rc-model h5{margin:0;font-size:.9rem}.rc-detail ul{padding-inline-start:20px}
 .rc-detail-terms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
 .rc-detail-terms>div{min-width:0}.rc-model p{margin:4px 0;font-size:.82rem}
+.rw-preview{margin:14px 0;padding:14px;border:1px solid #3b536d;border-radius:11px;background:#132238}
+.rw-preview h3{margin:0}.rw-preview p{margin:5px 0 10px}.rw-preview .rc-status{margin:10px 0}
+.rw-markets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;align-items:start}
+.rw-markets .rc-card{margin:0}.rw-markets .rc-card p{margin:4px 0}
 @media(max-width:375px){.rc-actions button{width:100%}.rc-card{padding:9px}}
 </style></head><body><main><div class="bar"><div><h1>🏀 NBA Betting Tracker</h1><p>One player, one check — synced across devices</p></div><div class="header-actions"><button id="layoutModeToggle" type="button" class="mini" aria-label="Switch between wide and mobile layouts">📱 Mobile view</button><button id="updateAppButton" type="button" class="mini" title="Load the newest app version from GitHub Pages">↻ Update app</button><button id="signout" hidden>Sign out</button></div></div><section class="panel" id="login"><h2>Sign in</h2><p>Use the same Google account on Android and PC to see the same checklist.</p><button class="primary" id="signin">Continue with Google</button><p class="muted" id="loginmsg"></p></section><div id="app"><nav class="tabs" role="tablist" aria-label="App sections"><button type="button" id="tab-scanner" role="tab" data-tab="scanner" aria-controls="scannerTab" aria-selected="true" tabindex="0">🤖 AI Scanner</button><button type="button" id="tab-games" role="tab" data-tab="games" aria-controls="gamesTab" aria-selected="false" tabindex="-1">🏀 NBA Games</button><button type="button" id="tab-analyzer" role="tab" data-tab="analyzer" aria-controls="analyzerTab" aria-selected="false" tabindex="-1">📊 Props Analyzer</button><button type="button" id="tab-checklist" role="tab" data-tab="checklist" aria-controls="checklistTab" aria-selected="false" tabindex="-1">✅ Checklist</button><button type="button" id="tab-research" role="tab" data-tab="research" aria-controls="researchTab" aria-selected="false" tabindex="-1">Research Center</button></nav><section id="scannerTab" role="tabpanel" aria-labelledby="tab-scanner" class="panel scanner-panel">
  <header class="scanner-hero"><div><span class="scanner-eyebrow">NBA ANALYTICS · BETANO PT</span><h2>🤖 AI Scanner</h2><p class="muted">Your workspace for NBA player-prop research.</p></div><span class="scanner-badge">● Manual mode</span></header>
@@ -589,6 +593,21 @@ main{width:100%;min-width:0}
   <span class="rc-status-badge">Experimental · unvalidated</span>
  </header>
  <p class="rc-no-picks">No qualifying betting picks. Validated betting recommendations: <strong>0</strong>.</p>
+ <section id="researchWorkflow" class="rw-preview" aria-labelledby="research-workflow-title" hidden>
+  <h3 id="research-workflow-title">Synthetic research preview</h3>
+  <p class="muted">Local statistical models with fictional players, fixtures, and lines. No AI service or bookmaker feed is connected.</p>
+  <div class="rc-actions">
+   <button type="button" class="primary" data-rw="analyze" disabled>Run AI Analysis</button>
+   <button type="button" data-rw="review" disabled>Review Completed Games</button>
+  </div>
+  <p class="rc-status muted" data-rw="status" role="status">Loading synthetic workflow…</p>
+  <label data-rw="scenario-control" hidden>Synthetic result <select data-rw="scenario">
+   <option value="played">Played</option><option value="dnp">Did not play</option>
+   <option value="unresolved">Unresolved participation</option>
+  </select></label>
+  <p data-rw="summary"></p>
+  <div class="rw-markets" data-rw="results"></div>
+ </section>
  <div class="rc-actions">
   <button type="button" class="primary" data-rc="import" disabled>Import research report</button>
   <button type="button" data-rc="demo" disabled>Load synthetic demonstration</button>
@@ -6533,5 +6552,14 @@ try{
  status.textContent='Research Center could not load completely. Your existing application features remain available. Try Update app again when your connection is stable.';
 }finally{
  clearTimeout(timer);
+}
+if(new URLSearchParams(location.search).get('researchPrototype')==='1'){
+ const workflow=document.getElementById('researchWorkflow');
+ workflow.hidden=false;
+ import('./research-workflow.mjs').then(({mountResearchWorkflow})=>mountResearchWorkflow(workflow)).catch(()=>{
+  const workflowStatus=workflow.querySelector('[data-rw=status]');
+  workflowStatus.setAttribute('data-error','');
+  workflowStatus.textContent='The synthetic workflow could not load. Reload this preview to try again.';
+ });
 }
 </script></body></html>
