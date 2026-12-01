@@ -6,6 +6,8 @@ export const origin = 'https://api.bigballsdata.com';
 export const maxAge = 5 * 60000;
 export const buffer = 10 * 60000;
 const hour = 3600000;
+const profilePath = /^\/v1\/players\/[^/]+\/profile$/;
+const profileClockSkewToleranceNs = 2_000_000_000n;
 const strictPolicy = Object.freeze({ id: 'strict-pregame:v1',
   fixtureMaxAgeMs: maxAge, membershipMaxAgeMs: maxAge, preservationBufferMs: buffer,
   forecastHorizonMs: null, membership: 'game_lineup' });
@@ -28,6 +30,12 @@ export function utc(value, roundUp = false) {
   const ms = Date.parse(value);
   check(match && Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === match[1], 'Invalid UTC timestamp');
   return ms + (roundUp && /[1-9]/.test((match[2] ?? '').slice(3)) ? 1 : 0);
+}
+
+function utcNanoseconds(value) {
+  const milliseconds = utc(value);
+  const fraction = (value.split('.')[1]?.slice(0, -1) ?? '').padEnd(9, '0');
+  return BigInt(milliseconds) * 1_000_000n + BigInt(fraction.slice(3));
 }
 
 export function fixturePath(target, initial = false) {
@@ -64,11 +72,19 @@ export function readArtifact(input, path, now, datasetKind) {
     observedAt <= now, 'Artifact URL, status, fingerprint or observation time mismatch');
   const payload = JSON.parse(bytes.toString('utf8'));
   check(payload && typeof payload === 'object' && !payload.error && payload.data != null, 'Invalid artifact response');
+  let providerReportedAsOf = payload.meta?.data_as_of ?? payload.meta?.as_of ?? null;
+  if (profilePath.test(path)) {
+    const timestamps = [payload.data.as_of, payload.meta?.data_as_of, payload.meta?.as_of]
+      .filter(value => value != null);
+    const instants = timestamps.map(utcNanoseconds);
+    check(instants.every(value => value === instants[0]), 'Conflicting player profile effective timestamps');
+    providerReportedAsOf = timestamps[0] ?? null;
+  }
   return { payload, receipt: { sourceRef: input.sourceRef, requestUrl: meta.requestUrl, httpStatus: 200,
     rawSha256: hash, retrievedAtUtc: meta.retrievedAtUtc, observedAt, datasetKind, acquisitionRef: meta.acquisitionRef,
     providerVersion: meta.providerVersion ?? null,
     cache: { cached: payload.meta?.cached ?? null, ageMs: payload.meta?.cache_age_ms ?? null },
-    providerReportedAsOf: payload.meta?.data_as_of ?? payload.meta?.as_of ?? null } };
+    providerReportedAsOf } };
 }
 
 export function recent(artifact, time) {
@@ -128,23 +144,40 @@ export function eveningFreshness(artifact, time, maxAgeMs) {
   'Unsupported or conflicting evening cache metadata');
   const effective = receipt.providerReportedAsOf;
   const effectiveAt = effective === null ? null : utc(effective);
-  check(effectiveAt === null || utc(effective, true) <= receipt.observedAt, 'Effective time follows retrieval');
+  let providerClockSkewMs;
+  if (effective !== null && receipt.requestUrl?.startsWith(origin) &&
+      profilePath.test(receipt.requestUrl.slice(origin.length))) {
+    const difference = utcNanoseconds(effective) - utcNanoseconds(receipt.retrievedAtUtc);
+    check(difference <= profileClockSkewToleranceNs, 'Player profile effective time exceeds the two-second clock skew tolerance');
+    if (difference > 0n) providerClockSkewMs = Number(difference) / 1_000_000;
+  } else {
+    check(effectiveAt === null || utc(effective, true) <= receipt.observedAt, 'Effective time follows retrieval');
+  }
+  const freshnessAt = effectiveAt === null ? retrievedAt : Math.min(effectiveAt, retrievedAt);
   const deadline = Math.min(retrievedAt + maxAgeMs, retrievedAt - (ageMs ?? 0) + maxAgeMs,
-    effectiveAt === null ? Infinity : effectiveAt + maxAgeMs);
+    freshnessAt + maxAgeMs);
   check(time >= receipt.observedAt && time < deadline, 'Evening evidence is stale');
   return { deadline, effectiveAt,
+    ...(providerClockSkewMs === undefined ? {} : { providerClockSkewMs }),
     upstreamFreshness: effectiveAt === null ? 'unknown' : 'provider_reported_effective_time',
     cacheState: cached === true ? 'cached' : cached === false ? 'reported_not_cached' :
       ageMs > 0 ? 'cache_age_reported' : 'unknown' };
 }
 
 export function verifyCurrentProfile(artifact, target) {
-  const player = artifact.payload.data;
+  const data = artifact.payload.data;
+  const nested = data?.player !== undefined;
+  const player = nested ? data.player : data;
   // The profile route has an open schema. Authorize only an explicit current-team UUID.
   check(player && typeof player === 'object' && !Array.isArray(player) &&
-    player.id === target.playerId && player.sport === 'basketball' && player.current_team_id === target.teamId &&
-    [player.team_id, player.team?.id, player.current_team?.id].every(id => id == null || id === target.teamId) &&
-    [player.player_id].every(id => id == null || id === target.playerId),
+    player.id === target.playerId && player.sport === 'basketball' &&
+    (nested ? player.current_team?.id : player.current_team_id) === target.teamId &&
+    (nested ? [data, player] : [player]).every(record =>
+      [record.id, record.player_id].every(id => id == null || id === target.playerId) &&
+      [record.current_team_id, record.current_team?.id, record.team_id, record.team?.id]
+        .every(id => id == null || id === target.teamId) &&
+      (record.sport == null || record.sport === 'basketball') &&
+      (record.league == null || record.league === 'NBA')),
   'Player profile current membership is unsupported or conflicts with the target');
 }
 

@@ -61,7 +61,7 @@ function fixture(t, reuseClock = false) {
 
 import { contract as forecastContract, freezeNativeForecast, recordNativeTiming, reconcileNativeResult,
   evaluateNativeForecasts } from '../tools/bigballs-native-forecast.mjs';
-import { fixturePath } from '../tools/bigballs-native-evidence.mjs';
+import { fixturePath, readArtifact, recent } from '../tools/bigballs-native-evidence.mjs';
 
 function pilot(t, datasetKind = 'synthetic', options = {}) {
   const { request } = fixture(t, options.reuseClock);
@@ -353,6 +353,91 @@ function eveningPilot(t) {
   p.input.membership = p.saveProfile(evening - 8 * 3600000);
   return p;
 }
+
+function nestedProfilePilot(t) {
+  const p = eveningPilot(t);
+  const profileTime = p.now - 1000;
+  const asOf = new Date(profileTime - 1000).toISOString();
+  p.profile.data = { player: { id: player, sport: 'basketball', league: 'NBA', current_team: { id: team } },
+    as_of: asOf };
+  p.profile.meta = { cached: false, cache_age_ms: 0 };
+  const run = () => {
+    p.input.membership = p.saveProfile(profileTime);
+    return freezeNativeForecast(p.input, p.directory).forecast.value.receipts[1];
+  };
+  return { p, profileTime, asOf, run };
+}
+
+test('accepts nested NBA profile and records the effective timestamp from data.as_of', t => {
+  const { p, asOf, run } = nestedProfilePilot(t);
+  p.profile.meta.as_of = asOf.replace('.000Z', 'Z');
+  const receipt = run();
+  assert.equal(receipt.providerReportedAsOf, asOf);
+  assert.equal(receipt.freshness.effectiveAt, Date.parse(asOf));
+  assert.equal(receipt.freshness.upstreamFreshness, 'provider_reported_effective_time');
+});
+
+test('rejects wrong or conflicting nested profile player, team, sport and league', t => {
+  const { p, run } = nestedProfilePilot(t);
+  const valid = p.profile.data;
+  for (const data of [
+    { ...valid, player: { ...valid.player, id: away } },
+    { ...valid, player: { ...valid.player, current_team: { id: away } } },
+    { ...valid, player_id: away },
+    { ...valid, current_team_id: away },
+    { ...valid, player: { ...valid.player, team_id: away } },
+    { ...valid, sport: 'football' },
+    { ...valid, player: { ...valid.player, league: 'WNBA' } }
+  ]) {
+    p.profile.data = data;
+    assert.throws(run, /membership is unsupported or conflicts/);
+  }
+});
+
+test('rejects inconsistent nested profile effective timestamps', t => {
+  const { p, asOf, run } = nestedProfilePilot(t);
+  p.profile.meta.data_as_of = asOf.replace('.000Z', '.000001Z');
+  assert.throws(run, /Conflicting player profile effective timestamps/);
+  delete p.profile.meta.data_as_of;
+  p.profile.data.as_of = 'invalid';
+  assert.throws(run, /Invalid UTC timestamp/);
+});
+
+for (const skewMs of [72, 2000]) {
+  test('accepts ' + skewMs + ' ms of evening profile skew using local retrieval for freshness', t => {
+    const { p, profileTime, run } = nestedProfilePilot(t);
+    const asOf = new Date(profileTime + skewMs).toISOString();
+    p.profile.data.as_of = asOf;
+    const receipt = run();
+    assert.equal(receipt.providerReportedAsOf, asOf);
+    assert.equal(receipt.retrievedAtUtc, new Date(profileTime).toISOString());
+    assert.equal(receipt.freshness.providerClockSkewMs, skewMs);
+    assert.equal(receipt.freshness.deadline, profileTime + 24 * 3600000);
+  });
+}
+
+test('rejects evening profile skew immediately above the two-second boundary', t => {
+  const { p, profileTime, run } = nestedProfilePilot(t);
+  p.profile.data.as_of = new Date(profileTime + 2000).toISOString().replace('.000Z', '.000000001Z');
+  assert.throws(run, /exceeds the two-second clock skew tolerance/);
+});
+
+test('keeps strict and evening fixture freshness checks independent of profile clock skew', t => {
+  const { p, profileTime, run } = nestedProfilePilot(t);
+  const path = '/v1/players/' + player + '/profile';
+  const asOf = new Date(profileTime + 72).toISOString();
+  p.profile.data.as_of = asOf;
+  const profile = readArtifact(p.saveProfile(profileTime), path, p.now, 'synthetic');
+  assert.throws(() => recent(profile, p.now), /stale or inconsistent/);
+  p.input.fixture = p.lifecycle('future-fixture', { meta: { cached: false, as_of: asOf } }, profileTime, true);
+  assert.throws(run, /Effective time follows retrieval/);
+});
+
+test('rejects stale nested profile evidence even when its receipt is recent', t => {
+  const { p, run } = nestedProfilePilot(t);
+  p.profile.data.as_of = new Date(p.now - 24 * 3600000).toISOString();
+  assert.throws(run, /Evening evidence is stale/);
+});
 
 test('evening selects the exact match from a broad UTC page and reconciles on the same UTC date route', t => {
   const p = eveningPilot(t);
