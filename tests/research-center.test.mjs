@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createSyntheticResearchDemo } from '../research-center-demo.mjs';
 import { rankResearchCandidates } from '../research-candidate-ranking.mjs';
 import {
@@ -23,7 +24,11 @@ test('same app shell retains Scanner default, five linked sections, viewport pre
   }
   assert.match(html, /id="researchTab"[^>]* hidden>/);
   assert.match(html, /No report loaded/);
-  assert.match(html, /type="module" src="\.\/research-center\.mjs"/);
+  assert.match(html, /Loading Research Center/);
+  assert.match(html, /data-rc="import" disabled/);
+  assert.match(html, /data-rc="demo" disabled/);
+  assert.match(html, /import\('\.\/research-center\.mjs'\)/);
+  assert.match(html, /Research Center could not load completely/);
   assert.match(html, /localStorage\.getItem\("nba-layout-mode"\)/);
   assert.match(html, /width=device-width,initial-scale=1,user-scalable=yes/);
   assert.match(html, /minimum-scale=0.25,maximum-scale=5,user-scalable=yes/);
@@ -205,5 +210,11 @@ test('service worker allowlist covers every same-origin static or lazy Research 
   };
   walk('research-center.mjs');
   assert.match(worker, /url\.origin !== APP_SCOPE\.origin/);
-  assert.match(worker, /relativePath === 'manifest.webmanifest'.*RESEARCH_ASSETS\.includes/);
+  const manifest = Object.fromEntries([...worker.matchAll(/'([^']+)': '([a-f0-9]{64})'/g)]
+    .map(([, path, digest]) => [path, digest]));
+  assert.deepEqual(Object.keys(manifest).sort(), ['index.html', 'manifest.webmanifest', 'icon.svg', ...visited].sort());
+  for (const [path, digest] of Object.entries(manifest)) {
+    assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g, '\n')).digest('hex'), digest, path);
+  }
+  assert.match(worker, /Object\.hasOwn\(SHELL_ASSETS, path\)/);
 });

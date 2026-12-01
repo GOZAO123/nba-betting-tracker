@@ -217,8 +217,3 @@ export function mountResearchCenter(root) {
     showStatus('No report loaded. Import a local JSON report or load the synthetic demonstration.');
   });
 }
-
-if (typeof document !== 'undefined') {
-  const root = document.getElementById('researchTab');
-  if (root) mountResearchCenter(root);
-}

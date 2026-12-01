@@ -583,19 +583,19 @@ main{width:100%;min-width:0}
   </details>
  </div></details>
 </section><div id="gamesTab" role="tabpanel" aria-labelledby="tab-games" hidden><section class="panel" aria-label="NBA games dashboard"><div class="dashboard-head"><div><h2 style="margin:0">🏀 Today's NBA Games</h2><p class="muted" style="margin:5px 0 0">NBA schedule date (US Eastern Time) · Times shown on your device</p></div><button id="refreshGames" class="mini" type="button">↻ Refresh</button></div><div class="game-filters" role="group" aria-label="Filter NBA games"><button type="button" class="game-filter" data-game-filter="all" aria-pressed="true">All <span data-game-count="all">0</span></button><button type="button" class="game-filter" data-game-filter="pre" aria-pressed="false">Upcoming <span data-game-count="pre">0</span></button><button type="button" class="game-filter" data-game-filter="in" aria-pressed="false">Live <span data-game-count="in">0</span></button><button type="button" class="game-filter" data-game-filter="post" aria-pressed="false">Final <span data-game-count="post">0</span></button></div><div class="game-search"><input id="gameTeamSearch" type="search" placeholder="Search NBA teams…" aria-label="Search NBA games by team" autocomplete="off"><button id="clearGameSearch" type="button" class="mini" hidden>Clear</button></div><div id="gamesMessage" class="muted" role="status">Loading games…</div><div id="gamesList"></div><p id="gamesFilterEmpty" class="muted" hidden>No games match this filter.</p><p class="muted notice">Game data is provided by a free public ESPN endpoint and may be delayed or temporarily unavailable. Tap a completed game to view individual player box-score statistics. Tap a game to see available game details and player box scores.</p></section></div><section id="analyzerTab" role="tabpanel" aria-labelledby="tab-analyzer" class="panel" hidden><header class="prop-hero"><span class="prop-eyebrow">PLAYER RESEARCH · ESPN DATA</span><h2>📊 Props Analyzer</h2><p class="muted">Explore recent performance, historical hit rates and consistency.</p></header><div class="prop-info-banner"><strong>Historical analysis only</strong><span>Completed NBA games · Hit rates are not predicted probabilities or betting recommendations.</span></div><h3 class="prop-form-title">Build your analysis</h3><div class="prop-controls"><label class="prop-field"><span>Team</span><select id="propTeam" aria-label="Player team"><option value="">Choose team</option></select></label><label class="prop-field"><span>Player</span><select id="propPlayer" aria-label="Player"><option value="">Choose player</option></select></label><label class="prop-field"><span>Market</span><select id="propMarket" aria-label="Prop market"><option value="PTS">Points</option><option value="REB">Rebounds</option><option value="AST">Assists</option><option value="3PT">3-pointers made</option><option value="PRA">Points + Rebounds + Assists (PRA)</option><option value="PR">Points + Rebounds (PR)</option><option value="PA">Points + Assists (PA)</option><option value="RA">Rebounds + Assists (RA)</option></select></label><label class="prop-field"><span>Recent games</span><select id="propWindow" aria-label="Number of games"><option value="5">Last 5</option><option value="10" selected>Last 10</option><option value="20">Last 20</option></select></label><label class="prop-field"><span>Betting line</span><input id="propLine" type="number" step="0.5" min="0" placeholder="Betting line (e.g. 24.5)" aria-label="Betting line"></label></div><div id="propLinkedQuote" class="prop-verified-identity" role="status" hidden></div><div class="prop-actions"><button class="primary" id="analyzeProp" type="button">Analyze player →</button></div><p id="propMessage" class="muted prop-status" role="status">Select a team and player to begin.</p><div id="propResults" class="prop-results"></div></section><div id="checklistTab" role="tabpanel" aria-labelledby="tab-checklist"><header class="checklist-hero"><span class="checklist-eyebrow">DAILY WORKSPACE · CLOUD SYNC</span><h2>✅ Player Checklist</h2><p class="muted">Organise your NBA player research and track today’s checks.</p></header><div class="panel checklist-summary"><div class="stats"><strong><span id="marked">0</span> checked today</strong><span id="count" class="muted"></span><span id="date" class="muted"></span></div><div id="status" class="muted">Connecting…</div></div><section class="panel" id="setup" hidden><h2>Import your saved roster</h2><p class="notice">Your cloud checklist is empty. Import your exported JSON backup to preserve your team assignments and checked players. This will replace the empty cloud list.</p><button class="primary" id="importFirst">Import backup JSON</button></section><div class="panel checklist-filters"><h3>Find players</h3><div class="controls"><input id="search" type="text" placeholder="Search players or teams" aria-label="Search players"><select id="team" aria-label="Filter by team"><option value="">All teams</option></select><select id="filter" aria-label="Filter status"><option value="all">All players</option><option value="open">Not checked</option><option value="done">Checked</option></select></div><div class="row" style="margin-top:12px"><button id="export">Export backup</button><button id="import">Import backup</button><button id="reset">Reset today's checks</button></div></div><details class="panel fold checklist-add" id="addPanel"><summary>＋ Add player ▾</summary><div class="row"><input id="newName" type="text" placeholder="Player name"><select id="newTeam" aria-label="Team"></select><button class="primary" id="add">Add</button></div></details><div class="checklist-list-head"><h3>Team rosters</h3><span class="muted">Tap a team to expand</span></div><div id="list"></div><p class="muted notice">Changes save to your private Firebase account. Keep a separate exported backup. Your original roster is never automatically modified.</p></div>
-<section id="researchTab" class="panel research-center" role="tabpanel" aria-labelledby="tab-research" hidden>
+<section id="researchTab" class="panel research-center" data-research-state="loading" role="tabpanel" aria-labelledby="tab-research" hidden>
  <header class="rc-header">
   <div><h2>AI Research Center</h2><p>Review projections, model probabilities and the evidence behind each observation.</p></div>
   <span class="rc-status-badge">Experimental · unvalidated</span>
  </header>
  <p class="rc-no-picks">No qualifying betting picks. Validated betting recommendations: <strong>0</strong>.</p>
  <div class="rc-actions">
-  <button type="button" class="primary" data-rc="import">Import research report</button>
-  <button type="button" data-rc="demo">Load synthetic demonstration</button>
+  <button type="button" class="primary" data-rc="import" disabled>Import research report</button>
+  <button type="button" data-rc="demo" disabled>Load synthetic demonstration</button>
   <button type="button" data-rc="clear" disabled>Clear loaded report</button>
-  <input type="file" data-rc="file" accept=".json,application/json" aria-label="Local research report JSON file" hidden>
+  <input type="file" data-rc="file" accept=".json,application/json" aria-label="Local research report JSON file" disabled hidden>
  </div>
- <p class="rc-status muted" data-rc="status" role="status">No report loaded. Import a local JSON report or load the synthetic demonstration.</p>
+ <p class="rc-status muted" data-rc="status" role="status">Loading Research Center…</p>
  <div data-rc="report" hidden>
   <div class="rc-overview"><h3 data-rc="source"></h3><p class="muted" data-rc="cutoff"></p></div>
   <dl class="rc-stat-grid" data-rc="summary"></dl>
@@ -5316,6 +5316,40 @@ $('search').oninput=render;$('team').onchange=render;$('filter').onchange=render
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='nba-checklist-backup-'+TODAY()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};
 function openImport(){$('file').click()}$('import').onclick=openImport;$('importFirst').onclick=openImport;
 $('file').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;try{const parsed=normalize(JSON.parse(await f.text()));if(!confirm(`Import ${parsed.players.length} roster entries? This REPLACES your current cloud checklist.`))return;const baselineRevision=data.revision;data=parsed;data.revision=baselineRevision;if(data.date!==TODAY()){data.date=TODAY();data.checked={}}persist({type:'import',baselineRevision,backup:structuredClone(data)});render();alert('Backup import queued. Wait until the status says “Synced” before switching devices.')}catch(err){alert('Could not import: '+err.message)}finally{e.target.value=''}};
+function waitForAppUpdate(registration, serviceWorkers){
+ return new Promise((resolve,reject)=>{
+  const previous=registration.active;
+  let checking=true,worker=null,settled=false;
+  const timer=setTimeout(()=>finish(new Error('Application update timed out.')),20000);
+  function finish(error){
+   if(settled)return;
+   settled=true;
+   clearTimeout(timer);
+   registration.removeEventListener('updatefound',observe);
+   serviceWorkers.removeEventListener('controllerchange',observe);
+   worker?.removeEventListener('statechange',observe);
+   if(error)reject(error);
+   else resolve();
+  }
+  function observe(){
+   if(settled)return;
+   const candidate=registration.installing||registration.waiting||
+    (registration.active!==previous?registration.active:null);
+   if(candidate&&candidate!==worker){
+    worker?.removeEventListener('statechange',observe);
+    worker=candidate;
+    worker.addEventListener('statechange',observe);
+   }
+   if(worker?.state==='redundant')finish(new Error('Application shell installation failed.'));
+   else if(worker?.state==='activated'&&serviceWorkers.controller===worker)finish();
+   else if(!checking&&!worker)finish();
+  }
+  registration.addEventListener('updatefound',observe);
+  serviceWorkers.addEventListener('controllerchange',observe);
+  observe();
+  if(!settled)registration.update().then(()=>{checking=false;observe()},finish);
+ });
+}
 // Manual-only app refresh. Never reload while local checklist changes are pending.
 $('updateAppButton').addEventListener('click',async()=>{
  const button=$('updateAppButton');
@@ -5327,15 +5361,20 @@ $('updateAppButton').addEventListener('click',async()=>{
  try{
   if('serviceWorker' in navigator){
    const registration=await navigator.serviceWorker.getRegistration('./');
-   if(registration)await registration.update();
+   if(registration)await waitForAppUpdate(registration,navigator.serviceWorker);
+  }
+  if(pendingWrites>0||syncError){
+   alert('Your checklist has unsynced changes. Wait for ✓ Synced (or export a backup) before updating the app.');
+   return;
   }
   // Cache-busting is only used on demand; no automatic refresh or polling.
   const next=new URL(window.location.href);
   next.searchParams.set('_app_refresh',String(Date.now()));
   window.location.replace(next.href);
  }catch(error){
+  alert('Could not complete the app update. Your current page remains open. Check your connection and try again.');
+ }finally{
   button.disabled=false;button.textContent='↻ Update app';
-  alert('Could not check for an app update. Check your internet connection and try again.');
  }
 });
 if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
@@ -6475,4 +6514,24 @@ if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWo
   button.addEventListener('click',loadGames);
   loadGames();
 })();
-</script><script type="module" src="./research-center.mjs"></script></body></html>
+</script><script type="module">
+const root=document.getElementById('researchTab');
+const status=root.querySelector('[data-rc="status"]');
+let timer;
+try{
+ const {mountResearchCenter}=await Promise.race([
+  import('./research-center.mjs'),
+  new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Research Center load timed out.')),15000)})
+ ]);
+ mountResearchCenter(root);
+ status.textContent='No report loaded. Import a local JSON report or load the synthetic demonstration.';
+ root.dataset.researchState='ready';
+ for(const key of ['import','demo','file'])root.querySelector('[data-rc="'+key+'"]').disabled=false;
+}catch{
+ root.dataset.researchState='error';
+ status.setAttribute('data-error','');
+ status.textContent='Research Center could not load completely. Your existing application features remain available. Try Update app again when your connection is stable.';
+}finally{
+ clearTimeout(timer);
+}
+</script></body></html>
