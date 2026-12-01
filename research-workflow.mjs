@@ -39,7 +39,16 @@ export function reviewWorkflowForecast(forecast, scenario) {
   };
 }
 
-export function mountResearchWorkflow(root) {
+const mockErrors = {
+  unauthenticated: 'Sign in to the local emulator first.',
+  'permission-denied': 'The local backend requires the verified demo owner.',
+  'resource-exhausted': 'The local mock request or storage allowance is exhausted.',
+  'failed-precondition': 'The mock backend is disabled or the pregame window has closed.',
+  unavailable: 'The local mock backend is unavailable.',
+  'deadline-exceeded': 'The local mock backend timed out.'
+};
+
+export function mountResearchWorkflow(root, { analyzeMock } = {}) {
   const get = name => root.querySelector('[data-rw="' + name + '"]');
   const status = get('status');
   const actionButtons = [get('analyze'), get('review')];
@@ -64,9 +73,11 @@ export function mountResearchWorkflow(root) {
     return node;
   };
   function showForecast() {
-    const { rows } = forecast;
-    summary.textContent = rows[0].playerLabel + ' · Demo Comets vs Demo Drift · ' +
+    const { rows, fixture, playerLabel } = forecast;
+    summary.textContent = (playerLabel ?? rows[0].playerLabel) + ' · ' + (fixture?.label ?? 'Demo Comets vs Demo Drift') + ' · ' +
       formatLisbon(rows[0].target.startAt) + ' · Conditional on playing';
+    if (fixture) summary.textContent += ' · ' + fixture.id + ' · Timing unverified · Mock fixture observed ' +
+      formatLisbon(forecast.freshness.fixtureObservedAt) + ' · Mock history checked ' + formatLisbon(forecast.freshness.historyObservedAt);
     results.append(...rows.map(row => card(row.market, [
       'Projection ' + number(row.pointProjection.projection) + ' · Synthetic line ' + row.line.value,
       'History n=' + row.history.validSampleSize + ' · Historical SD ' + number(row.history.sampleStandardDeviation),
@@ -102,23 +113,42 @@ export function mountResearchWorkflow(root) {
     scenario.disabled = true;
     root.setAttribute('aria-busy', 'true');
     status.removeAttribute('data-error');
-    status.textContent = view === 'analysis' ? 'Calculating synthetic projections…' : 'Reviewing synthetic results…';
+    status.textContent = view === 'analysis' ? (analyzeMock ? 'Waiting for the local mock backend…' : 'Calculating synthetic projections…')
+      : 'Reviewing synthetic results…';
     summary.textContent = '';
     results.replaceChildren();
     get('scenario-control').hidden = true;
     await new Promise(resolve => setTimeout(resolve, 0));
     try {
       if (view === 'analysis') {
-        forecast = createWorkflowForecast();
+        if (analyzeMock) {
+          forecast = null;
+          const data = await analyzeMock();
+          if (data?.datasetKind !== 'synthetic') throw new Error('Invalid mock response');
+          if (data.status === 'empty' || data.status === 'insufficient') {
+            status.textContent = data.status === 'empty' ? 'No eligible mock fixture is available.' : 'Insufficient eligible mock history.';
+            return;
+          }
+          if (data.status !== 'ok' || data.timing !== 'schedule_only' || data.participation !== 'conditional_on_playing' ||
+              !Array.isArray(data.rows) || data.rows.length !== 8 ||
+              data.rows.some(row => row.datasetKind !== 'synthetic' || row.line?.kind !== 'synthetic_research')) {
+            throw new Error('Invalid mock forecast');
+          }
+          forecast = data;
+        } else forecast = createWorkflowForecast();
         showForecast();
-        status.textContent = 'Synthetic analysis complete. Probabilities are experimental and uncalibrated.';
+        status.textContent = analyzeMock ? 'Mock backend preserved a synthetic forecast in local memory. Probabilities are uncalibrated.'
+          : 'Synthetic analysis complete. Probabilities are experimental and uncalibrated.';
       } else showReview();
-    } catch {
+    } catch (error) {
       status.setAttribute('data-error', '');
-      status.textContent = 'The synthetic workflow could not complete. Try the action again.';
+      const code = error?.code?.replace(/^functions\//, '');
+      status.textContent = (analyzeMock && Object.hasOwn(mockErrors, code) ? mockErrors[code] : null) ??
+        'The synthetic workflow could not complete. Try the action again.';
     } finally {
       root.removeAttribute('aria-busy');
       for (const button of actionButtons) button.disabled = false;
+      if (analyzeMock) actionButtons[1].disabled = true;
       scenario.disabled = false;
     }
   }
@@ -126,5 +156,8 @@ export function mountResearchWorkflow(root) {
   actionButtons[1].addEventListener('click', () => run('review'));
   scenario.addEventListener('change', () => run('review'));
   for (const button of actionButtons) button.disabled = false;
-  status.textContent = 'Run a synthetic analysis to begin.';
+  if (analyzeMock) {
+    actionButtons[1].disabled = true;
+    status.textContent = 'Local mock backend preview. Completed-game review remains available in the local synthetic demo.';
+  } else status.textContent = 'Run a synthetic analysis to begin.';
 }

@@ -5,8 +5,10 @@ import { readFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createSyntheticResearchDemo } from '../research-center-demo.mjs';
+import mockAnalysis from '../functions/mock-research-analysis.js';
+import staging from '../functions/stage-research-models.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = resolve(process.argv[2] ?? join(tmpdir(), 'nba-research-center-screenshots'));
@@ -15,8 +17,43 @@ const scratch = await mkdtemp(join(tmpdir(), 'nba-research-center-browser-'));
 await mkdir(output, { recursive: true });
 const prefix = '/preview/nba-betting-tracker/';
 let blockWorkflow = false;
+let backendMode = 'disabled';
+let backendCalls = 0;
+const models = join(scratch, 'research-models');
+staging.stageResearchModels(models);
+class CallableError extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+let mockTime = Date.parse('2026-12-01T22:00:00Z');
+const mockOptions = {
+  HttpsError: CallableError, ownerUid: 'synthetic-browser-user', enabled: () => backendMode !== 'disabled',
+  now: () => mockTime++,
+  loadRanker: async () => (await import(pathToFileURL(join(models, 'research-candidate-ranking.mjs')))).rankResearchCandidates
+};
+const analyze = mockAnalysis.createMockResearchAnalysis(mockOptions);
+const empty = mockAnalysis.createMockResearchAnalysis({
+  ...mockOptions, provider: { fixtures: () => [] }
+});
+const full = mockAnalysis.createMockResearchAnalysis({
+  ...mockOptions, store: mockAnalysis.createMockForecastStore(0)
+});
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
+  if (path === prefix + 'mock-research-test' && req.method === 'POST') {
+    backendCalls++;
+    if (backendMode === 'unavailable') { res.writeHead(503).end(); return; }
+    let response;
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const uid = backendMode === 'denied' ? 'non-owner' : 'synthetic-browser-user';
+      const handler = backendMode === 'empty' ? empty : backendMode === 'full' ? full : analyze;
+      response = { data: await handler({ data, auth: { uid, token: { email_verified: true } } }) };
+    } catch (error) { response = { code: error.code ?? 'internal' }; }
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(response));
+    return;
+  }
   const name = path.startsWith(prefix) ? path.slice(prefix.length) || 'index.html' : '';
   if (!/^[\w.-]+$/.test(name) || name.startsWith('.')) { res.writeHead(404).end(); return; }
   if (blockWorkflow && name === 'research-workflow.mjs') { res.writeHead(503).end(); return; }
@@ -33,16 +70,20 @@ await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
 const origin = 'http://127.0.0.1:' + server.address().port;
 const stubs = {
   'firebase-app.js': 'export const initializeApp = () => ({})',
-  'firebase-auth.js': 'export class GoogleAuthProvider {};' +
+  'firebase-auth.js': 'export class GoogleAuthProvider {}; export const connectAuthEmulator=()=>{};' +
     'export const getAuth=()=>({currentUser:{uid:"synthetic-browser-user"}});' +
     'export const onAuthStateChanged=(a,cb)=>queueMicrotask(()=>cb(a.currentUser));' +
     'export const signInWithPopup=()=>{},signInWithRedirect=()=>{},getRedirectResult=async()=>null,signOut=()=>{};',
-  'firebase-firestore.js': 'globalThis.fixtureFirestoreCalls=0;' +
+  'firebase-firestore.js': 'globalThis.fixtureFirestoreCalls=0; export const connectFirestoreEmulator=()=>{};' +
     'export const getFirestore=()=>({}),doc=()=>({}),collection=()=>({}),query=()=>({}),orderBy=()=>({}),limit=()=>({}),startAfter=()=>({});' +
     'export const onSnapshot=()=>{fixtureFirestoreCalls++;return ()=>{};};' +
     'export const getDocsFromServer=()=>{fixtureFirestoreCalls++;},getDocFromServer=getDocsFromServer,' +
     'runTransaction=getDocsFromServer,serverTimestamp=()=>null;',
-  'firebase-functions.js': 'export const getFunctions=()=>({}),httpsCallable=()=>()=>{fixtureFirestoreCalls++;};'
+  'firebase-functions.js': 'export const getFunctions=()=>({}),connectFunctionsEmulator=()=>{};' +
+    'export const httpsCallable=(_,name)=>async data=>{if(name!=="researchAnalyzeMock"){fixtureFirestoreCalls++;return;}' +
+    'const reply=await fetch("./mock-research-test",{method:"POST",body:JSON.stringify(data)});' +
+    'if(!reply.ok)throw Object.assign(new Error(),{code:"functions/unavailable"});' +
+    'const result=await reply.json(); if(result.code)throw Object.assign(new Error(),{code:"functions/"+result.code});return result;};'
 };
 const chrome = spawn(chromeBin, ['--headless=new', '--disable-background-networking', '--no-first-run',
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
@@ -308,8 +349,40 @@ try {
   await wait("document.querySelector('[data-rw=status]').hasAttribute('data-error')");
   assert.equal(await js("document.querySelector('[data-rw=analyze]').disabled"), true);
   assert.equal(await js("document.getElementById('researchTab').dataset.researchState"), 'ready');
+  assert.equal(backendCalls, 0);
+
+  blockWorkflow = false;
+  await dimensions(1080, 1300, false);
+  await call('Page.navigate', { url: origin + prefix + '?researchPrototype=1&researchBackend=mock' });
+  await wait(`document.readyState === 'complete' && document.querySelector('[data-rw=analyze]').disabled === false &&
+    fixtureFirestoreCalls === 1`);
+  await click('[data-tab=research]');
+  assert.equal(await js("document.querySelector('[data-rw=review]').disabled"), true);
+  const mockExternal = external.length;
+  for (const [mode, message] of [
+    ['disabled', 'mock backend is disabled'], ['denied', 'verified demo owner'], ['full', 'allowance is exhausted'],
+    ['empty', 'No eligible mock fixture'], ['unavailable', 'mock backend is unavailable'], ['ok', 'preserved a synthetic forecast']
+  ]) {
+    backendMode = mode;
+    assert.equal(await js(`(() => {
+      document.querySelector('[data-rw=analyze]').click();
+      return document.getElementById('researchWorkflow').getAttribute('aria-busy');
+    })()`), 'true');
+    await wait("document.querySelector('[data-rw=status]').textContent.includes(" + JSON.stringify(message) + ")");
+    assert.equal(await js("document.querySelectorAll('#researchWorkflow .rc-card').length"), mode === 'ok' ? 8 : 0);
+  }
+  assert.equal(backendCalls, 6);
+  assert.match(await js("document.querySelector('[data-rw=summary]').textContent"), /demo-fixture-\d+.*Timing unverified/);
+  assert.ok(await fit());
+  for (const width of [320, 390]) {
+    await dimensions(width, 1050, true);
+    await wait('innerWidth === ' + width);
+    assert.ok(await fit());
+  }
+  assert.equal(external.length, mockExternal);
+  assert.equal(await js('fixtureFirestoreCalls'), 1);
   assert.deepEqual(pageErrors, []);
-  console.log('Chromium passed startup, desktop/mobile navigation and zoom, report import, and the offline workflow including empty, success, DNP, unresolved and module error states.');
+  console.log('Chromium passed existing startup, navigation, report import and synthetic review, plus local mock analysis, error states and desktop/mobile layout.');
   console.log('Screenshots: ' + output);
 } finally {
   webSocket?.close();

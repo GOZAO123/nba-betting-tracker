@@ -4,3 +4,4 @@ node_modules/
 !.env.example
 *.local
 firebase-debug.log
+/research-models/
