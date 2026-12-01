@@ -31,6 +31,13 @@ export function utc(value, roundUp = false) {
 }
 
 export function fixturePath(target, initial = false) {
+  if (target.fixtureUtcDate !== undefined) {
+    const date = target.fixtureUtcDate;
+    check(typeof date === 'string' && /^\d{4}-\d\d-\d\d$/.test(date) &&
+      count(target.scheduledStartAt) && target.scheduledStartAt <= 8640000000000000 &&
+      new Date(target.scheduledStartAt).toISOString().slice(0, 10) === date, 'Invalid broad fixture UTC date');
+    return '/v1/matches?sport=basketball&league=nba&date=' + date + '&limit=100&offset=0';
+  }
   const { teamId, seasonStartingYear, gameDate } = target;
   bigBallsIdentity('team', teamId);
   check(Number.isInteger(seasonStartingYear) && seasonStartingYear >= 1946 &&
@@ -80,10 +87,14 @@ export function recent(artifact, time) {
 
 export function fixture(artifact, target, initial = false) {
   const { data, pagination, meta } = artifact.payload;
-  check(Array.isArray(data) && data.length < 50 && meta?.has_more !== true && pagination?.has_more !== true &&
-    (pagination == null || (pagination.total === data.length && pagination.offset === 0)),
+  const broad = target.fixtureUtcDate !== undefined;
+  check(Array.isArray(data) && data.length < (broad ? 100 : 50) &&
+    meta?.has_more !== true && pagination?.has_more !== true &&
+    ((!broad && pagination == null) ||
+      (pagination?.total === data.length && pagination.offset === 0 && (!broad || pagination.limit === 100))),
   'Incomplete or ambiguous fixture response');
-  const candidates = initial ? data : data.filter(row => row?.id === target.matchId || row?.match_id === target.matchId);
+  const candidates = initial && !broad ? data :
+    data.filter(row => row?.id === target.matchId || row?.match_id === target.matchId);
   if (!initial && candidates.length === 0) return { status: 'fixture_missing', conflicting: true };
   check(candidates.length === 1, 'Missing or ambiguous target fixture');
   const row = candidates[0];
@@ -150,6 +161,7 @@ export function targetEvidence(request, now, cutoff) {
   const policy = evening ? eveningPolicy : strictPolicy;
   check(evening || request.supportingLineup === undefined, 'Supporting lineup is only available in evening mode');
   const target = request.target;
+  check(evening || target.fixtureUtcDate === undefined, 'Broad fixture evidence requires evening mode');
   const { playerId, homeTeamId, awayTeamId, teamId, matchId, scheduledStartAt } = target;
   const namespaced = { player: bigBallsIdentity('player', playerId), match: bigBallsIdentity('match', matchId),
     homeTeam: bigBallsIdentity('team', homeTeamId), awayTeam: bigBallsIdentity('team', awayTeamId) };
@@ -158,7 +170,8 @@ export function targetEvidence(request, now, cutoff) {
   check(!evening || scheduledStartAt - now <= policy.forecastHorizonMs, 'Evening forecast horizon exceeds 12 hours');
   const scope = { playerId, homeTeamId, awayTeamId, teamId, matchId, scheduledStartAt,
     side: teamId === homeTeamId ? 'home' : 'away', gameDate: target.gameDate,
-    seasonStartingYear: target.seasonStartingYear, phase: 'regular', actualTipOffUtc: null, namespaced };
+    seasonStartingYear: target.seasonStartingYear, phase: 'regular', actualTipOffUtc: null, namespaced,
+    ...(target.fixtureUtcDate === undefined ? {} : { fixtureUtcDate: target.fixtureUtcDate }) };
   const event = readArtifact(request.fixture, fixturePath(scope, true), now, request.datasetKind);
   const membershipPath = evening ? '/v1/players/' + playerId + '/profile' : '/v1/nba/games/' + matchId + '/lineups';
   const membership = readArtifact(request.membership, membershipPath, now, request.datasetKind);

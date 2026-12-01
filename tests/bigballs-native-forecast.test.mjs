@@ -91,8 +91,8 @@ function pilot(t, datasetKind = 'synthetic', options = {}) {
     return { stem, sourceRef: name };
   }
   function lifecycle(name, options = {}, time = Date.now(), initial = false) {
-    const { rows = [{ ...game, ...options }], meta = { cached: false } } = options;
-    return artifact(name, fixturePath(target, initial), { data: rows, meta }, time);
+    const { rows = [{ ...game, ...options }], meta = { cached: false }, pagination } = options;
+    return artifact(name, fixturePath(target, initial), { data: rows, meta, pagination }, time);
   }
   function saveMembership(time = now - 1000) {
     return artifact('lineup', '/v1/nba/games/' + target.matchId + '/lineups', membership, time);
@@ -353,6 +353,37 @@ function eveningPilot(t) {
   p.input.membership = p.saveProfile(evening - 8 * 3600000);
   return p;
 }
+
+test('evening selects the exact match from a broad UTC page and reconciles on the same UTC date route', t => {
+  const p = eveningPilot(t);
+  const match = JSON.parse(readFileSync(p.input.fixture.stem + '.body', 'utf8')).data[0];
+  p.target.fixtureUtcDate = '2026-12-02';
+  const others = Array.from({ length: 7 }, (_, index) => ({ ...match, id: id(910 + index), match_id: id(910 + index) }));
+  const page = (name, row, rows = [...others, row], total = rows.length) =>
+    p.lifecycle(name, { rows, pagination: { offset: 0, limit: 100, total } }, Date.now() - 2000, true);
+  const run = () => freezeNativeForecast(p.input, p.directory);
+  assert.equal(fixturePath(p.target), '/v1/matches?sport=basketball&league=nba&date=2026-12-02&limit=100&offset=0');
+  assert.throws(run, /Artifact URL/);
+  p.input.fixture = page('broad-missing', match, others);
+  assert.throws(run, /Missing or ambiguous target fixture/);
+  p.input.fixture = page('broad-duplicate', match, [...others, match, { ...match, id: id(999) }]);
+  assert.throws(run, /Missing or ambiguous target fixture/);
+  p.input.fixture = page('broad-incomplete', match, [...others, match], 9);
+  assert.throws(run, /Incomplete or ambiguous fixture response/);
+  p.input.fixture = page('broad-conflict', { ...match, game_date: '2026-12-02' });
+  assert.throws(run, /Conflicting or unresolved scheduled fixture/);
+  p.input.fixture = page('broad-scheduled', match);
+  p.input.evidencePolicy = 'strict-pregame:v1';
+  assert.throws(run, /requires evening mode/);
+  p.input.evidencePolicy = 'evening-research:v1';
+  const snapshot = run().forecast.value;
+  assert.equal(snapshot.target.fixtureUtcDate, '2026-12-02');
+  assert.equal(snapshot.target.gameDate, '2026-12-01');
+  t.mock.timers.setTime(Date.parse('2026-12-02T09:00:00Z'));
+  const lifecycle = page('broad-final', { ...match, status: 'finished' });
+  const result = reconcileNativeResult({ datasetKind: 'synthetic', lifecycle, box: p.finalBox() }, p.directory);
+  assert.equal(result.value.status, 'played');
+});
 
 test('evening profile-only forecast at 22:00 Lisbon for 03:00 reconciles at 09:00 without overnight evidence', t => {
   const p = eveningPilot(t);
