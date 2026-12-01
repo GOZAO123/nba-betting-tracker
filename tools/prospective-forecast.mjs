@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { coverageStatus, trainingFor } from '../chronological-evaluation.mjs';
+import { coverageStatus } from '../chronological-evaluation.mjs';
+import { prospectiveTraining } from './prospective-history.mjs';
 import { projectPlayerMarkets } from '../player-projection.mjs';
 import { estimateMarketProbabilities } from '../market-probabilities.mjs';
 import { readProspectiveCollectorObservation } from './offline-evidence-bridge.mjs';
@@ -92,8 +93,13 @@ export function preserveProspectiveForecast({ exportFile, request, outDirectory,
   const startedAt = now();
   checkPregameTime(startedAt, target.scheduledStartAt, pregame.observedAt);
   if (request.cutoff > startedAt) throw new Error('Prediction cutoff is later than the local generation clock.');
-  const training = trainingFor({ ...target, cutoff: request.cutoff },
-    { evidenceMode: 'strict_point_in_time', seasons: [target.season], phase: target.phase }, request.history, new Map());
+  const training = prospectiveTraining({ ...target, cutoff: request.cutoff }, request.history, request.datasetKind);
+  const archiveCoverage = coverageStatus(request.archiveCoverage, training.appearances.slice(-20));
+  const boundDiagnostics = training.audit.adapterQuality.completionBound;
+  if (archiveCoverage.status === 'complete_verified' &&
+      (boundDiagnostics?.ambiguousEventIds.length || boundDiagnostics?.conflictingEventIds.length)) {
+    archiveCoverage.status = 'known_incomplete';
+  }
   const profile = training.profileForLines({ [observation.market]: observation.line });
   const projection = projectPlayerMarkets(profile);
   const probability = estimateMarketProbabilities({
@@ -117,7 +123,7 @@ export function preserveProspectiveForecast({ exportFile, request, outDirectory,
       featureSchemaVersion: profile.schemaVersion, admittedEventIds: probability.admittedEventIds,
       admittedEvidence: probability.trainingEvidence, sourceProvenance: training.audit.provenance,
       recentEventIds: projection.featureCoverage.recentEventIds, precedingEventIds: projection.featureCoverage.precedingEventIds,
-      archiveCoverage: coverageStatus(request.archiveCoverage, training.appearances.slice(-20)),
+      archiveCoverage,
       diagnostics: training.audit.adapterQuality
     },
     models: {

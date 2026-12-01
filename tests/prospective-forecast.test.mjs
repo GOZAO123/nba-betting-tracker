@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { preserveProspectiveForecast, reconcileProspectiveForecast } from '../tools/prospective-forecast.mjs';
 import { generateEvidenceBridgeReport } from '../tools/offline-evidence-bridge.mjs';
 import { validateResearchReport } from '../research-center-report.mjs';
+import { trainingFor } from '../chronological-evaluation.mjs';
+import { prospectiveTraining } from '../tools/prospective-history.mjs';
 
 const fixture = file => fileURLToPath(new URL('./fixtures/evidence-bridge/' + file, import.meta.url));
 const exportFile = fixture('synthetic-collector-export.json');
@@ -196,4 +198,140 @@ test('historical bridge keeps its actual-start rule and synthetic example requir
     preserve(directory);
     assert.equal(reconcile(directory, join(directory, 'confirmation.json'), evidence()).record.status, 'actual_start_confirmed');
   } finally { globalThis.fetch = fetch; }
+});
+
+
+const utcDay = timestamp => new Date(timestamp).toISOString().slice(0, 10);
+
+function finalSnapshot(row, observedAt = row.observation.observedAt) {
+  const { startAt, finalAt, ...event } = row.event;
+  return {
+    event: { ...event, timingKind: 'historical_completion_bound_v1', scheduleStatus: 'confirmed',
+      actualStartAt: null, scheduledStartAt: startAt, playedOnUtcDate: utcDay(startAt),
+      chronologySourceRef: 'synthetic-verified-played-date' },
+    result: structuredClone(row.result),
+    observation: { kind: 'archived_final_snapshot', datasetKind: 'synthetic', observedAt,
+      sourceRef: 'synthetic-final-' + event.id, rawSha256: createHash('sha256').update(JSON.stringify(row)).digest('hex') }
+  };
+}
+
+const trainingTarget = { ...target, cutoff };
+const train = rows => prospectiveTraining(trainingTarget, rows, 'synthetic');
+
+test('uses verified played dates for mixed historical windows and retains the original Final snapshot provenance', () => {
+  const exact = history();
+  const mixed = exact.map((row, i) => i % 2 ? row : finalSnapshot(row, cutoff - (i + 1) * 1000));
+  const training = train([...mixed].reverse());
+  const profile = training.profileForLines({PTS: 12.5});
+  const ids = exact.map(row => row.event.id);
+  for (const size of [5, 10, 20]) assert.deepEqual(profile.windows['last' + size].eventIds, ids.slice(-size));
+  assert.deepEqual(train(mixed).audit, training.audit);
+  const oldForecast = preserve(join(scratch, 'exact-for-parity'), { history: exact }).forecast.record;
+  const newForecast = preserve(join(scratch, 'mixed-for-parity'), { history: mixed }).forecast.record;
+  assert.deepEqual(newForecast.pointProjection, oldForecast.pointProjection);
+  assert.deepEqual(newForecast.marketProbabilities, oldForecast.marketProbabilities);
+  assert.deepEqual(newForecast.history.precedingEventIds, ids.slice(0, -5));
+  assert.deepEqual(newForecast.timing, oldForecast.timing);
+  assert.equal(newForecast.target.actualStartAt, null);
+  const provenance = newForecast.history.sourceProvenance[0];
+  assert.equal(provenance.actualStartAt, null);
+  assert.equal(provenance.scheduledStartAt, exact[0].event.startAt);
+  assert.equal(provenance.completedByAt, mixed[0].observation.observedAt);
+  assert.equal(provenance.observedAt, mixed[0].observation.observedAt);
+  assert.equal(provenance.rawSha256, mixed[0].observation.rawSha256);
+  assert.equal(provenance.sourceRef, mixed[0].observation.sourceRef);
+  assert.equal(Object.hasOwn(provenance, 'finalAt'), false);
+  assert.equal(newForecast.history.diagnostics.completionBound.admittedRows, 10);
+  if (process.env.PROSPECTIVE_BOUND_EXAMPLE_DIR) {
+    preserve(process.env.PROSPECTIVE_BOUND_EXAMPLE_DIR, { history: mixed });
+  }
+});
+
+test('accepts a sourced earlier completion bound and rejects missing provenance or snapshots at or after cutoff', () => {
+  const row = finalSnapshot(history()[0]);
+  row.event.completedByAt = row.observation.observedAt - MINUTE;
+  row.event.completionBoundSourceRef = 'synthetic-earlier-final';
+  row.event.scheduledStartAt = null;
+  const training = train([row]);
+  assert.equal(training.audit.provenance[0].completedByAt, row.event.completedByAt);
+  assert.equal(training.audit.provenance[0].completionBoundSourceRef, 'synthetic-earlier-final');
+  assert.equal(training.appearances[0].completedAt, row.observation.observedAt);
+  const cases = [
+    [{ observedAt: cutoff }, 'snapshot_at_or_after_cutoff'],
+    [{ observedAt: cutoff + 1 }, 'snapshot_at_or_after_cutoff'],
+    [{ rawSha256: 'unverified' }, 'invalid_snapshot_provenance'],
+    [{ datasetKind: 'historical' }, 'invalid_snapshot_provenance'],
+    [{ availableAt: row.event.completedByAt }, 'invalid_snapshot_provenance']
+  ];
+  for (const [update, reason] of cases) {
+    const rejected = train([{ ...row, observation: { ...row.observation, ...update } }]);
+    assert.deepEqual(rejected.appearances, []);
+    assert.equal(rejected.audit.adapterQuality.completionBound.rejectedRowsByReason[reason], 1);
+  }
+  for (const event of [{ ...row.event, completedByAt: row.observation.observedAt + 1 },
+    { ...row.event, completionBoundSourceRef: null }]) {
+    assert.equal(train([{ ...row, event }]).audit.adapterQuality.completionBound.rejectedRowsByReason.invalid_completion_bound, 1);
+  }
+});
+
+test('rejects unknown Final, mismatched identities, DNP, and unresolved schedules', () => {
+  const row = finalSnapshot(history()[0]);
+  const cases = [
+    [{ event: { ...row.event, status: 'unknown' } }, 'unverified_final'],
+    [{ result: { ...row.result, status: 'live' } }, 'unverified_final'],
+    [{ result: { ...row.result, athleteId: '799' } }, 'identity_mismatch'],
+    [{ result: { ...row.result, eventId: '899' } }, 'identity_mismatch'],
+    [{ result: { ...row.result, teamId: '699' } }, 'identity_mismatch'],
+    [{ result: { ...row.result, participation: 'dnp' } }, 'unverified_played'],
+    [{ event: { ...row.event, scheduleStatus: 'postponed' } }, 'unresolved_schedule'],
+    [{ event: { ...row.event, scheduleStatus: 'rescheduled' } }, 'unresolved_schedule'],
+    [{ event: { ...row.event, playedOnUtcDate: '2026-02-31' } }, 'invalid_historical_chronology'],
+    [{ result: { ...row.result, stats: { ...row.result.stats, MIN: 0 } } }, 'invalid_player_statistics']
+  ];
+  for (const [replacement, reason] of cases) {
+    const result = train([{ ...row, ...replacement }]);
+    assert.deepEqual(result.appearances, []);
+    assert.equal(result.audit.adapterQuality.completionBound.rejectedRowsByReason[reason], 1);
+  }
+});
+
+test('quarantines ambiguous same-day order and conflicting evidence while preserving unrelated history', () => {
+  const [first, second, unrelated] = history();
+  const bounded = finalSnapshot(first);
+  const sameDayStart = first.event.startAt + MINUTE;
+  const sameDay = { ...second, event: { ...second.event, startAt: sameDayStart } };
+  const ambiguous = train([bounded, sameDay, unrelated]);
+  assert.deepEqual(ambiguous.appearances.map(row => row.id), [unrelated.event.id]);
+  assert.deepEqual(ambiguous.audit.adapterQuality.completionBound.ambiguousEventIds, [first.event.id, second.event.id]);
+  const exactBound = { ...bounded, event: { ...bounded.event, actualStartAt: first.event.startAt } };
+  const sameInstant = { ...sameDay, event: { ...sameDay.event, startAt: first.event.startAt } };
+  assert.deepEqual(train([exactBound, sameInstant]).audit.adapterQuality.completionBound.ambiguousEventIds,
+    [first.event.id, second.event.id]);
+  const forecast = preserve(join(scratch, 'ambiguous-coverage'), { history: [bounded, sameDay, unrelated],
+    archiveCoverage: { status: 'complete', sourceRef: 'synthetic-archive', appearanceIds: [unrelated.event.id] } });
+  assert.equal(forecast.forecast.record.history.archiveCoverage.status, 'known_incomplete');
+  const conflicting = structuredClone(bounded);
+  conflicting.result.stats.PTS++;
+  for (const duplicate of [conflicting, first, { ...bounded, result: { ...bounded.result, participation: 'dnp' } }]) {
+    const checked = train([duplicate, unrelated, bounded]);
+    assert.deepEqual(checked.appearances.map(row => row.id), [unrelated.event.id]);
+    assert.deepEqual(checked.audit.adapterQuality.completionBound.conflictingEventIds, [first.event.id]);
+  }
+  const repeated = train([bounded, finalSnapshot(first, bounded.observation.observedAt - MINUTE)]);
+  assert.equal(repeated.appearances.length, 1);
+  assert.equal(repeated.audit.provenance[0].observedAt, bounded.observation.observedAt - MINUTE);
+});
+
+test('changing a retrospective label cannot supply the completion-bound contract', () => {
+  const [retro] = history('retrospective_download');
+  retro.observation.observedAt = retro.event.finalAt + MINUTE;
+  const relabeled = { ...retro, observation: { ...retro.observation, kind: 'archived_final_snapshot' } };
+  const taggedRetro = finalSnapshot(retro);
+  taggedRetro.observation.kind = 'retrospective_download';
+  assert.deepEqual(train([retro, relabeled, taggedRetro]).appearances, []);
+  const valid = finalSnapshot(history()[0]);
+  const output = trainingFor(trainingTarget, {
+    evidenceMode: 'strict_point_in_time', seasons: [target.season], phase: target.phase
+  }, [valid], new Map());
+  assert.deepEqual(output.appearances, []);
 });
