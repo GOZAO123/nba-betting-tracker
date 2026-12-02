@@ -675,6 +675,13 @@ if(mockResearch){
    const {data}=await httpsCallable(oddsFunctions,'researchAnalyzeMock')({playerId:'demo-orbit'});
    if(uid!==auth.currentUser?.uid)throw Object.assign(new Error('Sign in first.'),{code:'functions/unauthenticated'});
    return data;
+  },
+  reviewMock:async()=>{
+   if(!auth.currentUser)throw Object.assign(new Error('Sign in first.'),{code:'functions/unauthenticated'});
+   const uid=auth.currentUser.uid;
+   const {data}=await httpsCallable(oddsFunctions,'researchReviewMock')({});
+   if(uid!==auth.currentUser?.uid)throw Object.assign(new Error('Sign in first.'),{code:'functions/unauthenticated'});
+   return data;
   }
  })).catch(()=>{
   const status=workflow.querySelector('[data-rw=status]');

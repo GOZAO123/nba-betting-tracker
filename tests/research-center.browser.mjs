@@ -19,6 +19,15 @@ const prefix = '/preview/nba-betting-tracker/';
 let blockWorkflow = false;
 let backendMode = 'disabled';
 let backendCalls = 0;
+let reviewCalls = 0;
+let reviewMode = 'empty';
+const mockReview = (status, items = []) => ({ datasetKind: 'synthetic', status, items,
+  newlyReconciled: status === 'partial' ? 1 : 0, alreadyReviewed: status === 'ok' ? 1 : 0,
+  unresolved: status === 'partial' ? 1 : 0,
+  pending: { dueRemaining: status === 'partial', waiting: status === 'partial', discoveryPending: false },
+  evaluation: { scheduleOnly: { distinctGames: items.length ? 1 : 0, distinctPlayers: items.length ? 1 : 0,
+    eligibleMarkets: items.length ? 1 : 0, markets: {} }, timingQualified: { forecasts: 0 } }
+});
 const models = join(scratch, 'research-models');
 staging.stageResearchModels(models);
 class CallableError extends Error {
@@ -45,6 +54,17 @@ const empty = mockAnalysis.createMockResearchAnalysis({
 });
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
+  if (path === prefix + 'mock-review-test' && req.method === 'POST') {
+    reviewCalls++;
+    const player = { playerLabel: 'Jordan Orbit · synthetic', fixtureId: 'demo-fixture-local', status: 'played',
+      persisted: true, markets: [{ market: 'PTS', projection: 18, actual: { value: 19 }, error: -1,
+        absoluteError: 1, line: 17.5, scores: {} }] };
+    const pending = { forecastId: 'demo-pending', status: 'missing_box', persisted: false, markets: [] };
+    const response = reviewMode === 'disabled' ? { code: 'failed-precondition' } :
+      { data: mockReview(reviewMode, reviewMode === 'partial' ? [player, pending] : reviewMode === 'ok' ? [player] : []) };
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(response));
+    return;
+  }
   if (path === prefix + 'mock-research-test' && req.method === 'POST') {
     backendCalls++;
     if (backendMode === 'full') { res.writeHead(200).end(JSON.stringify({ code: 'resource-exhausted' })); return; }
@@ -87,8 +107,8 @@ const stubs = {
     'export const getDocsFromServer=()=>{fixtureFirestoreCalls++;},getDocFromServer=getDocsFromServer,' +
     'runTransaction=getDocsFromServer,serverTimestamp=()=>null;',
   'firebase-functions.js': 'export const getFunctions=()=>({}),connectFunctionsEmulator=()=>{};' +
-    'export const httpsCallable=(_,name)=>async data=>{if(name!=="researchAnalyzeMock"){fixtureFirestoreCalls++;return;}' +
-    'const reply=await fetch("./mock-research-test",{method:"POST",body:JSON.stringify(data)});' +
+    'export const httpsCallable=(_,name)=>async data=>{if(name!=="researchAnalyzeMock"&&name!=="researchReviewMock"){fixtureFirestoreCalls++;return;}' +
+    'const reply=await fetch(name==="researchReviewMock"?"./mock-review-test":"./mock-research-test",{method:"POST",body:JSON.stringify(data)});' +
     'if(!reply.ok)throw Object.assign(new Error(),{code:"functions/unavailable"});' +
     'const result=await reply.json(); if(result.code)throw Object.assign(new Error(),{code:"functions/"+result.code});return result;};'
 };
@@ -374,7 +394,20 @@ try {
   await wait(`document.readyState === 'complete' && document.querySelector('[data-rw=analyze]').disabled === false &&
     fixtureFirestoreCalls === 1`);
   await click('[data-tab=research]');
-  assert.equal(await js("document.querySelector('[data-rw=review]').disabled"), true);
+  assert.equal(await js("document.querySelector('[data-rw=review]').disabled"), false);
+  const changeBackendScenario = () => js(`(() => {
+    const field = document.querySelector('[data-rw=scenario]');
+    const state = [field.disabled, document.querySelector('[data-rw=scenario-control]').hidden];
+    field.value = 'dnp';
+    field.dispatchEvent(new Event('change'));
+    return state;
+  })()`);
+  assert.deepEqual(await changeBackendScenario(), [true, true]);
+  assert.equal(await js("document.querySelector('[data-rw=review]').disabled"), false);
+  assert.equal(reviewCalls, 0);
+  await click('[data-rw=review]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('No completed games to review')");
+  assert.equal(reviewCalls, 1);
   const mockExternal = external.length;
   for (const [mode, message] of [
     ['disabled', 'mock backend is disabled'], ['denied', 'verified demo owner'], ['full', 'allowance is exhausted'],
@@ -396,6 +429,29 @@ try {
     await wait('innerWidth === ' + width);
     assert.ok(await fit());
   }
+  await dimensions(1080, 1300, false);
+  reviewMode = 'disabled';
+  await click('[data-rw=review]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('mock backend is disabled')");
+  reviewMode = 'partial';
+  await js("document.querySelector('[data-rw=review]').click(); document.querySelector('[data-rw=review]').dispatchEvent(new Event('click'));");
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('Partial synthetic review')");
+  assert.equal(reviewCalls, 3);
+  assert.match(await workflowSummary(), /Newly reconciled: 1.*Unresolved this review: 1.*Due forecasts remain.*Future or deferred forecasts waiting.*Bounded evaluation/);
+  assert.match(await js("document.querySelector('#researchWorkflow .rc-card').textContent"), /Signed error -1.00/);
+  await screenshot('completed-games-desktop.png');
+  await dimensions(390, 1050, true);
+  await wait('innerWidth === 390');
+  assert.deepEqual(await changeBackendScenario(), [true, true]);
+  assert.equal(await js("document.querySelector('[data-rw=review]').disabled"), false);
+  assert.equal(reviewCalls, 3);
+  reviewMode = 'ok';
+  await click('[data-rw=review]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('Errors are descriptive')");
+  assert.match(await workflowSummary(), /Already reviewed: 1/);
+  assert.ok(await fit());
+  await screenshot('completed-games-android-390.png');
+  assert.equal(reviewCalls, 4);
   assert.equal(external.length, mockExternal);
   assert.equal(await js('fixtureFirestoreCalls'), 1);
   assert.deepEqual(pageErrors, []);

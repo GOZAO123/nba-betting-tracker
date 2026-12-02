@@ -1199,14 +1199,28 @@ if (isMockResearchEnvironment(process.env)) {
   const { createMockResearchPersistence } = require("./mock-research-firestore");
   const { FieldValue } = require("firebase-admin/firestore");
   const ownerUid = process.env.NBA_RESEARCH_DEMO_OWNER_UID;
+  const store = createMockResearchPersistence({ db: getFirestore(), ownerUid, HttpsError, serverTimestamp: FieldValue.serverTimestamp });
+  const enabled = () => process.env.NBA_RESEARCH_MOCK_ENABLED === "true";
+  const { createMockCompletedGames } = require("./mock-completed-games");
+  const review = createMockCompletedGames({ HttpsError, ownerUid, enabled, store, loadModels: async () => {
+    const [outcomes, points, probabilities] = await Promise.all([
+      import("./research-models/chronological-evaluation.mjs"),
+      import("./research-models/chronological-evaluation-metrics.mjs"),
+      import("./research-models/probability-evaluation-metrics.mjs")
+    ]);
+    return { outcomeFor: outcomes.outcomeFor, marketOutcome: outcomes.marketOutcome,
+      summarizeMarket: points.summarizeMarket, summarizeProbabilityStratum: probabilities.summarizeProbabilityStratum,
+      scoreProbability: probabilities.scoreProbability };
+  } });
   const runMockResearch = createMockResearchAnalysis({
     HttpsError,
     ownerUid,
-    store: createMockResearchPersistence({ db: getFirestore(), ownerUid, HttpsError, serverTimestamp: FieldValue.serverTimestamp }),
-    enabled: () => process.env.NBA_RESEARCH_MOCK_ENABLED === "true",
+    store,
+    enabled,
     loadRanker: async () => (await import("./research-models/research-candidate-ranking.mjs")).rankResearchCandidates
   });
   Object.assign(exports, {
+    researchReviewMock: onCall({ region: "europe-west1", timeoutSeconds: 30, maxInstances: 2 }, review),
     researchAnalyzeMock: onCall({ region: "europe-west1", timeoutSeconds: 20, maxInstances: 2 }, runMockResearch)
   });
 }

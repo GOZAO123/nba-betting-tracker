@@ -48,7 +48,7 @@ const mockErrors = {
   'deadline-exceeded': 'The local mock backend timed out.'
 };
 
-export function mountResearchWorkflow(root, { analyzeMock } = {}) {
+export function mountResearchWorkflow(root, { analyzeMock, reviewMock } = {}) {
   const get = name => root.querySelector('[data-rw="' + name + '"]');
   const status = get('status');
   const actionButtons = [get('analyze'), get('review')];
@@ -56,6 +56,7 @@ export function mountResearchWorkflow(root, { analyzeMock } = {}) {
   const results = get('results');
   const scenario = get('scenario');
   let forecast;
+  let busy = false;
   const element = (tag, text, className) => {
     const node = root.ownerDocument.createElement(tag);
     if (text) node.textContent = text;
@@ -108,7 +109,52 @@ export function mountResearchWorkflow(root, { analyzeMock } = {}) {
       : review.unresolvedParticipation ? 'Synthetic fixture complete. Player participation is unresolved and unscored.'
       : 'Synthetic review complete. DNP is resolved and unscored.';
   }
+  function showBackendReview(review) {
+    if (review?.datasetKind !== 'synthetic' || !Array.isArray(review.items) ||
+        !['empty', 'waiting', 'ok', 'partial', 'unresolved'].includes(review.status)) throw new Error('Invalid mock review');
+    const evaluation = review.evaluation.scheduleOnly;
+    const descriptions = {
+      empty: 'No completed games to review.',
+      waiting: 'No review is due yet. Preserved forecasts are waiting for completion or refreshed evidence.',
+      partial: 'Partial synthetic review. Some work remains pending.',
+      unresolved: 'Completed-game evidence is unresolved or unavailable.',
+      ok: 'Synthetic review complete. Errors are descriptive.'
+    };
+    status.textContent = descriptions[review.status];
+    if (review.status === 'empty') return;
+    summary.textContent = 'Newly reconciled: ' + review.newlyReconciled + ' · Already reviewed: ' + review.alreadyReviewed +
+      ' · Unresolved this review: ' + review.unresolved +
+      (review.pending.dueRemaining ? ' · Due forecasts remain' : '') +
+      (review.pending.waiting ? ' · Future or deferred forecasts waiting' : '') +
+      (review.pending.discoveryPending ? ' · Older forecast discovery pending' : '') +
+      (review.budgetExhausted ? ' · Processing budget reached' : '') +
+      ' · Bounded evaluation (this batch and up to 12 recent outcomes) · Games: ' + evaluation.distinctGames +
+      ' · Players: ' + evaluation.distinctPlayers + ' · Eligible markets: ' + evaluation.eligibleMarkets +
+      ' · Timing-qualified: ' + review.evaluation.timingQualified.forecasts +
+      ' · Synthetic schedule-only results, subject to reporting floors';
+    for (const item of review.items) {
+      results.append(card(item.playerLabel ?? 'Synthetic forecast', [
+        (item.fixtureId ?? item.forecastId) + ' · ' + item.status.replaceAll('_', ' ') +
+          (item.persisted ? '' : ' · Awaiting review')
+      ], item.markets.map(row => {
+        const scores = Object.entries(row.scores ?? {}).filter(([, score]) => score).map(([id, score]) =>
+          id + ' Brier ' + number(score.brier) + ' / log loss ' +
+          (score.logLossStatus === 'infinite' ? 'Infinite' : number(score.logLoss))).join(' · ');
+        return row.market + ' · Projection ' + number(row.projection) + ' · Actual ' + number(row.actual.value) +
+          ' · Signed error ' + number(row.error) + ' · Absolute error ' + number(row.absoluteError) +
+          ' · Synthetic line ' + row.line + (scores ? ' · ' + scores : '');
+      }), 'Forecast versus actual'));
+    }
+    const summaries = Object.entries(evaluation.markets).filter(([, value]) => value.point.pairedCount > 0).map(([market, value]) => {
+      const point = value.point;
+      return market + ' · n=' + point.pairedCount + ' · MAE ' + number(point.mae) + ' · RMSE ' + number(point.rmse) +
+        ' · Mean signed error ' + number(point.meanSignedError) + ' · ' + point.status.replaceAll('_', ' ');
+    });
+    if (summaries.length) results.append(card('Descriptive projection errors', [], summaries, 'Market summaries'));
+  }
   async function run(view) {
+    if (busy) return;
+    busy = true;
     for (const button of actionButtons) button.disabled = true;
     scenario.disabled = true;
     root.setAttribute('aria-busy', 'true');
@@ -137,27 +183,35 @@ export function mountResearchWorkflow(root, { analyzeMock } = {}) {
           forecast = data;
         } else forecast = createWorkflowForecast();
         showForecast();
-        status.textContent = analyzeMock ? 'Mock backend preserved a synthetic forecast in local memory. Probabilities are uncalibrated.'
+        status.textContent = analyzeMock ? 'Mock backend preserved a synthetic forecast in the local emulator. Probabilities are uncalibrated.'
           : 'Synthetic analysis complete. Probabilities are experimental and uncalibrated.';
-      } else showReview();
+      } else if (reviewMock) showBackendReview(await reviewMock());
+      else showReview();
     } catch (error) {
       status.setAttribute('data-error', '');
       const code = error?.code?.replace(/^functions\//, '');
-      status.textContent = (analyzeMock && Object.hasOwn(mockErrors, code) ? mockErrors[code] : null) ??
+      status.textContent = (view === 'review' && reviewMock && code === 'failed-precondition'
+      ? 'The mock backend is disabled for completed-game review.'
+      : (analyzeMock || reviewMock) && Object.hasOwn(mockErrors, code) ? mockErrors[code] : null) ??
         'The synthetic workflow could not complete. Try the action again.';
     } finally {
+      busy = false;
       root.removeAttribute('aria-busy');
       for (const button of actionButtons) button.disabled = false;
-      if (analyzeMock) actionButtons[1].disabled = true;
-      scenario.disabled = false;
+      if (analyzeMock && !reviewMock) actionButtons[1].disabled = true;
+      scenario.disabled = Boolean(analyzeMock || reviewMock);
     }
   }
   actionButtons[0].addEventListener('click', () => run('analysis'));
   actionButtons[1].addEventListener('click', () => run('review'));
-  scenario.addEventListener('change', () => run('review'));
+  if (!analyzeMock && !reviewMock) scenario.addEventListener('change', () => run('review'));
+  else {
+    scenario.disabled = true;
+    get('scenario-control').hidden = true;
+  }
   for (const button of actionButtons) button.disabled = false;
   if (analyzeMock) {
-    actionButtons[1].disabled = true;
-    status.textContent = 'Local mock backend preview. Completed-game review remains available in the local synthetic demo.';
+    actionButtons[1].disabled = !reviewMock;
+    status.textContent = 'Local mock backend preview.';
   } else status.textContent = 'Run a synthetic analysis to begin.';
 }
