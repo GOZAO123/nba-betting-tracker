@@ -11,11 +11,28 @@ const lines = Object.freeze({ PTS: 17.5, REB: 4.5, AST: 2.5, "3PT": 1.5, PR: 22.
 const isoDay = time => new Date(time).toISOString().slice(0, 10);
 const fixtureId = startAt => "demo-fixture-" + startAt;
 const isTime = value => Number.isSafeInteger(value) && value >= 0;
+const fixtureMaxAge = 5 * minute;
+const historyMaxAge = minute;
+
+// Retrieval may finish after admission. It must already be observable when
+// selected, and still fresh through cutoff and application-side preservation.
+function recentObservation(observedAt, asOf, maxAge) {
+  return isTime(observedAt) && observedAt <= asOf && asOf - observedAt < maxAge;
+}
+
+function historyBefore(entries, cutoff) {
+  return Array.isArray(entries) && entries.every(entry => {
+    const observedAt = entry?.row?.observation?.observedAt;
+    return isTime(observedAt) && observedAt < cutoff;
+  });
+}
 const mockProject = "demo-nba-statistical-research";
 
 function isMockResearchEnvironment(env) {
   const project = env.GCLOUD_PROJECT || env.GOOGLE_CLOUD_PROJECT;
-  return env.FUNCTIONS_EMULATOR === "true" &&
+  const loopback = /^(127\.0\.0\.1|localhost):[0-9]+$/;
+  return loopback.test(env.FIRESTORE_EMULATOR_HOST || "") && loopback.test(env.FIREBASE_AUTH_EMULATOR_HOST || "") &&
+    env.FUNCTIONS_EMULATOR === "true" &&
     project === mockProject && (!env.GOOGLE_CLOUD_PROJECT || env.GOOGLE_CLOUD_PROJECT === project);
 }
 
@@ -49,68 +66,55 @@ function createMockProvider() {
   };
 }
 
-function createMockForecastStore(capacity = 64) {
-  const records = new Map();
-  return {
-    get: key => structuredClone(records.get(key)),
-    hasCapacity: () => records.size < capacity,
-    create(key, record) {
-      if (records.has(key) || records.size >= capacity) return false;
-      records.set(key, structuredClone(record));
-      return true;
-    }
-  };
-}
-
 function createMockResearchAnalysis({
-  HttpsError, ownerUid, enabled, loadRanker, provider = createMockProvider(), store = createMockForecastStore(),
+  HttpsError, ownerUid, enabled, loadRanker, provider = createMockProvider(), store,
   now = Date.now, tick = () => new Promise(resolve => setTimeout(resolve, 1))
 }) {
-  const pending = new Map();
-  let fixtureCache;
-  let historyCache;
   const fail = (code, message) => { throw new HttpsError(code, message); };
   const pregame = (time, startAt) => startAt - time > 10 * minute && startAt - time <= 12 * hour;
   const sameFixture = (row, startAt) => row?.datasetKind === "synthetic" && row.id === fixtureId(startAt) &&
     row.status === "scheduled" && row.startAt === startAt && row.season === 2027 && row.phase === "regular" &&
     row.playerId === playerId && row.playerTeamId === home && row.homeTeamId === home && row.awayTeamId === away;
 
-  async function run(key, startAt, admittedAt) {
-    if (!store.hasCapacity()) fail("resource-exhausted", "The local mock forecast allowance is full.");
+  async function run(key, startAt, admittedAt, claim) {
     const utcDate = isoDay(startAt);
-    if (fixtureCache?.utcDate !== utcDate || admittedAt - fixtureCache.observedAt >= 5 * minute) {
-      const rows = await provider.fixtures({ utcDate, limit: 8 });
-      if (!Array.isArray(rows) || rows.length > 8 || rows.some(row =>
-        !isTime(row?.startAt) || isoDay(row.startAt) !== utcDate || !sameFixture(row, row.startAt)) ||
-        new Set(rows.map(row => row.id)).size !== rows.length) fail("data-loss", "Invalid mock fixture evidence.");
-      fixtureCache = { utcDate, rows: structuredClone(rows), observedAt: now() };
-    }
-    const fixtureEvidence = fixtureCache;
+    const fixtureEvidence = await store.acquire("fixtures", cache =>
+      cache.utcDate === utcDate && recentObservation(cache.observedAt, now(), fixtureMaxAge), async () => {
+        const rows = await provider.fixtures({ utcDate, limit: 8 });
+        if (!Array.isArray(rows) || rows.length > 8 || rows.some(row =>
+          !isTime(row?.startAt) || isoDay(row.startAt) !== utcDate || !sameFixture(row, row.startAt)) ||
+          new Set(rows.map(row => row.id)).size !== rows.length) fail("data-loss", "Invalid mock fixture evidence.");
+        return { utcDate, rows: structuredClone(rows), observedAt: now() };
+      });
     const fixture = fixtureEvidence.rows.find(row => row.id === fixtureId(startAt));
     if (!fixture) return { status: "empty", datasetKind: "synthetic" };
 
     const historyDay = Math.floor(admittedAt / day);
-    if (historyCache?.historyDay !== historyDay || admittedAt - historyCache.observedAt >= minute) {
-      const after = historyCache?.entries.at(-1)?.cursor ?? null;
-      const batch = await provider.history({ playerId, after, cutoff: admittedAt, limit: 20 });
-      const observedAt = now();
-      if (!Array.isArray(batch) || batch.length > 20 || batch.some((entry, index) => {
-        const { event, result, observation } = entry?.row ?? {};
-        return !Number.isSafeInteger(entry?.cursor) || entry.cursor >= historyDay ||
-          entry.cursor <= (index ? batch[index - 1].cursor : after ?? 0) ||
-          event?.id !== "demo-history-" + entry.cursor || event.status !== "final" || event.season !== fixture.season ||
-          event.phase !== fixture.phase || event.homeTeamId !== home || event.teamIds?.length !== 2 ||
-          event.teamIds[0] !== home || event.teamIds[1] !== away || result?.eventId !== event.id ||
-          result.athleteId !== playerId || result.teamId !== home || result.status !== "final" || result.participation !== "played" ||
-          event.startAt !== entry.cursor * day || !isTime(event.finalAt) || event.finalAt <= event.startAt ||
-          observation?.kind !== "archived_snapshot" || !isTime(observation.observedAt) ||
-          observation.observedAt < event.finalAt || observation.observedAt >= admittedAt ||
-          !["PTS", "REB", "AST", "3PT", "MIN"].every(stat => Number.isSafeInteger(result.stats?.[stat]) && result.stats[stat] >= 0) ||
-          result.stats.MIN < 1 || result.stats.MIN > 60;
-      })) fail("data-loss", "Invalid mock historical evidence.");
-      historyCache = { entries: [...(historyCache?.entries ?? []), ...structuredClone(batch)].slice(-20), historyDay, observedAt };
-    }
-    const historicalEvidence = historyCache;
+    const historicalEvidence = await store.acquire("history", cache =>
+      cache.historyDay === historyDay && recentObservation(cache.observedAt, now(), historyMaxAge) &&
+      historyBefore(cache.entries, admittedAt), async historyCache => {
+        const previous = historyCache && isTime(historyCache.observedAt) && historyCache.observedAt <= now() &&
+          historyBefore(historyCache.entries, admittedAt) ? historyCache.entries : [];
+        const after = previous.at(-1)?.cursor ?? null;
+        const batch = await provider.history({ playerId, after, cutoff: admittedAt, limit: 20 });
+        const observedAt = now();
+        if (!Array.isArray(batch) || batch.length > 20 || batch.some((entry, index) => {
+          const { event, result, observation } = entry?.row ?? {};
+          return !Number.isSafeInteger(entry?.cursor) || entry.cursor >= historyDay ||
+            entry.cursor <= (index ? batch[index - 1].cursor : after ?? 0) ||
+            event?.id !== "demo-history-" + entry.cursor || event.status !== "final" || event.season !== fixture.season ||
+            event.phase !== fixture.phase || event.homeTeamId !== home || event.teamIds?.length !== 2 ||
+            event.teamIds[0] !== home || event.teamIds[1] !== away || result?.eventId !== event.id ||
+            result.athleteId !== playerId || result.teamId !== home || result.status !== "final" || result.participation !== "played" ||
+            event.startAt !== entry.cursor * day || !isTime(event.finalAt) || event.finalAt <= event.startAt ||
+            observation?.kind !== "archived_snapshot" || !isTime(observation.observedAt) ||
+            observation.observedAt < event.finalAt || observation.observedAt >= admittedAt ||
+            !["PTS", "REB", "AST", "3PT", "MIN"].every(stat => Number.isSafeInteger(result.stats?.[stat]) && result.stats[stat] >= 0) ||
+            result.stats.MIN < 1 || result.stats.MIN > 60;
+        })) fail("data-loss", "Invalid mock historical evidence.");
+        return { entries: [...previous, ...structuredClone(batch)].slice(-20), historyDay, observedAt };
+      });
+    if (!historyBefore(historicalEvidence.entries, admittedAt)) fail("data-loss", "Mock history exceeds its admission cutoff.");
     if (historicalEvidence.entries.length < 20 || historicalEvidence.entries.at(-1).cursor !== historyDay - 1) {
       return { status: "insufficient", datasetKind: "synthetic" };
     }
@@ -118,8 +122,11 @@ function createMockResearchAnalysis({
     const latestObservation = Math.max(fixtureEvidence.observedAt, historicalEvidence.observedAt);
     if (now() === latestObservation) await tick();
     const cutoff = now();
-    const deadline = Math.min(startAt - 10 * minute, fixtureEvidence.observedAt + 6 * hour, historicalEvidence.observedAt + 24 * hour);
-    if (!pregame(cutoff, startAt) || cutoff <= latestObservation || cutoff >= deadline) {
+    const deadline = Math.min(startAt - 10 * minute, fixtureEvidence.observedAt + 6 * hour, historicalEvidence.observedAt + 24 * hour,
+      fixtureEvidence.observedAt + fixtureMaxAge, historicalEvidence.observedAt + historyMaxAge);
+    const freshAt = asOf => recentObservation(fixtureEvidence.observedAt, asOf, fixtureMaxAge) &&
+      recentObservation(historicalEvidence.observedAt, asOf, historyMaxAge);
+    if (!pregame(cutoff, startAt) || cutoff <= latestObservation || cutoff >= deadline || !freshAt(cutoff)) {
       fail("failed-precondition", "Mock forecast pregame window or evidence freshness closed.");
     }
     const target = { eventId: fixture.id, athleteId: playerId, teamId: home, opponentId: away,
@@ -147,10 +154,10 @@ function createMockResearchAnalysis({
         deadline, upstreamFreshness: "mock_only" },
       rows
     };
-    if (!store.create(key, { datasetKind: "synthetic", input, output })) {
-      const existing = store.get(key);
+    if (!await store.create(key, { datasetKind: "synthetic", input, output }, claim)) {
+      const existing = await store.get(key);
       if (existing) return existing.output;
-      fail("resource-exhausted", "The local mock forecast allowance is full.");
+      fail("aborted", "Mock forecast preservation could not be confirmed.");
     }
     return structuredClone(output);
   }
@@ -169,14 +176,13 @@ function createMockResearchAnalysis({
     const startAt = (Math.floor(admittedAt / windowMs) + 1) * windowMs;
     if (!pregame(admittedAt, startAt)) return { status: "empty", datasetKind: "synthetic" };
     const key = "synthetic:" + fixtureId(startAt) + ":" + playerId;
-    const existing = store.get(key);
+    const existing = await store.get(key);
     if (existing) return existing.output;
-    if (!pending.has(key)) {
-      const operation = run(key, startAt, admittedAt).finally(() => pending.delete(key));
-      pending.set(key, operation);
-    }
-    return structuredClone(await pending.get(key));
+    return store.run(key, async claim => {
+      const existing = await store.get(key);
+      return existing ? existing.output : run(key, startAt, admittedAt, claim);
+    });
   };
 }
 
-module.exports = { createMockForecastStore, createMockProvider, createMockResearchAnalysis, isMockResearchEnvironment };
+module.exports = { createMockProvider, createMockResearchAnalysis, isMockResearchEnvironment };

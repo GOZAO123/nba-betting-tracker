@@ -30,17 +30,24 @@ const mockOptions = {
   now: () => mockTime++,
   loadRanker: async () => (await import(pathToFileURL(join(models, 'research-candidate-ranking.mjs')))).rankResearchCandidates
 };
-const analyze = mockAnalysis.createMockResearchAnalysis(mockOptions);
-const empty = mockAnalysis.createMockResearchAnalysis({
-  ...mockOptions, provider: { fixtures: () => [] }
+const forecasts = new Map();
+const analyze = mockAnalysis.createMockResearchAnalysis({
+  ...mockOptions, store: {
+    get: key => forecasts.get(key),
+    run: (_key, operation) => operation(),
+    acquire: (_key, _fresh, load) => load(),
+    create: (key, record) => { forecasts.set(key, record); return true; }
+  }
 });
-const full = mockAnalysis.createMockResearchAnalysis({
-  ...mockOptions, store: mockAnalysis.createMockForecastStore(0)
+const empty = mockAnalysis.createMockResearchAnalysis({
+  ...mockOptions, provider: { fixtures: () => [] },
+  store: { get: () => undefined, run: (_key, operation) => operation(), acquire: (_key, _fresh, load) => load() }
 });
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   if (path === prefix + 'mock-research-test' && req.method === 'POST') {
     backendCalls++;
+    if (backendMode === 'full') { res.writeHead(200).end(JSON.stringify({ code: 'resource-exhausted' })); return; }
     if (backendMode === 'unavailable') { res.writeHead(503).end(); return; }
     let response;
     try {
@@ -48,7 +55,7 @@ const server = createServer(async (req, res) => {
       for await (const chunk of req) chunks.push(chunk);
       const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const uid = backendMode === 'denied' ? 'non-owner' : 'synthetic-browser-user';
-      const handler = backendMode === 'empty' ? empty : backendMode === 'full' ? full : analyze;
+      const handler = backendMode === 'empty' ? empty : analyze;
       response = { data: await handler({ data, auth: { uid, token: { email_verified: true } } }) };
     } catch (error) { response = { code: error.code ?? 'internal' }; }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(response));
@@ -250,6 +257,11 @@ try {
     const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-rc=file]' });
     await call('DOM.setFileInputFiles', { nodeId, files: [path] });
   };
+  await dimensions(1080, 1300, false);
+  await setFile('desktop-import.json', JSON.stringify(createSyntheticResearchDemo()));
+  await wait("document.querySelector('[data-rc=source]').textContent === 'Imported synthetic research'");
+  await dimensions(390, 1050, true);
+  await wait('innerWidth === 390');
   await setFile('bad.json', '{');
   await wait("document.querySelector('[data-rc=status]').textContent.includes('not valid JSON')");
   const report = createSyntheticResearchDemo();
@@ -320,6 +332,11 @@ try {
   assert.match(await workflowSummary(), /Completed fixtures: 1 · Resolved player observations: 1 · Unresolved participation: 0 · Scored observations: 1 · Timing-qualified: 0/);
   await dimensions(390, 1050, true);
   await wait('innerWidth === 390');
+  await click('[data-rw=analyze]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('Synthetic analysis complete')");
+  assert.equal(await js("document.querySelectorAll('#researchWorkflow .rc-card').length"), 8);
+  await click('[data-rw=review]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('Errors are descriptive')");
   await click('#researchWorkflow details summary');
   await js("document.getElementById('researchWorkflow').scrollIntoView()");
   await screenshot('research-workflow-android-390.png');

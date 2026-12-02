@@ -1196,13 +1196,17 @@ exports.ledgerReconcileReviewedInactive = onCall(
 
 const { createMockResearchAnalysis, isMockResearchEnvironment } = require("./mock-research-analysis");
 if (isMockResearchEnvironment(process.env)) {
+  const { createMockResearchPersistence } = require("./mock-research-firestore");
+  const { FieldValue } = require("firebase-admin/firestore");
+  const ownerUid = process.env.NBA_RESEARCH_DEMO_OWNER_UID;
   const runMockResearch = createMockResearchAnalysis({
     HttpsError,
-    ownerUid: process.env.NBA_RESEARCH_DEMO_OWNER_UID,
+    ownerUid,
+    store: createMockResearchPersistence({ db: getFirestore(), ownerUid, HttpsError, serverTimestamp: FieldValue.serverTimestamp }),
     enabled: () => process.env.NBA_RESEARCH_MOCK_ENABLED === "true",
     loadRanker: async () => (await import("./research-models/research-candidate-ranking.mjs")).rankResearchCandidates
   });
   Object.assign(exports, {
-    researchAnalyzeMock: onCall({ region: "europe-west1", timeoutSeconds: 20, maxInstances: 1 }, runMockResearch)
+    researchAnalyzeMock: onCall({ region: "europe-west1", timeoutSeconds: 20, maxInstances: 2 }, runMockResearch)
   });
 }
