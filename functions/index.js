@@ -1219,7 +1219,17 @@ if (isMockResearchEnvironment(process.env)) {
     enabled,
     loadRanker: async () => (await import("./research-models/research-candidate-ranking.mjs")).rankResearchCandidates
   });
+  const { createBigBallsActions } = require("./bigballs-research");
+  const { createBigBallsStore } = require("./bigballs-research-store");
+  // Binding a retained evidence source is a test harness operation. No live
+  // transport or secret is bound to an exported callable in this milestone.
+  const genuine = createBigBallsActions({ HttpsError, ownerUid, enabled: () => false, mode: "retained-replay",
+    store: ownerUid ? createBigBallsStore({ db: getFirestore(), ownerUid, HttpsError,
+      serverTimestamp: FieldValue.serverTimestamp, mode: "retained-replay" }) : null,
+    loadNative: () => import("./research-models/tools/bigballs-backend-native.mjs") });
   Object.assign(exports, {
+    researchAnalyzeGenuine: onCall({ region: "europe-west1", timeoutSeconds: 30, maxInstances: 2 }, genuine.analyze),
+    researchReviewGenuine: onCall({ region: "europe-west1", timeoutSeconds: 30, maxInstances: 2 }, genuine.review),
     researchReviewMock: onCall({ region: "europe-west1", timeoutSeconds: 30, maxInstances: 2 }, review),
     researchAnalyzeMock: onCall({ region: "europe-west1", timeoutSeconds: 20, maxInstances: 2 }, runMockResearch)
   });

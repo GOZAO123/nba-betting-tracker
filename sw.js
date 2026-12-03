@@ -1,16 +1,16 @@
 /* Update 76.1C.4
    Each worker serves only its verified release snapshot. Keep the cache version and
    the byte digests in sync whenever the HTML, worker, or a listed asset changes. */
-const APP_CACHE = 'nba-tracker-shell-v77-0ca';
-const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-0a', 'nba-tracker-shell-v77-0a1', 'nba-tracker-shell-v77-0b', 'nba-tracker-shell-v77-0c'];
+const APP_CACHE = 'nba-tracker-shell-v77-0d1';
+const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-0a', 'nba-tracker-shell-v77-0a1', 'nba-tracker-shell-v77-0b', 'nba-tracker-shell-v77-0c', 'nba-tracker-shell-v77-0ca'];
 const SHELL_ASSETS = {
-  'index.html': 'f2407097f39c92c6affaeb9e5823c85f65ba874dba9f048c38cbdede6c6a2de2',
+  'index.html': '2b9894f1ff78bf97e2272e4214d78a8adcd5c570a22998b1033fef07cc78a54c',
   'manifest.webmanifest': 'dfb69b7aa5ac76618bce020360a3a90fae7b6b03a12756c51165eaff160047bb',
   'icon.svg': '7e9f601c59e9d6a1461dc24713054dbf948dc841d427bd0ebcb3164c5f784cab',
   'research-center.mjs': '5f4489ba51d876b6a9dfb02976f2405c5262e7bfe4ad2987d82ad97e97aeb240',
   'research-center-report.mjs': 'fc258b7737827b5be823c48c4aeee1cce804280fd217d16e94ed26584b1bbbca',
   'research-center-demo.mjs': '81cbde87aaacf647386a6b55367f7709022837260edd1e3a90be9e9f82d49015',
-  'research-workflow.mjs': '2daf95dfc16ec92d9a09845c972495df8c2ed9a93e6a4e00df3e6e0bff2d9b1f',
+  'research-workflow.mjs': 'af52e80f60802cf8dee6cad7c5472e130beef4c9bcf8c815696eaccde7e7d200',
   'research-candidate-ranking.mjs': 'eb9ca8c140be1a44fca4db5bd3368fa8764ecfa02e29b0d514d7f36e0b3bbe10',
   'historical-evidence-adapter.mjs': '317c2b1f34946853e65317c9a04607e4bf2622f8eb3c377ad63b4de43a4f8f4a',
   'player-statistical-features.mjs': '371eb4ef05ef5e2152207f2db268dd578897f7514e2241dc01dcb5d63904251f',

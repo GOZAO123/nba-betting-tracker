@@ -1,0 +1,229 @@
+"use strict";
+
+const { createHash, randomUUID } = require("node:crypto");
+const { createResearchAcquirer } = require("./mock-research-firestore");
+const { requestPath } = require("./bigballs-transport");
+const hash = text => createHash("sha256").update(text).digest("hex");
+const batch = 6;
+const contract = "bigballs:nba:native-statistical-forecast:v1";
+const immutableResultStatuses = new Set(["played", "explicit_dnp", "cancelled"]);
+
+function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = Date.now, mode }) {
+  const test = mode === "prospective-test";
+  if (!["retained-replay", "prospective", "prospective-test"].includes(mode) || !ownerUid ||
+      (test && (db.projectId !== "demo-nba-statistical-research" ||
+        !/^127\.0\.0\.1:[0-9]+$/.test(process.env.FIRESTORE_EMULATOR_HOST || "")))) {
+    throw new Error("Missing Big Balls storage scope.");
+  }
+  const datasetKind = test ? "synthetic" : "genuine";
+  const fail = (code, message) => { throw new HttpsError(code, message); };
+  const root = db.collection("bigBallsResearchPersistence").doc(hash(mode + ":" + ownerUid));
+  const evidence = test ? root.collection("testEvidence") : db.collection("bigBallsResearchEvidence");
+  const acquire = createResearchAcquirer({ db, HttpsError, serverTimestamp, now, kind: test ? "bigballs-test" : "bigballs", datasetKind,
+    cacheRef: path => evidence.doc(hash(path)) });
+  const cursorRef = root.collection("control").doc("discovery");
+  const forecastRef = key => root.collection("forecasts").doc(hash(key));
+  const pendingRef = key => root.collection("pending").doc(hash(key));
+  const outcomeRef = key => root.collection("outcomes").doc(hash(key));
+
+  function readForecast(snapshot) {
+    if (!snapshot.exists) return null;
+    const raw = snapshot.get("nativePayload");
+    const sha256 = snapshot.get("sha256");
+    if (typeof raw !== "string" || hash(raw) !== sha256) return { exclusion: "invalid_forecast_fingerprint" };
+    let value;
+    try { value = JSON.parse(raw); } catch { return { exclusion: "invalid_forecast_payload" }; }
+    if (value?.contract !== contract || value.datasetKind !== datasetKind || value.timing !== "schedule_only" ||
+        snapshot.get("mode") !== mode) return { exclusion: "invalid_forecast_scope" };
+    const preservedAt = mode === "retained-replay" ? snapshot.get("originalPreservedAt") : snapshot.get("createdAt")?.toMillis();
+    if (!(preservedAt >= value.generatedAt && preservedAt < value.deadline)) {
+      return { exclusion: preservedAt >= value.deadline ? "late_preservation" : "invalid_preservation_time", sha256 };
+    }
+    return { value, sha256, preservedAt };
+  }
+
+  async function quarantine(key) {
+    await db.runTransaction(async tx => {
+      const current = readForecast(await tx.get(forecastRef(key)));
+      const pending = await tx.get(pendingRef(key));
+      const exclusion = root.collection("exclusions").doc(hash(key));
+      const existing = await tx.get(exclusion);
+      if (current && !current.exclusion) return;
+      if (!existing.exists) tx.create(exclusion, { key, reason: current?.exclusion ?? "missing_forecast",
+        forecastSha256: current?.sha256 ?? null, createdAt: serverTimestamp() });
+      if (pending.exists) tx.delete(pending.ref);
+    });
+  }
+
+  return {
+    async claimDiscovery(scope) {
+      const token = randomUUID();
+      return db.runTransaction(async tx => {
+        const previous = await tx.get(cursorRef);
+        if (previous.get("until") > now()) return null;
+        const cursor = previous.get("scope") === scope ? previous.get("cursor") : null;
+        tx.set(cursorRef, { scope, cursor: cursor ?? null, token, until: now() + 35_000 });
+        return { token, cursor: cursor ?? null };
+      });
+    },
+    async releaseDiscovery(token, cursor) {
+      await db.runTransaction(async tx => {
+        const current = await tx.get(cursorRef);
+        if (current.get("token") === token && current.get("until") > now()) {
+          tx.update(cursorRef, { cursor, until: 0 });
+        }
+      });
+    },
+    async acquire(profile, ttl, dispatch, canStart) {
+      if (mode === "retained-replay") fail("failed-precondition", "Retained replay cannot acquire evidence.");
+      const path = requestPath(profile);
+      return acquire(path, cached => {
+        const age = now() - Date.parse(cached.meta.retrievedAtUtc);
+        return age >= 0 && age < ttl;
+      }, async (_previous, token) => {
+        const captured = await dispatch(profile, token);
+        if (captured?.meta?.datasetKind !== datasetKind || captured.meta.acquisitionRef !== token ||
+            captured.meta.requestUrl !== "https://api.bigballsdata.com" + path || typeof captured.body !== "string" ||
+            captured.body.length > 524_288 || hash(Buffer.from(captured.body, "base64")) !== captured.meta.sha256) {
+          fail("data-loss", "Invalid genuine acquisition receipt.");
+        }
+        return captured;
+      }, canStart);
+    },
+    async get(key) {
+      const record = readForecast(await forecastRef(key).get());
+      if (record?.exclusion) await quarantine(key);
+      return record;
+    },
+    async create(value, replay) {
+      if (value?.contract !== contract || value.kind !== "forecast" || value.datasetKind !== datasetKind ||
+          value.timing !== "schedule_only" || (value.target?.actualTipOffUtc !== null) ||
+          !(value.cutoff <= value.generatedAt && value.generatedAt < value.deadline) ||
+          !Array.isArray(value.receipts) || !value.receipts.length ||
+          !Array.isArray(value.historicalProvenance?.sources) || !value.historicalProvenance.sources.length ||
+          [...value.receipts, ...value.historicalProvenance.sources].some(receipt =>
+            receipt.datasetKind !== datasetKind || !(Date.parse(receipt.retrievedAtUtc) < value.cutoff))) {
+        fail("failed-precondition", "Invalid genuine native forecast.");
+      }
+      const key = value.target.matchId + ":" + value.target.playerId;
+      const nativePayload = JSON.stringify(value);
+      const sha256 = hash(nativePayload);
+      if (Buffer.byteLength(nativePayload) > 800_000) fail("resource-exhausted", "Native forecast exceeds storage bound.");
+      if (mode === "retained-replay" ? replay?.forecastSha256 !== sha256 || replay?.datasetKind !== "genuine" ||
+          !(replay.preservedAt >= value.generatedAt && replay.preservedAt < value.deadline) : replay !== undefined) {
+        fail("failed-precondition", "Invalid replay provenance.");
+      }
+      const ref = forecastRef(key);
+      const inserted = await db.runTransaction(async tx => {
+        const existing = await tx.get(ref);
+        if (existing.exists) {
+          if (mode === "retained-replay" && existing.get("sha256") !== sha256) fail("already-exists", "Conflicting replay forecast.");
+          return false;
+        }
+        if (mode !== "retained-replay" && now() >= value.deadline) fail("failed-precondition", "Forecast preservation window closed.");
+        tx.create(ref, { nativePayload, sha256, mode, createdAt: serverTimestamp(),
+          ...(replay && { originalPreservedAt: replay.preservedAt }) });
+        tx.create(pendingRef(key), { key, checkAfter: value.target.scheduledStartAt });
+        return true;
+      });
+      const record = readForecast(await ref.get());
+      if (record?.exclusion) await quarantine(key);
+      return { inserted: inserted && !record?.exclusion, record };
+    },
+    async due(asOf) {
+      const query = await root.collection("pending").where("checkAfter", "<=", asOf).orderBy("checkAfter").limit(batch + 1).get();
+      const documents = query.docs.slice(0, batch);
+      const records = documents.length ? await db.getAll(...documents.map(doc => forecastRef(doc.get("key")))) : [];
+      return Promise.all(records.map(async (snapshot, index) => {
+        const key = documents[index].get("key");
+        const record = readForecast(snapshot);
+        if (!record || record.exclusion) {
+          await quarantine(key);
+          return { key, exclusion: record?.exclusion ?? "missing_forecast" };
+        }
+        return record;
+      }));
+    },
+    async pending(asOf) {
+      const queue = root.collection("pending");
+      const [due, future] = await Promise.all([
+        queue.where("checkAfter", "<=", asOf).limit(1).get(), queue.where("checkAfter", ">", asOf).limit(1).get()
+      ]);
+      return { dueRemaining: !due.empty, waiting: !future.empty, discoveryPending: false };
+    },
+    async defer(key, checkAfter) {
+      const ref = pendingRef(key);
+      await db.runTransaction(async tx => {
+        const current = await tx.get(ref);
+        if (current.exists && current.get("checkAfter") < checkAfter) tx.update(ref, { checkAfter });
+      });
+    },
+    async observeTerminal(matchId, result) {
+      const status = result.status === "missing_box" ? "finished" : result.status;
+      if (!["finished", "cancelled"].includes(status) || result.lifecycleStatus !== status ||
+          result.lifecycleReceipt?.datasetKind !== datasetKind) fail("failed-precondition", "Invalid terminal lifecycle evidence.");
+      const ref = root.collection("terminalFixtures").doc(hash(matchId));
+      return db.runTransaction(async tx => {
+        const previous = await tx.get(ref);
+        if (previous.exists) return previous.get("status") === status;
+        tx.create(ref, { status, lifecycleSha256: result.lifecycleReceipt.rawSha256, observedAt: result.lifecycleReceipt.observedAt,
+          createdAt: serverTimestamp() });
+        return true;
+      });
+    },
+    async save(key, forecastSha256, result, originalSha256) {
+      const cancelled = result.status === "cancelled";
+      if (!immutableResultStatuses.has(result.status) || result.lifecycleStatus !== (cancelled ? "cancelled" : "finished") ||
+          result.lifecycleReceipt?.datasetKind !== datasetKind ||
+          (cancelled ? result.boxReceipt !== null || Object.hasOwn(result, "actuals") : result.boxReceipt?.datasetKind !== datasetKind)) {
+        fail("failed-precondition", "An unresolved result cannot be frozen.");
+      }
+      const value = mode === "retained-replay" ? result : { contract, kind: "result", datasetKind,
+        revision: 1, forecastSha256, previousSha256: null, ...result };
+      const payload = JSON.stringify(value);
+      const sha256 = hash(payload);
+      if (value.forecastSha256 !== forecastSha256 || value.contract !== contract || value.kind !== "result" ||
+          value.datasetKind !== datasetKind || value.revision !== 1 || value.previousSha256 !== null ||
+          (mode === "retained-replay" && originalSha256 !== sha256)) fail("failed-precondition", "Invalid native result linkage.");
+      if (Buffer.byteLength(payload) > 800_000) fail("resource-exhausted", "Native result exceeds storage bound.");
+      const ref = outcomeRef(key);
+      return db.runTransaction(async tx => {
+        const forecast = readForecast(await tx.get(forecastRef(key)));
+        const old = await tx.get(ref);
+        if (forecast?.sha256 !== forecastSha256 ||
+            !(forecast.preservedAt < value.lifecycleReceipt.observedAt &&
+              (cancelled || value.lifecycleReceipt.observedAt <= value.boxReceipt.observedAt))) fail("failed-precondition", "Native result predates forecast.");
+        if (old.exists) {
+          const saved = JSON.parse(old.get("nativePayload"));
+          if (saved.forecastSha256 !== forecastSha256 || saved.status !== value.status ||
+              saved.lifecycleReceipt.rawSha256 !== value.lifecycleReceipt.rawSha256 ||
+              saved.boxReceipt?.rawSha256 !== value.boxReceipt?.rawSha256) {
+            fail("already-exists", "Conflicting immutable native outcome.");
+          }
+          return false;
+        }
+        tx.create(ref, { nativePayload: payload, sha256, forecastSha256, key, mode, createdAt: serverTimestamp() });
+        tx.delete(pendingRef(key));
+        return true;
+      });
+    },
+    async recent() {
+      const outcomes = await root.collection("outcomes").orderBy("createdAt", "desc").limit(batch).get();
+      if (outcomes.empty) return [];
+      const forecasts = await db.getAll(...outcomes.docs.map(doc => forecastRef(doc.get("key"))));
+      return outcomes.docs.flatMap((doc, index) => {
+        const record = readForecast(forecasts[index]);
+        if (!record || record.exclusion) return [];
+        const payload = doc.get("nativePayload");
+        const result = JSON.parse(payload);
+        if (hash(payload) !== doc.get("sha256") || record?.sha256 !== doc.get("forecastSha256") ||
+            result.forecastSha256 !== record.sha256 || result.datasetKind !== datasetKind) {
+          fail("data-loss", "Native result fingerprint mismatch.");
+        }
+        return [{ forecast: record.value, result, qualification: "schedule_only", outcomeSha256: doc.get("sha256") }];
+      });
+    }
+  };
+}
+
+module.exports = { createBigBallsStore };

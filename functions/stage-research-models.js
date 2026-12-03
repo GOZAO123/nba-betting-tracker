@@ -12,6 +12,14 @@ const shared = [
 
 function stageResearchModels(destination = join(__dirname, "research-models")) {
   mkdirSync(destination, { recursive: true });
+  const native = ["bigballs-backend-native", "bigballs-native-forecast", "bigballs-native-evidence",
+    "bigballs-prospective-research", "bigballs-history"];
+  const nativeDestination = join(destination, "tools");
+  mkdirSync(nativeDestination, { recursive: true });
+  for (const name of native) {
+    const file = name + ".mjs";
+    copyFileSync(join(__dirname, "..", "tools", file), join(nativeDestination, file));
+  }
   for (const name of shared) {
     const file = name + ".mjs";
     copyFileSync(join(__dirname, "..", file), join(destination, file));

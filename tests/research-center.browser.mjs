@@ -19,6 +19,7 @@ const prefix = '/preview/nba-betting-tracker/';
 let blockWorkflow = false;
 let backendMode = 'disabled';
 let backendCalls = 0;
+let retainedCalls = 0;
 let reviewCalls = 0;
 let reviewMode = 'empty';
 const mockReview = (status, items = []) => ({ datasetKind: 'synthetic', status, items,
@@ -54,6 +55,13 @@ const empty = mockAnalysis.createMockResearchAnalysis({
 });
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
+  if (path === prefix + 'retained-test' && req.method === 'POST') {
+    retainedCalls++;
+    const data = { status: 'ok', mode: 'retained-replay', datasetKind: 'genuine', newlyReconciled: 0,
+      alreadyReviewed: 1, forecasts: [{ startAt: Date.parse('2026-12-01T22:00:00Z'), markets: [] }], evaluation: null };
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
+    return;
+  }
   if (path === prefix + 'mock-review-test' && req.method === 'POST') {
     reviewCalls++;
     const player = { playerLabel: 'Jordan Orbit · synthetic', fixtureId: 'demo-fixture-local', status: 'played',
@@ -107,8 +115,8 @@ const stubs = {
     'export const getDocsFromServer=()=>{fixtureFirestoreCalls++;},getDocFromServer=getDocsFromServer,' +
     'runTransaction=getDocsFromServer,serverTimestamp=()=>null;',
   'firebase-functions.js': 'export const getFunctions=()=>({}),connectFunctionsEmulator=()=>{};' +
-    'export const httpsCallable=(_,name)=>async data=>{if(name!=="researchAnalyzeMock"&&name!=="researchReviewMock"){fixtureFirestoreCalls++;return;}' +
-    'const reply=await fetch(name==="researchReviewMock"?"./mock-review-test":"./mock-research-test",{method:"POST",body:JSON.stringify(data)});' +
+    'export const httpsCallable=(_,name)=>async data=>{if(!["researchAnalyzeMock","researchReviewMock","researchAnalyzeGenuine","researchReviewGenuine"].includes(name)){fixtureFirestoreCalls++;return;}' +
+    'const reply=await fetch(name.endsWith("Genuine")?"./retained-test":name==="researchReviewMock"?"./mock-review-test":"./mock-research-test",{method:"POST",body:JSON.stringify(data)});' +
     'if(!reply.ok)throw Object.assign(new Error(),{code:"functions/unavailable"});' +
     'const result=await reply.json(); if(result.code)throw Object.assign(new Error(),{code:"functions/"+result.code});return result;};'
 };
@@ -454,6 +462,18 @@ try {
   assert.equal(reviewCalls, 4);
   assert.equal(external.length, mockExternal);
   assert.equal(await js('fixtureFirestoreCalls'), 1);
+  assert.deepEqual(pageErrors, []);
+  await call('Page.navigate', { url: origin + prefix + '?researchPrototype=1&researchBackend=retained' });
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('Live acquisition disabled')");
+  await click('[data-tab=research]');
+  assert.deepEqual(await changeBackendScenario(), [true, true]);
+  assert.equal(retainedCalls, 0);
+  await click('[data-rw=analyze]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('Retained genuine forecast replay')");
+  await click('[data-rw=review]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('Retained genuine review')");
+  assert.equal(retainedCalls, 2);
+  assert.ok(await fit());
   assert.deepEqual(pageErrors, []);
   console.log('Chromium passed existing startup, navigation, report import and synthetic review, plus local mock analysis, error states and desktop/mobile layout.');
   console.log('Screenshots: ' + output);

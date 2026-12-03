@@ -43,7 +43,7 @@ function read(directory, filename, kind) {
   return envelope;
 }
 
-function verifyHistoryAcquisition(sources, acquisition, datasetKind) {
+export function verifyHistoryAcquisition(sources, acquisition, datasetKind) {
   check(Array.isArray(acquisition) && acquisition.length === sources.length,
     'Missing or incomplete historical acquisition classification');
   const identity = item => JSON.stringify([item.requestUrl, item.rawSha256, item.retrievedAtUtc]);
@@ -63,33 +63,39 @@ export function freezeNativeForecast(request, directory) {
   check(request?.contract === contract &&
     !existsSync(join(path, 'forecast.json')) && !existsSync(join(path, 'seal.json')),
   'Invalid request or existing frozen forecast');
+  const value = buildNativeForecast(request, { startedAt });
+  const forecast = write(path, 'forecast.json', value);
+  const preservedAt = Date.now();
+  check(preservedAt >= value.generatedAt && preservedAt < value.deadline, 'Forecast write missed deadline; artifact is unsealed');
+  const seal = write(path, 'seal.json', { contract, kind: 'seal', datasetKind: value.datasetKind, forecastSha256: forecast.sha256, preservedAt });
+  return { forecast, seal };
+}
+
+export function buildNativeForecast(request, { now = Date.now, startedAt = now(), read = readArtifact,
+  buildResearch = buildBigBallsResearch } = {}) {
   const { datasetKind } = request;
-  check(isDatasetKind(datasetKind), 'Explicit forecast dataset classification is required');
+  check(request?.contract === contract && isDatasetKind(datasetKind), 'Explicit forecast dataset classification is required');
   const cutoff = utc(request.cutoffUtc);
   check(cutoff <= startedAt, 'Forecast cutoff is in the future');
-  const { target, receipts, deadline, policy } = targetEvidence(request, startedAt, cutoff);
-  const research = buildBigBallsResearch({ contract: researchContract, cutoffUtc: request.cutoffUtc,
+  const { target, receipts, deadline, policy } = targetEvidence(request, startedAt, cutoff, read);
+  const research = buildResearch({ contract: researchContract, cutoffUtc: request.cutoffUtc,
     subjectKey: target.namespaced.player.key, rawEvidence: request.rawHistory, syntheticLines: request.syntheticLines });
   check(research.seasonStartingYear === target.seasonStartingYear &&
     research.provenance.appearances.every(row => row.match.nativeId !== target.matchId &&
       row.chronology.nbaLocalGameDate < target.gameDate), 'Historical and target chronology conflict');
   check(research.eligibility.admittedAppearances >= 20, 'Full admitted last-20 baseline required for this pilot');
   const historySources = verifyHistoryAcquisition(research.provenance.sources, request.historyAcquisition, datasetKind);
-  const generatedAt = Date.now();
+  const generatedAt = now();
   check(generatedAt >= startedAt && generatedAt < deadline, 'Forecast generation missed its pregame deadline');
   const baselines = Object.fromEntries(markets.map(market => [market, {
     last5: research.features.windows.last5.markets[market].mean,
     last20: research.features.windows.last20.markets[market].mean
   }]));
-  const forecast = write(path, 'forecast.json', { contract, kind: 'forecast', datasetKind, cutoff, generatedAt, deadline,
+  return { contract, kind: 'forecast', datasetKind, cutoff, generatedAt, deadline,
     target, receipts, evidencePolicy: policy, participationCondition: 'conditional_on_playing', historicalProvenance: { ...research.provenance, sources: historySources }, features: research.features,
     projection: research.projection, baselines, syntheticProbabilities: research.probabilityDemonstrations,
     timing: 'schedule_only', qualificationLimit: 'provider_schedule_and_locally_observed_evidence',
-    purpose: 'experimental_statistical_evaluation_only' });
-  const preservedAt = Date.now();
-  check(preservedAt >= generatedAt && preservedAt < deadline, 'Forecast write missed deadline; artifact is unsealed');
-  const seal = write(path, 'seal.json', { contract, kind: 'seal', datasetKind, forecastSha256: forecast.sha256, preservedAt });
-  return { forecast, seal };
+    purpose: 'experimental_statistical_evaluation_only' };
 }
 
 function frozen(directory) {
@@ -187,7 +193,7 @@ export function recordNativeTiming(input, directory, trustedReviewSha256) {
   return append(path, 'timing', forecast, entries, value);
 }
 
-function resultFromBox(box, target) {
+export function resultFromBox(box, target) {
   const rows = subjectRows(box.payload, target);
   const { data, meta } = box.payload;
   const total = data.home.length + data.away.length;
@@ -263,7 +269,18 @@ function observation(directory) {
 
 export function evaluateNativeForecasts(directories) {
   check(Array.isArray(directories) && directories.length > 0, 'Expected frozen forecast directories');
-  const rows = directories.map(directory => observation(privateDirectory(directory)));
+  return evaluateNativeObservations(directories.map(directory => observation(privateDirectory(directory))));
+}
+
+// Read-only import verifies the original envelope, seal and journal hashes.
+export function readNativeReplay(directory) {
+  const path = privateDirectory(directory);
+  return { ...frozen(path), observation: observation(path),
+    results: journal(path, 'result', frozen(path).forecast) };
+}
+
+export function evaluateNativeObservations(rows) {
+  check(Array.isArray(rows) && rows.length > 0, 'Expected native observations');
   const datasetKind = rows[0].forecast.datasetKind;
   check(rows.every(row => row.forecast.datasetKind === datasetKind), 'Mixed forecast dataset classifications');
   const keys = new Set(rows.map(({ forecast }) => forecast.target.matchId + ':' + forecast.target.playerId));

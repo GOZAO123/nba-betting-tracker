@@ -39,6 +39,10 @@ function utcTime(value) {
 function readEvidence(stem, path, sourceRef) {
   const metadata = JSON.parse(readFileSync(stem + '.json', 'utf8'));
   const bytes = readFileSync(stem + '.body');
+  return validateHistoryResponse(bytes, metadata, path, sourceRef);
+}
+
+export function validateHistoryResponse(bytes, metadata, path, sourceRef) {
   const hash = createHash('sha256').update(bytes).digest('hex');
   requireEvidence(metadata.requestUrl === origin + path && metadata.httpStatus === 200 &&
     metadata.sha256 === hash, 'URL, HTTP status or SHA-256 mismatch for ' + sourceRef);
@@ -76,9 +80,8 @@ function minutesOf(row) {
   };
 }
 
-function readBox(stem, match, sides) {
+function parseBox({ payload, source }, match, sides) {
   const id = match.match_id;
-  const { payload, source } = readEvidence(stem, '/v1/nba/games/' + id + '/box', 'bigballs:box:' + id);
   const { data, meta } = payload;
   requireEvidence(object(data) && sideNames.every(side => Array.isArray(data[side])) &&
     meta?.box_available === true && count(meta.players_unassigned) &&
@@ -137,8 +140,8 @@ export function normalizeBigBalls({ lookupStem, logStem, matchStem, firstBoxStem
     lookup.payload.meta?.has_more !== true && player?.name === 'Jalen Brunson' &&
     player.sport === 'basketball' && player.league_name === 'NBA' && player.team_name === 'New York Knicks',
   'Unexpected player lookup identity');
-  const subject = bigBallsIdentity('player', player.id);
-  const teamScope = bigBallsIdentity('team', player.team_id);
+  bigBallsIdentity('player', player.id);
+  bigBallsIdentity('team', player.team_id);
   const log = readEvidence(logStem, '/v1/players/' + player.id + '/gamelog?season=2026', 'bigballs:game-log');
   const matchPath = '/v1/matches?sport=basketball&league=nba&season=2026&team=' +
     player.team_id + '&type=REG&status=finished&limit=200&offset=0';
@@ -154,13 +157,26 @@ export function normalizeBigBalls({ lookupStem, logStem, matchStem, firstBoxStem
   const firstUrl = JSON.parse(readFileSync(firstBoxStem + '.json', 'utf8')).requestUrl;
   const firstMatch = matches.find(match => firstUrl === origin + '/v1/nba/games/' + match.match_id + '/box');
   requireEvidence(firstMatch, 'First box URL does not identify a retained match');
+  return normalizeHistory({ player, lookup, log, list, cutoffUtc, season: 2026,
+    verifyMatches: ids => checkBatchFiles(batchDirectory, ids.filter(id => id !== firstMatch.match_id)),
+    readBox: id => readEvidence(id === firstMatch.match_id ? firstBoxStem : join(batchDirectory, id),
+      '/v1/nba/games/' + id + '/box', 'bigballs:box:' + id) });
+}
+
+// The backend supplies separately validated source bytes, then uses the same
+// identity, chronology, box and game-log joins as the retained CLI.
+export function normalizeHistory({ player, lookup, log, list, readBox, cutoffUtc, season, exact = true, verifyMatches = () => {} }) {
+  const subject = bigBallsIdentity('player', player.id);
+  const teamScope = bigBallsIdentity('team', player.team_id);
+  const rows = log.payload.data;
+  const { data: matches, meta } = list.payload;
   const sources = [lookup.source, log.source, list.source];
   const ids = new Set();
   const byOpponent = new Map();
   for (const match of matches) {
     const id = match.match_id;
     requireEvidence(validUuid(id) && match.id === id && !ids.has(id) && match.sport === 'basketball' &&
-      match.league === 'NBA' && match.status === 'finished' && match.season === 2026 &&
+      match.league === 'NBA' && match.status === 'finished' && match.season === season &&
       match.season_type === 'Regular Season', 'Duplicate or conflicting match identity, season, phase or status');
     ids.add(id);
     const sides = Object.fromEntries(sideNames.map(side => [side, bigBallsIdentity('team', match[side]?.id)]));
@@ -173,7 +189,7 @@ export function normalizeBigBalls({ lookupStem, logStem, matchStem, firstBoxStem
     byOpponent.set(key, { match, sides, side, opponent, chronology: kickoffChronology(match, list.source.sourceRef) });
   }
 
-  checkBatchFiles(batchDirectory, [...ids].filter(id => id !== firstMatch.match_id));
+  verifyMatches([...ids]);
   const appearances = rows.map(row => {
     const key = row.date + '|' + row.abbr;
     const entry = byOpponent.get(key);
@@ -182,8 +198,7 @@ export function normalizeBigBalls({ lookupStem, logStem, matchStem, firstBoxStem
     'Duplicate, incomplete or conflicting game-log appearance');
     byOpponent.delete(key);
     const { match, side, sides, chronology } = entry;
-    const stem = match.match_id === firstMatch.match_id ? firstBoxStem : join(batchDirectory, match.match_id);
-    const box = readBox(stem, match, sides);
+    const box = parseBox(readBox(match.match_id), match, sides);
     requireEvidence(box.source.observedByEpochMs > utcTime(chronology.providerKickoffUtc),
       'Box retrieval does not follow the provider kickoff for ' + match.match_id);
     sources.push(box.source);
@@ -211,7 +226,7 @@ export function normalizeBigBalls({ lookupStem, logStem, matchStem, firstBoxStem
       strictEligibility: { eligible: false, blockers: ['unverified_played_utc_day', 'unverified_espn_identity_mapping'] }
     };
   }).sort((a, b) => a.chronology.nbaLocalGameDate.localeCompare(b.chronology.nbaLocalGameDate));
-  requireEvidence(byOpponent.size === 0, 'Unmatched retained games');
+  requireEvidence(!exact || byOpponent.size === 0, 'Unmatched retained games');
   if (cutoffUtc !== null) utcTime(cutoffUtc);
   // A sub-millisecond cutoff must not be rounded forward into eligibility.
   const conservativeCutoff = cutoffUtc === null ? null : Date.parse(cutoffUtc);

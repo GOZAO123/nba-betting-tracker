@@ -208,6 +208,8 @@ test("Auth and Functions enforce verified owner; browser persistence writes are 
   assert.deepEqual(stored.output, result.result);
   assert.equal(stored.input.historyByAthlete["demo-orbit"].length, 20);
   assert.deepEqual((await call(token)).result, result.result);
+  assert.equal((await call(token, "researchAnalyzeGenuine", {})).error?.status, "FAILED_PRECONDITION");
+  assert.equal((await call(token, "researchReviewGenuine", {})).error?.status, "FAILED_PRECONDITION");
   const invokeReview = token => call(token, "researchReviewMock", {});
   assert.equal((await invokeReview()).error?.status, "UNAUTHENTICATED");
   assert.equal((await invokeReview(await signIn("other@example.test"))).error?.status, "PERMISSION_DENIED");
@@ -225,6 +227,15 @@ test("Auth and Functions enforce verified owner; browser persistence writes are 
   const root = "http://" + process.env.FIRESTORE_EMULATOR_HOST +
     "/v1/projects/" + projectId + "/databases/(default)/documents/mockResearchPersistence/";
   const snapshots = await db.collection("mockResearchPersistence").get();
+  for (const path of ["bigBallsResearchEvidence/client-insert",
+    "bigBallsResearchPersistence/client-owner/forecasts/client-insert",
+    "bigBallsResearchPersistence/client-owner/outcomes/client-insert"]) {
+    const response = await fetch(root.replace(/mockResearchPersistence\/$/, "") + path, { method: "PATCH",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ fields: { state: { stringValue: "forged" } } })
+    });
+    assert.equal(response.status, 403);
+  }
   for (const outcome of outcomeDocs) {
     for (const [method, path] of [["PATCH", outcome.ref.path], ["DELETE", outcome.ref.path],
       ["PATCH", outcome.ref.parent.path + "/new-browser-outcome"]]) {

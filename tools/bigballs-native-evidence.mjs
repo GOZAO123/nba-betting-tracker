@@ -64,6 +64,11 @@ export function readArtifact(input, path, now, datasetKind) {
   check(reference(input?.sourceRef) && typeof input.stem === 'string', 'Missing artifact reference');
   const bytes = readFileSync(input.stem + '.body');
   const meta = JSON.parse(readFileSync(input.stem + '.json', 'utf8'));
+  return validateArtifact(bytes, meta, input.sourceRef, path, now, datasetKind);
+}
+
+export function validateArtifact(bytes, meta, sourceRef, path, now, datasetKind) {
+  check(reference(sourceRef), 'Missing artifact reference');
   check(isDatasetKind(datasetKind) && meta.datasetKind === datasetKind && reference(meta.acquisitionRef),
     'Missing or conflicting artifact dataset classification or acquisition provenance');
   const hash = digest(bytes);
@@ -80,7 +85,7 @@ export function readArtifact(input, path, now, datasetKind) {
     check(instants.every(value => value === instants[0]), 'Conflicting player profile effective timestamps');
     providerReportedAsOf = timestamps[0] ?? null;
   }
-  return { payload, receipt: { sourceRef: input.sourceRef, requestUrl: meta.requestUrl, httpStatus: 200,
+  return { payload, receipt: { sourceRef, requestUrl: meta.requestUrl, httpStatus: 200,
     rawSha256: hash, retrievedAtUtc: meta.retrievedAtUtc, observedAt, datasetKind, acquisitionRef: meta.acquisitionRef,
     providerVersion: meta.providerVersion ?? null,
     cache: { cached: payload.meta?.cached ?? null, ageMs: payload.meta?.cache_age_ms ?? null },
@@ -101,7 +106,7 @@ export function recent(artifact, time) {
   return Math.min(localDeadline, effectiveAt === null ? Infinity : effectiveAt + maxAge);
 }
 
-export function fixture(artifact, target, initial = false) {
+export function fixture(artifact, target, initial = false, verifiedCancellation = false) {
   const { data, pagination, meta } = artifact.payload;
   const broad = target.fixtureUtcDate !== undefined;
   check(Array.isArray(data) && data.length < (broad ? 100 : 50) &&
@@ -120,7 +125,8 @@ export function fixture(artifact, target, initial = false) {
     row.season === target.seasonStartingYear && row.season_type === 'Regular Season' &&
     row.game_date === target.gameDate && kickoff === target.scheduledStartAt &&
     row.sport === 'basketball' && row.league === 'NBA' && row.time_precision === 'timestamp';
-  const conflicting = !same || ['postponed', 'cancelled', 'suspended', 'rescheduled'].includes(row.status);
+  const conflicting = !same || ['postponed', 'suspended', 'rescheduled'].includes(row.status) ||
+    (row.status === 'cancelled' && !verifiedCancellation);
   if (initial) check(!conflicting && row.status === 'scheduled', 'Conflicting or unresolved scheduled fixture');
   return { status: row.status, conflicting, providerKickoffUtc: row.kickoff_utc, timePrecision: row.time_precision };
 }
@@ -187,7 +193,7 @@ function requireLineup(artifact, target) {
     (rows[0].row.team_id == null || rows[0].row.team_id === target.teamId),
   'Missing, conflicting or ambiguous game-specific membership');
 }
-export function targetEvidence(request, now, cutoff) {
+export function targetEvidence(request, now, cutoff, read = readArtifact) {
   const requestedPolicy = request.evidencePolicy === undefined ? strictPolicy.id : request.evidencePolicy;
   check(requestedPolicy === strictPolicy.id || requestedPolicy === eveningPolicy.id, 'Unknown forecast evidence policy');
   const evening = requestedPolicy === eveningPolicy.id;
@@ -205,12 +211,12 @@ export function targetEvidence(request, now, cutoff) {
     side: teamId === homeTeamId ? 'home' : 'away', gameDate: target.gameDate,
     seasonStartingYear: target.seasonStartingYear, phase: 'regular', actualTipOffUtc: null, namespaced,
     ...(target.fixtureUtcDate === undefined ? {} : { fixtureUtcDate: target.fixtureUtcDate }) };
-  const event = readArtifact(request.fixture, fixturePath(scope, true), now, request.datasetKind);
+  const event = read(request.fixture, fixturePath(scope, true), now, request.datasetKind);
   const membershipPath = evening ? '/v1/players/' + playerId + '/profile' : '/v1/nba/games/' + matchId + '/lineups';
-  const membership = readArtifact(request.membership, membershipPath, now, request.datasetKind);
+  const membership = read(request.membership, membershipPath, now, request.datasetKind);
   const sources = [event, membership];
   if (evening && request.supportingLineup !== undefined) {
-    sources.push(readArtifact(request.supportingLineup, '/v1/nba/games/' + matchId + '/lineups',
+    sources.push(read(request.supportingLineup, '/v1/nba/games/' + matchId + '/lineups',
       now, request.datasetKind));
   }
   const freshness = sources.map((artifact, index) => {

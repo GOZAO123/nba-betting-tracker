@@ -46,7 +46,14 @@ export function buildBigBallsResearch(request) {
     cutoff <= startedAt, 'Expected a valid UTC cutoff no later than generation');
   const lines = syntheticLines(request.syntheticLines);
   const { dataset, report } = normalizeBigBalls({ ...request.rawEvidence, cutoffUtc: request.cutoffUtc });
-  requireResearch(dataset.subject.key === request.subjectKey, 'Subject identity conflicts with the raw lookup');
+  return buildResearchFromHistory({ dataset, report, subjectKey: request.subjectKey,
+    cutoffUtc: request.cutoffUtc, lines, season: 2027 });
+}
+
+export function buildResearchFromHistory({ dataset, report, subjectKey, cutoffUtc, lines, season }) {
+  lines = syntheticLines(lines);
+  const cutoff = Date.parse(cutoffUtc);
+  requireResearch(dataset.subject.key === subjectKey, 'Subject identity conflicts with the raw lookup');
 
   const dates = new Set();
   const matchKeys = new Set();
@@ -57,7 +64,6 @@ export function buildBigBallsResearch(request) {
     return key;
   };
   const athleteId = engineId(dataset.subject);
-  const season = 2027;
   const engineRows = dataset.appearances.map((row, index) => {
     const day = row.chronology.nbaLocalGameDate;
     const person = row.subjectAppearance;
@@ -96,7 +102,7 @@ export function buildBigBallsResearch(request) {
   return {
     contract, purpose: 'offline_statistical_research_only',
     subject: dataset.subject, seasonStartingYear: season - 1, seasonEndingYear: season, phase: 'regular',
-    cutoffUtc: request.cutoffUtc, generatedAtUtc: new Date(Date.now()).toISOString(),
+    cutoffUtc, generatedAtUtc: new Date(Date.now()).toISOString(),
     ordering: { basis: 'provider_reported_nba_local_game_date', independentChronologyVerified: false,
       internalCoordinates: 'appearance_ranks_only', timestampDependentFeatures: 'excluded' },
     eligibility: {

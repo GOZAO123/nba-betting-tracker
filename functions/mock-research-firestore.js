@@ -12,18 +12,28 @@ const utcDay = time => new Date(time).toISOString().slice(0, 10);
 const digest = value => createHash("sha256").update(value).digest("hex");
 
 function accountingRef(db, kind, day) {
-  if (kind !== "mock" && kind !== "bigballs") throw new Error("Unknown acquisition accounting kind.");
+  if (!["mock", "bigballs", "bigballs-test"].includes(kind)) throw new Error("Unknown acquisition accounting kind.");
   return db.collection(collection).doc("accounting-" + kind + "-" + day);
 }
 
 // The counter is application-wide. A reservation is charged before dispatch
 // and is never refunded, including after an ambiguous failure.
-async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp }) {
+async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp, rateControlled = false }) {
   const day = utcDay(time);
   const ref = accountingRef(db, kind, day);
   const snapshot = await transaction.get(ref);
   const attempts = snapshot.exists ? snapshot.get("attempts") : 0;
   if (!Number.isSafeInteger(attempts) || attempts < 0 || attempts >= bigBallsDailyLimit) return false;
+  if (rateControlled) {
+    const rate = db.collection(collection).doc(kind + "-dispatch-rate");
+    const state = await transaction.get(rate);
+    const previous = state.exists ? state.get("reservations") : [];
+    if (!Array.isArray(previous) || previous.some(value => !Number.isSafeInteger(value) || value > time) ||
+        (state.get("holdUntil") ?? 0) > time) return false;
+    const recent = previous.filter(value => time - value < 65_000);
+    if (recent.length >= 85) return false;
+    transaction.set(rate, { reservations: [...recent, time], updatedAt: serverTimestamp() }, { merge: true });
+  }
   transaction.set(ref, { kind, day, attempts: attempts + 1, updatedAt: serverTimestamp() });
   return true;
 }
@@ -197,66 +207,88 @@ function createMockResearchPersistence({ db, ownerUid, HttpsError, serverTimesta
         return { created: true, result };
       });
     },
-    async acquire(key, fresh, load, canStart = () => true) {
-      const checkBudget = () => {
-        if (!canStart()) fail("deadline-exceeded", "Completed-game evidence budget exhausted.");
-      };
-      const cache = ref("cache", key);
-      const token = randomUUID();
-      const reservation = await waitUntil(() => db.runTransaction(async tx => {
-        checkBudget();
-        const snapshot = await tx.get(cache);
-        if (snapshot.exists && snapshot.get("datasetKind") !== "synthetic") fail("data-loss", "Invalid mock cache scope.");
-        const payload = snapshot.get("payload");
-        const previous = payload === undefined ? undefined : JSON.parse(payload);
-        if (previous && fresh(previous)) return { hit: true, value: previous };
-        const time = now();
-        const day = utcDay(time);
-        if (snapshot.get("reservedDay") === day) {
-          if (snapshot.get("state") === "failed" ||
-              (snapshot.get("state") === "pending" && snapshot.get("expiresAt") <= time)) {
-            fail("failed-precondition", "Mock acquisition is held for this UTC day after an uncertain attempt.");
-          }
-          if (snapshot.get("state") === "pending") return undefined;
-        }
-        if (snapshot.get("state") === "pending" && snapshot.get("expiresAt") > time) return undefined;
-        checkBudget();
-        const reserved = await reserveAcquisition({ db, transaction: tx, kind: "mock", time, serverTimestamp });
-        if (!reserved) fail("resource-exhausted", "The mock acquisition UTC-day allowance is full.");
-        tx.set(cache, { datasetKind: "synthetic", state: "pending", token, reservedDay: day,
-          expiresAt: time + leaseMs, reservedAt: serverTimestamp() }, { merge: true });
-        return { day, previous };
-      }), checkBudget);
-      if (reservation.hit) return reservation.value;
-      const assertOwnership = (snapshot, time) => {
-        if (snapshot.get("token") !== token || snapshot.get("state") !== "pending" ||
-            snapshot.get("reservedDay") !== reservation.day || !(snapshot.get("expiresAt") > time)) {
-          fail("aborted", "Mock acquisition ownership expired.");
-        }
-      };
-      const finish = (state, value) => db.runTransaction(async tx => {
-        assertOwnership(await tx.get(cache), now());
-        tx.update(cache, { state, ...(state === "ready" && { payload: JSON.stringify(value) }),
-          finishedAt: serverTimestamp() });
-      });
-      // Re-read after the reservation commits. Dispatch stays outside retriable transactions.
-      checkBudget();
-      const current = await cache.get();
-      checkBudget();
-      const dispatchAt = now();
-      assertOwnership(current, dispatchAt);
-      if (utcDay(dispatchAt) !== reservation.day) fail("aborted", "Mock acquisition reservation crossed UTC midnight.");
-      let value;
-      try {
-        value = await load(reservation.previous);
-      } catch (error) {
-        await finish("failed");
-        throw error;
-      }
-      await finish("ready", value);
-      return value;
-    }
+    acquire: createResearchAcquirer({ db, HttpsError, serverTimestamp, now, cacheRef: key => ref("cache", key) })
   };
 }
 
-module.exports = { createMockResearchPersistence, reserveAcquisition };
+function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.now, cacheRef,
+  kind = "mock", datasetKind = kind === "bigballs" ? "genuine" : "synthetic" }) {
+  const genuine = kind === "bigballs" || kind === "bigballs-test";
+  const fail = (code, message) => { throw new HttpsError(code, message); };
+  const waitUntil = async (operation, checkBudget) => {
+    const end = Date.now() + 8_000;
+    do {
+      checkBudget();
+      const result = await operation();
+      if (result !== undefined) return result;
+      checkBudget();
+      await delay(150);
+    } while (Date.now() < end);
+    fail("aborted", "Research acquisition is already in progress.");
+  };
+  return async function acquire(key, fresh, load, canStart = () => true) {
+    const checkBudget = () => {
+      if (!canStart()) fail("deadline-exceeded", "Completed-game evidence budget exhausted.");
+    };
+    const cache = cacheRef(key);
+    const token = randomUUID();
+    const reservation = await waitUntil(() => db.runTransaction(async tx => {
+      checkBudget();
+      const snapshot = await tx.get(cache);
+      if (snapshot.exists && snapshot.get("datasetKind") !== datasetKind) fail("data-loss", "Invalid mock cache scope.");
+      const payload = snapshot.get("payload");
+      const previous = payload === undefined ? undefined : JSON.parse(payload);
+      if (previous && fresh(previous)) return { hit: true, value: previous };
+      const time = now();
+      const day = utcDay(time);
+      if (snapshot.get("reservedDay") === day) {
+        if (snapshot.get("state") === "failed" ||
+            (snapshot.get("state") === "pending" && snapshot.get("expiresAt") <= time)) {
+          fail("failed-precondition", "Mock acquisition is held for this UTC day after an uncertain attempt.");
+        }
+        if (snapshot.get("state") === "pending") return undefined;
+      }
+      if (snapshot.get("state") === "pending" && snapshot.get("expiresAt") > time) return undefined;
+      checkBudget();
+      const reserved = await reserveAcquisition({ db, transaction: tx, kind, time, serverTimestamp, rateControlled: genuine });
+      if (!reserved) fail("resource-exhausted", "The mock acquisition UTC-day allowance is full.");
+      tx.set(cache, { datasetKind, state: "pending", token, reservedDay: day,
+        expiresAt: time + (genuine ? 5_000 : leaseMs), reservedAt: serverTimestamp() }, { merge: true });
+      return { day, previous, token };
+    }), checkBudget);
+    if (reservation.hit) return reservation.value;
+    const assertOwnership = (snapshot, time) => {
+      if (snapshot.get("token") !== token || snapshot.get("state") !== "pending" ||
+          snapshot.get("reservedDay") !== reservation.day || (time !== null && !(snapshot.get("expiresAt") > time))) {
+        fail("aborted", "Mock acquisition ownership expired.");
+      }
+    };
+    const finish = (state, value, holdMs) => db.runTransaction(async tx => {
+      const current = await tx.get(cache);
+      const rate = genuine && holdMs ? db.collection(collection).doc(kind + "-dispatch-rate") : null;
+      const policy = rate ? await tx.get(rate) : null;
+      if (rate) tx.set(rate, { holdUntil: Math.max(policy.get("holdUntil") ?? 0, now() + holdMs) }, { merge: true });
+      assertOwnership(current, genuine ? null : now());
+      tx.update(cache, { state, ...(state === "ready" && { payload: JSON.stringify(value) }),
+        finishedAt: serverTimestamp() });
+    });
+    // Re-read after the reservation commits. Dispatch stays outside retriable transactions.
+    checkBudget();
+    const current = await cache.get();
+    checkBudget();
+    const dispatchAt = now();
+    assertOwnership(current, dispatchAt);
+    if (utcDay(dispatchAt) !== reservation.day) fail("aborted", "Mock acquisition reservation crossed UTC midnight.");
+    let value;
+    try {
+      value = await load(reservation.previous, reservation.token);
+    } catch (error) {
+      await finish("failed", undefined, error?.holdMs);
+      throw error;
+    }
+    await finish("ready", value);
+    return value;
+  };
+}
+
+module.exports = { createMockResearchPersistence, reserveAcquisition, createResearchAcquirer };

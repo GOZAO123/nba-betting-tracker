@@ -632,7 +632,10 @@ main{width:100%;min-width:0}
    automatically fits the phone, and pinch zoom remains enabled. No API usage. */
 const researchPreviewParams=new URLSearchParams(location.search);
 if(['localhost','127.0.0.1'].includes(location.hostname)&&researchPreviewParams.get('researchPrototype')==='1'&&
-   researchPreviewParams.get('researchBackend')==='mock')document.documentElement.dataset.researchMock='1';
+   ['mock','retained'].includes(researchPreviewParams.get('researchBackend'))){
+ document.documentElement.dataset.researchMock='1';
+ if(researchPreviewParams.get('researchBackend')==='retained')document.documentElement.dataset.researchRetained='1';
+}
 (function(){
  const meta=document.querySelector('meta[name="viewport"]'),button=document.getElementById('layoutModeToggle');
  if(!meta||!button)return;
@@ -668,25 +671,27 @@ if(mockResearch){
  connectFirestoreEmulator(db,'127.0.0.1',8080);
  connectFunctionsEmulator(oddsFunctions,'127.0.0.1',5001);
  const workflow=document.getElementById('researchWorkflow');
+ const retained=document.documentElement.dataset.researchRetained==='1';
  import('./research-workflow.mjs').then(({mountResearchWorkflow})=>mountResearchWorkflow(workflow,{
+  genuineReplay:retained,
   analyzeMock:async()=>{
    if(!auth.currentUser)throw Object.assign(new Error('Sign in first.'),{code:'functions/unauthenticated'});
    const uid=auth.currentUser.uid;
-   const {data}=await httpsCallable(oddsFunctions,'researchAnalyzeMock')({playerId:'demo-orbit'});
+   const {data}=await httpsCallable(oddsFunctions,retained?'researchAnalyzeGenuine':'researchAnalyzeMock')(retained?{}:{playerId:'demo-orbit'});
    if(uid!==auth.currentUser?.uid)throw Object.assign(new Error('Sign in first.'),{code:'functions/unauthenticated'});
    return data;
   },
   reviewMock:async()=>{
    if(!auth.currentUser)throw Object.assign(new Error('Sign in first.'),{code:'functions/unauthenticated'});
    const uid=auth.currentUser.uid;
-   const {data}=await httpsCallable(oddsFunctions,'researchReviewMock')({});
+   const {data}=await httpsCallable(oddsFunctions,retained?'researchReviewGenuine':'researchReviewMock')({});
    if(uid!==auth.currentUser?.uid)throw Object.assign(new Error('Sign in first.'),{code:'functions/unauthenticated'});
    return data;
   }
  })).catch(()=>{
   const status=workflow.querySelector('[data-rw=status]');
   status.setAttribute('data-error','');
-  status.textContent='The local mock workflow could not load.';
+  status.textContent='The local research workflow could not load.';
  });
 }
 // Update 35.1A: manual unmetered account-preflight, no odds collection.

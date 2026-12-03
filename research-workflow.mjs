@@ -48,7 +48,7 @@ const mockErrors = {
   'deadline-exceeded': 'The local mock backend timed out.'
 };
 
-export function mountResearchWorkflow(root, { analyzeMock, reviewMock } = {}) {
+export function mountResearchWorkflow(root, { analyzeMock, reviewMock, genuineReplay = false } = {}) {
   const get = name => root.querySelector('[data-rw="' + name + '"]');
   const status = get('status');
   const actionButtons = [get('analyze'), get('review')];
@@ -152,6 +152,29 @@ export function mountResearchWorkflow(root, { analyzeMock, reviewMock } = {}) {
     });
     if (summaries.length) results.append(card('Descriptive projection errors', [], summaries, 'Market summaries'));
   }
+  function showGenuine(data, view) {
+    if (data?.datasetKind !== 'genuine' || data.mode !== 'retained-replay') throw new Error('Invalid genuine replay response');
+    if (view === 'analysis') {
+      status.textContent = 'Retained genuine forecast replay. This action preserves the original forecast.';
+      for (const forecast of data.forecasts) {
+        results.append(card('Retained forecast', [formatLisbon(forecast.startAt), 'Schedule-only · Original probabilities are uncalibrated'],
+          forecast.markets.map(row => row.market + ' · Projection ' + number(row.projection)), 'Original projections'));
+      }
+      return;
+    }
+    const descriptive = data.evaluation?.scheduleOnlyDescriptive;
+    status.textContent = data.status === 'empty' ? 'No retained completed games to review.'
+      : data.status === 'partial' ? 'Retained genuine review has pending evidence.'
+      : 'Retained genuine review. Results are schedule-only and descriptive.';
+    summary.textContent = 'Newly recorded: ' + data.newlyReconciled + ' · Already reviewed: ' + data.alreadyReviewed +
+      (data.pending?.dueRemaining ? ' · Due forecasts remain' : '') + (data.pending?.waiting ? ' · Waiting forecasts remain' : '') +
+      ' · Distinct games in bounded sample: ' + (descriptive?.distinctGames ?? 0);
+    for (const [market, metrics] of Object.entries(descriptive?.byEvidenceStatus?.played?.markets ?? {})) {
+      const projection = metrics.point.models.M3;
+      results.append(card(market, ['MAE ' + number(projection.mae) + ' · RMSE ' + number(projection.rmse)],
+        metrics.errors.map(row => 'Signed error ' + number(row.byModel.M3?.signed)), 'Descriptive projection errors'));
+    }
+  }
   async function run(view) {
     if (busy) return;
     busy = true;
@@ -159,13 +182,17 @@ export function mountResearchWorkflow(root, { analyzeMock, reviewMock } = {}) {
     scenario.disabled = true;
     root.setAttribute('aria-busy', 'true');
     status.removeAttribute('data-error');
-    status.textContent = view === 'analysis' ? (analyzeMock ? 'Waiting for the local mock backend…' : 'Calculating synthetic projections…')
+    status.textContent = genuineReplay ? 'Checking retained genuine evidence…' : view === 'analysis' ? (analyzeMock ? 'Waiting for the local mock backend…' : 'Calculating synthetic projections…')
       : 'Reviewing synthetic results…';
     summary.textContent = '';
     results.replaceChildren();
     get('scenario-control').hidden = true;
     await new Promise(resolve => setTimeout(resolve, 0));
     try {
+      if (genuineReplay) {
+        showGenuine(await (view === 'analysis' ? analyzeMock() : reviewMock()), view);
+        return;
+      }
       if (view === 'analysis') {
         if (analyzeMock) {
           forecast = null;
@@ -190,7 +217,9 @@ export function mountResearchWorkflow(root, { analyzeMock, reviewMock } = {}) {
     } catch (error) {
       status.setAttribute('data-error', '');
       const code = error?.code?.replace(/^functions\//, '');
-      status.textContent = (view === 'review' && reviewMock && code === 'failed-precondition'
+      status.textContent = genuineReplay ? (code === 'failed-precondition'
+      ? 'Retained genuine replay is disabled. Live acquisition is unavailable.'
+      : 'Retained genuine replay could not complete.') : (view === 'review' && reviewMock && code === 'failed-precondition'
       ? 'The mock backend is disabled for completed-game review.'
       : (analyzeMock || reviewMock) && Object.hasOwn(mockErrors, code) ? mockErrors[code] : null) ??
         'The synthetic workflow could not complete. Try the action again.';
@@ -212,6 +241,6 @@ export function mountResearchWorkflow(root, { analyzeMock, reviewMock } = {}) {
   for (const button of actionButtons) button.disabled = false;
   if (analyzeMock) {
     actionButtons[1].disabled = !reviewMock;
-    status.textContent = 'Local mock backend preview.';
+    status.textContent = genuineReplay ? 'Retained genuine evidence preview · Live acquisition disabled.' : 'Local mock backend preview.';
   } else status.textContent = 'Run a synthetic analysis to begin.';
 }
