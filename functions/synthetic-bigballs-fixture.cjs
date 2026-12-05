@@ -33,8 +33,7 @@ function syntheticNativeSource({ multi = false, now: clock = Date.now, seed = ra
   });
   const counts = new Map();
   const page = (data, limit, offset = 0) => ({ data, pagination: { total: data.length, limit, offset } });
-  const transport = createBigBallsTransport({ datasetKind: "synthetic", now: () => now() - 500,
-    offlineCredential: "offline-placeholder", async offlineFetch(raw) {
+  async function offlineFetch(raw) {
       const url = new URL(raw);
       const path = url.pathname;
       counts.set(raw, (counts.get(raw) ?? 0) + 1);
@@ -71,9 +70,10 @@ function syntheticNativeSource({ multi = false, now: clock = Date.now, seed = ra
       return new Response(JSON.stringify(value), { headers: {
         "content-type": "application/json", "bbs-version": "2026-11-09"
       } });
-    }
-  });
-  return { now, start, playerId: groups[0].players[0].id, matchId: groups[0].upcoming.id, groups, counts, transport, phase(value) {
+  }
+  const transport = createBigBallsTransport({ datasetKind: "synthetic", now: () => now() - 500,
+    offlineCredential: "offline-placeholder", offlineFetch });
+  return { offlineFetch, now, start, playerId: groups[0].players[0].id, matchId: groups[0].upcoming.id, groups, counts, transport, phase(value) {
     phase = value;
     clockFloor = Math.max(clockFloor + 6 * 60_000, start + 3_600_000);
   } };

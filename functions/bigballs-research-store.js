@@ -2,6 +2,7 @@
 
 const { createHash, randomUUID } = require("node:crypto");
 const { createResearchAcquirer, readAcquisitionQuota, readAcquisitionAccounting, assertAcquisitionAuthority } = require("./mock-research-firestore");
+const { isGenuineExecution, profileAllowed } = require("./bigballs-genuine-authority");
 const { requestPath } = require("./bigballs-transport");
 const hash = text => createHash("sha256").update(text).digest("hex");
 const batch = 6;
@@ -10,19 +11,21 @@ const immutableResultStatuses = new Set(["played", "explicit_dnp", "cancelled"])
 
 function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = Date.now, mode, observe, authorize, authorityToken }) {
   const test = mode === "prospective-test";
+  const trusted = isGenuineExecution(authorityToken);
+  if (trusted && (authorityToken.db !== db || mode !== "prospective")) throw new Error("Genuine store scope mismatch.");
   if (!["retained-replay", "prospective", "prospective-test"].includes(mode) || !ownerUid ||
       (test && (db.projectId !== "demo-nba-statistical-research" ||
         !/^127\.0\.0\.1:[0-9]+$/.test(process.env.FIRESTORE_EMULATOR_HOST || "")))) {
     throw new Error("Missing Big Balls storage scope.");
   }
-  const datasetKind = test ? "synthetic" : "genuine";
+  const datasetKind = test || (trusted && authorityToken.rehearsal) ? "synthetic" : "genuine";
   const fail = (code, message) => { throw new HttpsError(code, message); };
   const root = db.collection("bigBallsResearchPersistence").doc(hash(mode + ":" + ownerUid));
   const evidence = test ? root.collection("testEvidence") : db.collection("bigBallsResearchEvidence");
   const kind = test ? "bigballs-test" : "bigballs";
   const cacheRef = path => evidence.doc(hash(path));
   const acquire = createResearchAcquirer({ db, HttpsError, serverTimestamp, now, kind, datasetKind,
-    cacheRef, observe: test ? observe : undefined, authorize: test ? authorize : undefined, authorityToken });
+    cacheRef, observe: test || trusted ? observe : undefined, authorize: trusted ? (tx, path) => authorityToken.check(tx, path) : test ? authorize : undefined, authorityToken });
   const cursorRef = root.collection("control").doc("discovery");
   const forecastRef = key => root.collection("forecasts").doc(hash(key));
   const pendingRef = key => root.collection("pending").doc(hash(key));
@@ -95,26 +98,26 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
       return { state: stale ? "stale" : "invalid" };
     },
     quota() {
-      if (!test) fail("failed-precondition", "Offline planning requires the synthetic emulator.");
-      return readAcquisitionQuota(db, kind, now());
+      if (!test && !trusted) fail("failed-precondition", "Research quota requires trusted execution.");
+      return readAcquisitionQuota(db, kind, now(), trusted ? 12 : undefined);
     },
     dailyAccounting(date) {
-      if (!test) fail("failed-precondition", "Offline reporting requires the synthetic emulator.");
+      if (!test && !trusted) fail("failed-precondition", "Research reporting requires trusted execution.");
       return readAcquisitionAccounting(db, kind, date);
     },
     async attemptReport(paths) {
-      if (!test) fail("failed-precondition", "Offline reporting requires the synthetic emulator.");
+      if (!test && !trusted) fail("failed-precondition", "Research reporting requires trusted execution.");
       const rows = paths.length ? await db.getAll(...paths.map(path => db.doc(path))) : [];
       const count = state => rows.filter(row => row.get("state") === state).length;
       return { committedReservations: rows.filter(row => row.exists).length, successful: count("succeeded"),
-        rateLimited: count("rate_limited"), failedOrUncertain: count("uncertain") + count("dispatch_intent"),
+        rateLimited: count("rate_limited"), failedOrUncertain: count("uncertain") + count("dispatch_intent") + count("wire_admitted"),
         withoutDispatchIntent: count("reserved") };
     },
     peekForecast(key) {
       return forecastRef(key).get().then(readForecast);
     },
     async continuation() {
-      if (!test) fail("failed-precondition", "Offline continuation requires synthetic evidence.");
+      if (!test && !trusted) fail("failed-precondition", "Research continuation requires trusted execution.");
       const work = root.collection("work");
       const time = now();
       const [scheduled, expiry] = await Promise.all([
@@ -137,6 +140,7 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
       await db.runTransaction(async tx => {
         const lease = await tx.get(cursorRef);
         if (lease.get("token") !== token || !(lease.get("until") > now())) fail("aborted", "Discovery lease expired.");
+        if (trusted) await authorityToken.check(tx);
         const terminal = ["completed", "ineligible", "expired"].includes(data.state);
         tx.set(ref, { key, ...data, expiresAt: terminal ? null : data.deadline, updatedAt: serverTimestamp() });
       });
@@ -147,6 +151,7 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
         const time = now();
         if (lease.get("token") !== token || !(lease.get("until") > time)) fail("aborted", "Discovery lease expired.");
         const due = await tx.get(root.collection("work").where("expiresAt", "<=", time).orderBy("expiresAt").limit(24));
+        if (trusted) await authorityToken.check(tx);
         if (due.empty) return;
         const forecasts = await tx.getAll(...due.docs.map(doc => forecastRef(doc.get("key"))));
         due.docs.forEach((document, i) => {
@@ -160,25 +165,30 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
     },
     async claimDiscovery(scope) {
       const token = randomUUID();
-      return db.runTransaction(async tx => {
+      const claim = await db.runTransaction(async tx => {
         const previous = await tx.get(cursorRef);
+        if (trusted) await authorityToken.check(tx, undefined, false);
         if (previous.get("until") > now()) return null;
         const cursor = previous.get("scope") === scope ? previous.get("cursor") : null;
         const until = now() + 35_000;
         tx.set(cursorRef, { scope, cursor: cursor ?? null, token, until });
         return { token, cursor: cursor ?? null, until };
       });
+      if (trusted && claim) authorityToken.attachDiscovery(cursorRef, claim.token);
+      return claim;
     },
     async releaseDiscovery(token, cursor) {
       await db.runTransaction(async tx => {
         const current = await tx.get(cursorRef);
         if (current.get("token") === token && current.get("until") > now()) {
+          if (trusted) await authorityToken.check(tx);
           tx.update(cursorRef, { cursor, until: 0 });
         }
       });
     },
     async acquire(profile, ttl, dispatch, canStart, observeAttempt) {
       if (mode === "retained-replay") fail("failed-precondition", "Retained replay cannot acquire evidence.");
+      if (trusted && !profileAllowed(authorityToken, profile.type)) fail("permission-denied", "Provider profile is not authorized.");
       const path = requestPath(profile);
       return acquire(path, cached => {
         if (!validReceipt(cached, path)) fail("data-loss", "Invalid cached acquisition receipt.");
@@ -229,6 +239,7 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
         }
         if (test) await assertAcquisitionAuthority(db, tx, kind, authorityToken, now());
         if (test && authorize) await authorize(tx);
+        if (trusted) await authorityToken.check(tx);
         if (!canCommit()) fail("deadline-exceeded", "Research worker was stopped.");
         if (mode !== "retained-replay" && now() >= value.deadline) fail("failed-precondition", "Forecast preservation window closed.");
         tx.create(ref, { nativePayload, sha256, mode, createdAt: serverTimestamp(),
@@ -236,7 +247,7 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
         tx.create(pendingRef(key), { key, checkAfter: value.target.scheduledStartAt });
         return true;
       });
-      if (test && inserted) await observe?.("after_forecast", key);
+      if ((test || trusted) && inserted) await observe?.("after_forecast", key);
       const record = readForecast(await ref.get());
       if (record?.exclusion) await quarantine(key);
       return { inserted: inserted && !record?.exclusion, record };

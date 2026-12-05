@@ -133,4 +133,4 @@ function createCostControlledRehearsal({ db, HttpsError, capability, now = Date.
   return { run, importCutover: coordinator.importCutover, setStopped: coordinator.setStopped };
 }
 
-module.exports = { profile, prepareGenuineRuntime, createCostControlledRehearsal };
+module.exports = { profile, eventSlot, prepareGenuineRuntime, createCostControlledRehearsal };

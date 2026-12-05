@@ -232,7 +232,7 @@ test("Auth and Functions enforce verified owner; browser persistence writes are 
   const root = "http://" + process.env.FIRESTORE_EMULATOR_HOST +
     "/v1/projects/" + projectId + "/databases/(default)/documents/mockResearchPersistence/";
   const snapshots = await db.collection("mockResearchPersistence").get();
-  for (const path of ["bigBallsUnattended/authority", "bigBallsTrustedRuntime/genuine-readiness",
+  for (const path of ["bigBallsUnattended/authority", "bigBallsGenuineRuntime/authority", "bigBallsGenuineRuntimeDays/browser-insert", "bigBallsTrustedRuntime/genuine-readiness",
     "bigBallsTrustedRuntime/synthetic-commissioning", "bigBallsTrustedRuntimeDays/browser-insert", "bigBallsResearchEvidence/client-insert",
     "bigBallsResearchPersistence/client-owner/forecasts/client-insert",
     "bigBallsResearchPersistence/client-owner/outcomes/client-insert"]) {

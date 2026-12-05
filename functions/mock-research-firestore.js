@@ -5,6 +5,7 @@ const { isDeepStrictEqual } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
 
 const { confirmedRateLimit } = require("./bigballs-transport");
+const { isGenuineExecution, genuineAuthorityRef } = require("./bigballs-genuine-authority");
 
 const collection = "mockResearchPersistence";
 const bigBallsDailyLimit = 900;
@@ -38,11 +39,21 @@ function authorityRef(db) {
 
 async function assertAcquisitionAuthority(db, tx, kind, token, time) {
   if (kind === "mock") return;
+  if (kind === "bigballs" && isGenuineExecution(token)) {
+    if (token.db !== db) throw Object.assign(new Error("Authority database mismatch."), { code: "permission-denied" });
+    return token.check(tx);
+  }
   if (db.projectId !== "demo-nba-statistical-research" ||
       !/^127\.0\.0\.1:[0-9]+$/.test(process.env.FIRESTORE_EMULATOR_HOST || "")) {
     throw Object.assign(new Error("Genuine acquisition authority is unbound."), { code: "failed-precondition" });
   }
-  if (kind !== "bigballs-test") return; // Isolated genuine-shaped regression fixtures.
+  if (kind !== "bigballs-test") {
+    const ref = genuineAuthorityRef(db);
+    if ((await (tx ? tx.get(ref) : ref.get())).exists) {
+      throw Object.assign(new Error("Bound scope requires genuine authority."), { code: "permission-denied" });
+    }
+    return; // Pre-cutover genuine-shaped regression fixtures.
+  }
   const ref = authorityRef(db);
   const state = await (tx ? tx.get(ref) : ref.get());
   if (!state.exists && token === undefined) return; // Pre-cutover synthetic tests.
@@ -69,10 +80,10 @@ async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp
   return true;
 }
 
-async function readAcquisitionQuota(db, kind, time) {
+async function readAcquisitionQuota(db, kind, time, admissionLimit) {
   const [daily, rate, authority] = await db.getAll(accountingRef(db, kind, utcDay(time)),
     db.collection(collection).doc(kind + "-dispatch-rate"), ...(kind === "bigballs-test" ? [authorityRef(db)] : []));
-  const { recent, ...quota } = quotaState(daily, rate, time, authority?.get("commissioningDailyLimit"));
+  const { recent, ...quota } = quotaState(daily, rate, time, admissionLimit ?? authority?.get("commissioningDailyLimit"));
   return { ...quota, day: utcDay(time) };
 }
 
@@ -84,7 +95,7 @@ async function readAcquisitionAccounting(db, kind, day) {
     const daily = await tx.get(ref);
     const records = await tx.get(ref.collection("attempts").limit(bigBallsDailyLimit + 1));
     const committedReservations = daily.get("attempts") ?? 0;
-    const counts = { reserved: 0, dispatch_intent: 0, succeeded: 0, rate_limited: 0, uncertain: 0 };
+    const counts = { reserved: 0, dispatch_intent: 0, wire_admitted: 0, succeeded: 0, rate_limited: 0, uncertain: 0 };
     for (const record of records.docs) {
       const state = record.get("state");
       if (!Object.hasOwn(counts, state)) throw new Error("Invalid acquisition attempt state.");
@@ -323,7 +334,8 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
       tx.set(cache, { datasetKind, state: "pending", token, reservedDay: day,
         expiresAt: time + (genuine ? 5_000 : leaseMs), reservedAt: serverTimestamp() }, { merge: true });
       if (genuine) tx.create(accountingRef(db, kind, day).collection("attempts").doc(token), {
-        requestKey: digest(key), state: "reserved", createdAt: serverTimestamp()
+        requestKey: digest(key), state: "reserved", createdAt: serverTimestamp(),
+        ...(isGenuineExecution(authorityToken) ? { proofDigest: authorityToken.proofDigest, operation: authorityToken.operation, coordinator: authorityToken.coordinator } : {})
       });
       return { day, previous, token };
     }), checkBudget);
@@ -343,6 +355,7 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
       const current = await tx.get(cache);
       const rate = genuine && holdMs ? db.collection(collection).doc(kind + "-dispatch-rate") : null;
       const policy = rate ? await tx.get(rate) : null;
+      if (isGenuineExecution(authorityToken)) await authorityToken.check(tx);
       if (rate) tx.set(rate, { holdUntil: Math.max(policy.get("holdUntil") ?? 0, now() + holdMs) }, { merge: true });
       assertOwnership(current, genuine ? null : now());
       tx.update(cache, { state, rateLimitSource: rate ? "verified_transport_429" : null, ...(state === "ready" && { payload: JSON.stringify(value) }),

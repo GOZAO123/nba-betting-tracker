@@ -1,5 +1,6 @@
 "use strict";
 
+const { isGenuineExecution } = require("./bigballs-genuine-authority");
 const { requestPath } = require("./bigballs-transport");
 const hour = 3_600_000;
 const day = 24 * hour;
@@ -24,11 +25,13 @@ function planHistoricalBoxes(rows, matches, teamId) {
 }
 
 function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loadNative, replaySource,
-  transport, now = Date.now, budgetNow = () => performance.now() }) {
-  const datasetKind = mode === "prospective-test" ? "synthetic" : "genuine";
+  transport, now = Date.now, budgetNow = () => performance.now(), authorityToken }) {
+  const trusted = isGenuineExecution(authorityToken);
+  const datasetKind = mode === "prospective-test" || (trusted && authorityToken.rehearsal) ? "synthetic" : "genuine";
   const fail = (code, message) => { throw new HttpsError(code, message); };
   function action(handler) {
     return async request => {
+      if (trusted) fail("permission-denied", "Runtime scope cannot be invoked through a callable.");
       if (!request.auth) fail("unauthenticated", "Sign in first.");
       if (!ownerUid || request.auth.uid !== ownerUid || request.auth.token?.email_verified !== true) {
         fail("permission-denied", "Genuine research requires the verified demo owner.");
@@ -67,6 +70,9 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
       return offline ? { ...result, acquisition: { dispatchAttempts: dispatched, cacheHits, ...await store.attemptReport(attempts) } } : result;
     } catch (error) {
       if (error instanceof HttpsError) throw error;
+      if (trusted && ["aborted", "permission-denied", "failed-precondition"].includes(error?.code)) {
+        fail(error.code, "Trusted execution admission was interrupted.");
+      }
       fail("data-loss", "Genuine evidence did not satisfy the native research contract.");
     }
   }
@@ -369,7 +375,7 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
 
   const analyze = action(analyzeBatch);
   async function runOfflineBatch({ enabled: workerEnabled, emergencyStop } = {}) {
-    const allowed = () => mode === "prospective-test" && enabled() && Boolean(transport) &&
+    const allowed = () => (mode === "prospective-test" || (trusted && mode === "prospective")) && enabled() && Boolean(transport) &&
       workerEnabled?.() === true && emergencyStop?.() === false;
     if (!allowed()) return reply("disabled", { forecasts: [], more: false });
     return execute((native, get, canStart) => analyzeBatch(native, get, canStart, true, allowed), allowed, true);

@@ -199,4 +199,4 @@ function createUnattendedResearch({ db, ownerUid, HttpsError, serverTimestamp, l
   return { importCutover, setStopped, run };
 }
 
-module.exports = { createUnattendedResearch };
+module.exports = { createUnattendedResearch, readCutover };
