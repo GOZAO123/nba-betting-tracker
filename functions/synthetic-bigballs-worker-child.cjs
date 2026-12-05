@@ -11,14 +11,15 @@ const { syntheticNativeSource } = require("./synthetic-bigballs-fixture.cjs");
 
 async function main() {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST || "", /^127\.0\.0\.1:[0-9]+$/);
-  const [ownerUid, base, current, boundary] = process.argv.slice(2);
-  const now = () => Number(current);
+  const [ownerUid, base, current, boundary, mode] = process.argv.slice(2);
+  let time = Number(current);
+  const now = () => time;
   const app = initializeApp({ projectId: "demo-nba-statistical-research" });
   try {
     let identity;
     let key;
     const pause = async (stage, subject) => {
-      if (stage !== boundary || (subject !== identity && subject !== key)) return;
+      if (stage !== boundary || (stage !== "after_coordinator_admission" && subject !== identity && subject !== key)) return;
       await new Promise(resolve => process.send({ stage, key, identity }, resolve));
       await new Promise(() => {});
     };
@@ -37,7 +38,20 @@ async function main() {
     };
     const actions = createBigBallsActions({ ...config, store, enabled: () => true,
       transport: source.transport, loadNative: () => import("./research-models/tools/bigballs-backend-native.mjs") });
-    const batches = await actions.runOfflineWorker({ enabled: () => true, emergencyStop: () => false }, 12);
+    const batches = [];
+    if (mode === "coordinator") {
+      const { createUnattendedResearch } = require("./bigballs-unattended");
+      const capability = {};
+      const runtime = createUnattendedResearch({ ...config, capability, enabled: () => true,
+        offlineTransport: source.transport, loadNative: () => import("./research-models/tools/bigballs-backend-native.mjs") });
+      for (let i = 0; i < 12; i++) {
+        const run = await runtime.run(capability, { scheduledAt: time });
+        assert.equal(run.status, "ran");
+        batches.push(run.outcome);
+        if (!run.outcome.more) break;
+        time = run.nextAt;
+      }
+    } else batches.push(...await actions.runOfflineWorker({ enabled: () => true, emergencyStop: () => false }, 12));
     process.send({ stage: "done", key, identity, forecasts: batches.flatMap(batch => batch.forecasts).length,
       sentTarget: [...source.counts.keys()].filter(path => path.endsWith(identity)).length,
       disposition: (await store.getDisposition(key))?.state ?? null });

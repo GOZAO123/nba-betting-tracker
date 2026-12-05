@@ -1,14 +1,14 @@
 "use strict";
 
 const { createHash, randomUUID } = require("node:crypto");
-const { createResearchAcquirer, readAcquisitionQuota, readAcquisitionAccounting } = require("./mock-research-firestore");
+const { createResearchAcquirer, readAcquisitionQuota, readAcquisitionAccounting, assertAcquisitionAuthority } = require("./mock-research-firestore");
 const { requestPath } = require("./bigballs-transport");
 const hash = text => createHash("sha256").update(text).digest("hex");
 const batch = 6;
 const contract = "bigballs:nba:native-statistical-forecast:v1";
 const immutableResultStatuses = new Set(["played", "explicit_dnp", "cancelled"]);
 
-function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = Date.now, mode, observe }) {
+function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = Date.now, mode, observe, authorize, authorityToken }) {
   const test = mode === "prospective-test";
   if (!["retained-replay", "prospective", "prospective-test"].includes(mode) || !ownerUid ||
       (test && (db.projectId !== "demo-nba-statistical-research" ||
@@ -22,7 +22,7 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
   const kind = test ? "bigballs-test" : "bigballs";
   const cacheRef = path => evidence.doc(hash(path));
   const acquire = createResearchAcquirer({ db, HttpsError, serverTimestamp, now, kind, datasetKind,
-    cacheRef, observe: test ? observe : undefined });
+    cacheRef, observe: test ? observe : undefined, authorize: test ? authorize : undefined, authorityToken });
   const cursorRef = root.collection("control").doc("discovery");
   const forecastRef = key => root.collection("forecasts").doc(hash(key));
   const pendingRef = key => root.collection("pending").doc(hash(key));
@@ -112,6 +112,22 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
     },
     peekForecast(key) {
       return forecastRef(key).get().then(readForecast);
+    },
+    async continuation() {
+      if (!test) fail("failed-precondition", "Offline continuation requires synthetic evidence.");
+      const work = root.collection("work");
+      const time = now();
+      const [scheduled, expiry] = await Promise.all([
+        work.where("nextEligibleAt", ">=", 0).orderBy("nextEligibleAt").limit(25).get(),
+        work.where("expiresAt", ">=", 0).orderBy("expiresAt").limit(1).get()
+      ]);
+      const truncated = scheduled.size > 24;
+      const ready = scheduled.docs.slice(0, 24).filter(row => row.get("deadline") > time);
+      const expiryAt = expiry.docs[0]?.get("expiresAt") ?? Infinity;
+      // If the indexed prefix is obscured, the expiry sweep clears up to 24
+      // rows per admitted batch. Keep it due until the prefix is visible.
+      const nextAt = Math.min(ready[0]?.get("nextEligibleAt") ?? (truncated ? time : Infinity), expiryAt);
+      return { nextAt: Number.isFinite(nextAt) ? nextAt : null, actionable: ready.length, truncated };
     },
     async getDisposition(key) {
       return (await root.collection("work").doc(hash(key)).get()).data();
@@ -211,6 +227,8 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
           if (mode === "retained-replay" && existing.get("sha256") !== sha256) fail("already-exists", "Conflicting replay forecast.");
           return false;
         }
+        if (test) await assertAcquisitionAuthority(db, tx, kind, authorityToken, now());
+        if (test && authorize) await authorize(tx);
         if (!canCommit()) fail("deadline-exceeded", "Research worker was stopped.");
         if (mode !== "retained-replay" && now() >= value.deadline) fail("failed-precondition", "Forecast preservation window closed.");
         tx.create(ref, { nativePayload, sha256, mode, createdAt: serverTimestamp(),

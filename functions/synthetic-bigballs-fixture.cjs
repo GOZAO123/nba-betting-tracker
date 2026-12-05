@@ -3,7 +3,7 @@
 const { createHash, randomUUID } = require("node:crypto");
 const { createBigBallsTransport } = require("./bigballs-transport");
 
-function syntheticNativeSource({ multi = false, now: clock = Date.now, seed = randomUUID(), anchor, playerCount = multi ? 4 : 1, beforeResponse } = {}) {
+function syntheticNativeSource({ multi = false, now: clock = Date.now, seed = randomUUID(), anchor, playerCount = multi ? 4 : 1, rosterSizes, beforeResponse } = {}) {
   let phase = "scheduled";
   let clockFloor = clock();
   const now = () => Math.max(clockFloor, clock());
@@ -14,7 +14,7 @@ function syntheticNativeSource({ multi = false, now: clock = Date.now, seed = ra
     .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
   const stats = i => ({ points: 15 + i % 8, rebounds: 4 + i % 4, assists: 3 + i % 4,
     three_pointers_made: 1 + i % 3, minutes: 25 + i % 7 });
-  const groups = Array.from({ length: multi ? 2 : 1 }, (_, n) => {
+  const groups = Array.from({ length: rosterSizes?.length ?? (multi ? 2 : 1) }, (_, n) => {
     const teamId = id("home-" + n);
     const away = { id: id("away-" + n), name: "Synthetic Away " + n, short_name: "SY" + n };
     const fixture = (label, when) => {
@@ -25,7 +25,7 @@ function syntheticNativeSource({ multi = false, now: clock = Date.now, seed = ra
     };
     const upcoming = fixture("target-" + n, start + n * 4 * 3_600_000);
     const historical = Array.from({ length: 20 }, (_, i) => fixture("past-" + n + "-" + i, start - (i + 2) * 86_400_000));
-    const players = Array.from({ length: playerCount }, (_, i) => ({
+    const players = Array.from({ length: rosterSizes?.[n] ?? playerCount }, (_, i) => ({
       id: id("player-" + n + "-" + i), name: "Synthetic athlete " + n + " " + i,
       team_id: teamId, sport: "basketball", league_name: "NBA"
     }));

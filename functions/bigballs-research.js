@@ -46,9 +46,11 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
     const stopAt = budgetNow() + 18_000;
     let dispatched = 0;
     let cacheHits = 0;
+    let evidenceReads = 0;
     const attempts = [];
     const canStart = () => allowed() && budgetNow() + 1_000 < stopAt && dispatched < 8;
     const get = async (profile, ttl = 5 * 60_000, ownsLease = () => true) => {
+      if (offline && evidenceReads++ >= 256) fail("deadline-exceeded", "Offline evidence read bound reached.");
       const canAcquire = () => canStart() && ownsLease();
       let sent = false;
       const value = await store.acquire(profile, ttl, async (operation, token) => {
@@ -112,18 +114,30 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
     const forecasts = [];
     const exclusions = [];
     let scanned = 0;
+    let visited = 0;
     let more = false;
     let deferred = null;
     let deferredPlayers = 0;
     const unresolved = [];
     const fixtures = new Set();
+    const discoverPage = async (profile, ttl) => {
+      try {
+        return await acquire(profile, ttl);
+      } catch (error) {
+        if (!offline || !["resource-exhausted", "unavailable"].includes(error?.code) &&
+            error?.disposition !== "held_uncertain") throw error;
+        deferred = error.disposition ?? error.code;
+        return null;
+      }
+    };
     const valid = (raw, profile) => native.readProviderEvidence(raw, requestPath(profile), now(), datasetKind).payload;
     try {
       if (offline) await store.expireWork(claim.token);
       scan: for (const date of dates) {
         if (resume?.position && date < resume.position.slice(0, 10)) continue;
         const profile = { type: "fixtures", date };
-        const fixtureBytes = await acquire(profile);
+        const fixtureBytes = await discoverPage(profile);
+        if (!fixtureBytes) continue;
         const slate = valid(fixtureBytes, profile);
         if (listPage(slate, 100, 0) || slate.data.length === 100) fail("data-loss", "Incomplete fixture evidence.");
         for (const game of [...slate.data].sort((a, b) => (offline ? (Date.parse(a?.kickoff_utc) - Date.parse(b?.kickoff_utc)) : 0) ||
@@ -136,20 +150,23 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
               const prefix = [date, ...(offline ? [String(startAt).padStart(16, "0")] : []), game.match_id, teamId, String(offset).padStart(3, "0")].join("/") + "/";
               if (resume?.position && prefix + "~" < resume.position) continue;
               const rosterProfile = { type: "roster", teamId, offset };
-              const roster = await acquire(rosterProfile, hour);
+              const roster = await discoverPage(rosterProfile, hour);
+              if (!roster) break;
               const page = valid(roster, rosterProfile);
               const nextPage = listPage(page, 50, offset);
               for (const player of [...page.data].sort((a, b) => String(a?.id).localeCompare(String(b?.id)))) {
+                const position = prefix + player?.id;
+                if (resume && (position < resume.position || (position === resume.position && !resume.retry))) continue;
+                if (offline && visited++ >= 200) { more = true; break scan; }
                 if (player?.team_id !== teamId || player?.sport !== "basketball" || player?.league_name !== "NBA" ||
                     typeof player.name !== "string" || !player.name) {
                   if (offline && typeof player?.id === "string" && /^[0-9a-f-]{36}$/.test(player.id)) {
                     await store.checkpoint(claim.token, game.match_id + ":" + player.id,
                       { state: "ineligible", reason: "roster_identity_ineligible", deadline: startAt - 600_000, nextEligibleAt: null });
                   }
+                  if (offline) cursor = { position, retry: 0 };
                   continue;
                 }
-                const position = prefix + player.id;
-                if (resume && (position < resume.position || (position === resume.position && !resume.retry))) continue;
                 const target = { matchId: game.match_id, playerId: player.id, teamId, homeTeamId: game.home.id,
                   awayTeamId: game.away.id, seasonStartingYear: game.season, gameDate: game.game_date,
                   scheduledStartAt: startAt, fixtureUtcDate: date };
@@ -277,7 +294,10 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
     const time = now();
     const known = new Map();
     const unresolved = [];
-    let unknownMax = 0;
+    const scope = { slateDays: 2, fixturesPerSlate: 6, teamsPerFixture: 2, rosterPagesPerTeam: 4, players: 12, requestsPerPlayer: 23 };
+    const scopeMaximum = scope.slateDays * (1 + scope.fixturesPerSlate * scope.teamsPerFixture * scope.rosterPagesPerTeam) +
+      scope.players * scope.requestsPerPlayer;
+    const outsideScope = new Set();
     let players = 0;
     const discover = async profile => {
       const path = requestPath(profile);
@@ -285,31 +305,31 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
         (value, identity, observedAt) => native.readProviderEvidence(value, identity, observedAt, datasetKind).payload));
       return known.get(path);
     };
-    const pending = (scope, maximum) => { unresolved.push(scope); unknownMax += maximum; };
+    const pending = reason => unresolved.push(reason);
     for (const date of slates(time)) {
       const slate = await discover({ type: "fixtures", date });
-      if (slate.state !== "fresh") { pending("slate", 48 + 12 * 23); continue; }
+      if (slate.state !== "fresh") { pending("slate"); continue; }
       try {
         if (listPage(slate.payload, 100, 0) || slate.payload.data.length >= 100) throw new Error();
       } catch {
         slate.state = "invalid";
-        pending("slate", 48 + 12 * 23);
+        pending("slate");
         continue;
       }
       const games = slate.payload.data.filter(game => eligible(game, time))
         .sort((a, b) => Date.parse(a.kickoff_utc) - Date.parse(b.kickoff_utc) || a.match_id.localeCompare(b.match_id));
-      if (games.length > 6) pending("fixture_bound", (games.length - 6) * (8 + 12 * 23));
-      for (const game of games.slice(0, 6)) {
+      if (games.length > scope.fixturesPerSlate) outsideScope.add("fixture_bound");
+      for (const game of games.slice(0, scope.fixturesPerSlate)) {
         for (const teamId of [game.home?.id, game.away?.id].sort()) {
           for (let offset = 0; offset < 200; offset += 50) {
             const roster = await discover({ type: "roster", teamId, offset });
-            if (roster.state !== "fresh") { pending("roster", 4 + 12 * 23); break; }
+            if (roster.state !== "fresh") { pending("roster"); break; }
             let more;
             try { more = listPage(roster.payload, 50, offset); }
-            catch { roster.state = "invalid"; pending("roster", 4 + 12 * 23); break; }
+            catch { roster.state = "invalid"; pending("roster"); break; }
             for (const player of [...roster.payload.data].sort((a, b) => String(a?.id).localeCompare(String(b?.id)))) {
               if (player?.team_id !== teamId || player?.sport !== "basketball" || player?.league_name !== "NBA" || !player.name) continue;
-              if (players >= 12) { pending("player_bound", 23); break; }
+              if (players >= scope.players) { outsideScope.add("player_bound"); break; }
               players++;
               if (await store.peekForecast(game.match_id + ":" + player.id)) continue;
               const member = await discover({ type: "profile", playerId: player.id });
@@ -319,11 +339,11 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
                 continue;
               }
               const history = await discover({ type: "history", playerId: player.id, season: game.season });
-              if (history.state !== "fresh") { pending("player_history", 21); continue; }
+              if (history.state !== "fresh") { pending("player_history"); continue; }
               const rows = history.payload.data;
               if (rows.length !== 20 || rows.some(row => row?.postseason !== false || row.date >= game.game_date)) continue;
               const team = await discover({ type: "teamHistory", teamId, season: game.season });
-              if (team.state !== "fresh") { pending("team_history", 20); continue; }
+              if (team.state !== "fresh") { pending("team_history"); continue; }
               let boxes;
               try {
                 if (listPage(team.payload, 200, 0) || team.payload.meta?.source_precedence?.key !== "canonical_game_id") throw new Error();
@@ -332,7 +352,7 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
               for (const profile of boxes) await discover(profile);
             }
             if (!more) break;
-            if (offset === 150) pending("roster_bound", 12 * 23);
+            if (offset === 150) outsideScope.add("roster_bound");
           }
         }
       }
@@ -342,7 +362,8 @@ function createBigBallsActions({ mode, ownerUid, enabled, HttpsError, store, loa
     const quota = await store.quota();
     return { dependencies, unresolved, knownNewReservations: required,
       validCacheHits: dependencies.filter(row => row.state === "fresh").length,
-      upperEstimate: required + unknownMax,
+      scope, scopeMaximum, outsideScope: [...outsideScope],
+      upperEstimate: required + (unresolved.length ? scopeMaximum - known.size : 0),
       quota, immediatelyAvailable: quota.holdUntil > time ? 0 : Math.min(quota.dailyRemaining, quota.rollingRemaining) };
   }
 

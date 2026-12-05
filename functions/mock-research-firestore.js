@@ -31,8 +31,30 @@ function quotaState(daily, rate, time) {
     rollingRemaining: valid ? Math.max(0, 85 - recent.length) : 0 };
 }
 
+function authorityRef(db) {
+  return db.collection("bigBallsUnattended").doc("authority");
+}
+
+async function assertAcquisitionAuthority(db, tx, kind, token, time) {
+  if (kind === "mock") return;
+  if (db.projectId !== "demo-nba-statistical-research" ||
+      !/^127\.0\.0\.1:[0-9]+$/.test(process.env.FIRESTORE_EMULATOR_HOST || "")) {
+    throw Object.assign(new Error("Genuine acquisition authority is unbound."), { code: "failed-precondition" });
+  }
+  if (kind !== "bigballs-test") return; // Isolated genuine-shaped regression fixtures.
+  const ref = authorityRef(db);
+  const state = await (tx ? tx.get(ref) : ref.get());
+  if (!state.exists && token === undefined) return; // Pre-cutover synthetic tests.
+  if (!token || state.get("authority") !== "firestore" || state.get("token") !== token ||
+      state.get("stopped") !== false || !(state.get("until") > time)) {
+    throw Object.assign(new Error("Shared acquisition ownership is unavailable."),
+      { code: token ? "aborted" : "permission-denied" });
+  }
+}
+
 // Reservations are charged once and retained after ambiguous failures.
-async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp, rateControlled = false, admit = () => {} }) {
+async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp, rateControlled = false, admit = () => {}, authorityToken }) {
+  await assertAcquisitionAuthority(db, transaction, kind, authorityToken, time);
   const day = utcDay(time);
   const ref = accountingRef(db, kind, day);
   const daily = await transaction.get(ref);
@@ -41,7 +63,7 @@ async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp
   if (!state.dailyRemaining || !state.rollingRemaining || state.holdUntil > time) return false;
   admit();
   if (rate) transaction.set(rate, { reservations: [...state.recent, time], updatedAt: serverTimestamp() }, { merge: true });
-  transaction.set(ref, { kind, day, attempts: state.attempts + 1, updatedAt: serverTimestamp() });
+  transaction.set(ref, { kind, day, attempts: state.attempts + 1, updatedAt: serverTimestamp() }, { merge: true });
   return true;
 }
 
@@ -246,7 +268,7 @@ function createMockResearchPersistence({ db, ownerUid, HttpsError, serverTimesta
 }
 
 function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.now, cacheRef,
-  kind = "mock", datasetKind = kind === "bigballs" ? "genuine" : "synthetic", observe = async () => {} }) {
+  kind = "mock", datasetKind = kind === "bigballs" ? "genuine" : "synthetic", observe = async () => {}, authorize, authorityToken }) {
   const genuine = kind === "bigballs" || kind === "bigballs-test";
   const fail = (code, message) => { throw new HttpsError(code, message); };
   const waitUntil = async (operation, checkBudget) => {
@@ -272,7 +294,10 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
       if (snapshot.exists && snapshot.get("datasetKind") !== datasetKind) fail("data-loss", "Invalid mock cache scope.");
       const payload = snapshot.get("payload");
       const previous = payload === undefined ? undefined : JSON.parse(payload);
-      if (previous && fresh(previous)) return { hit: true, value: previous };
+      const cacheHit = previous && fresh(previous);
+      if (genuine) await assertAcquisitionAuthority(db, tx, kind, authorityToken, now());
+      if (authorize) await authorize(tx, cacheHit ? undefined : key);
+      if (cacheHit) return { hit: true, value: previous };
       const time = now();
       const day = utcDay(time);
       const state = snapshot.get("state");
@@ -291,7 +316,7 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
       }
       if (snapshot.get("state") === "pending" && snapshot.get("expiresAt") > time) return undefined;
       checkBudget();
-      const reserved = await reserveAcquisition({ db, transaction: tx, kind, time, serverTimestamp, rateControlled: genuine, admit: genuine ? checkBudget : undefined });
+      const reserved = await reserveAcquisition({ db, transaction: tx, kind, time, serverTimestamp, rateControlled: genuine, admit: genuine ? checkBudget : undefined, authorityToken });
       if (!reserved) fail("resource-exhausted", "The mock acquisition UTC-day allowance is full.");
       tx.set(cache, { datasetKind, state: "pending", token, reservedDay: day,
         expiresAt: time + (genuine ? 5_000 : leaseMs), reservedAt: serverTimestamp() }, { merge: true });
@@ -333,11 +358,20 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
     if (attempt) {
       await db.runTransaction(async tx => {
         const current = await tx.get(cache);
+        await assertAcquisitionAuthority(db, tx, kind, authorityToken, now());
+        if (authorize) await authorize(tx, key);
         checkBudget();
         assertOwnership(current, now());
         if (utcDay(now()) !== reservation.day) fail("aborted", "Acquisition crossed UTC midnight.");
         tx.update(attempt, { state: "dispatch_intent", dispatchIntentAt: serverTimestamp() });
       });
+      checkBudget();
+      assertOwnership(current, now());
+      if (utcDay(now()) !== reservation.day) fail("aborted", "Acquisition crossed UTC midnight.");
+    }
+    if (genuine) await assertAcquisitionAuthority(db, null, kind, authorityToken, now());
+    if (authorize) {
+      await authorize(null, key);
       checkBudget();
       assertOwnership(current, now());
       if (utcDay(now()) !== reservation.day) fail("aborted", "Acquisition crossed UTC midnight.");
@@ -355,4 +389,4 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
   };
 }
 
-module.exports = { createMockResearchPersistence, reserveAcquisition, createResearchAcquirer, readAcquisitionQuota, readAcquisitionAccounting };
+module.exports = { createMockResearchPersistence, reserveAcquisition, createResearchAcquirer, readAcquisitionQuota, readAcquisitionAccounting, accountingRef, authorityRef, assertAcquisitionAuthority };

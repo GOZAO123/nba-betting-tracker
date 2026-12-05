@@ -12,7 +12,7 @@
     "preflight:evidence": "node evidence-release-preflight.js",
     "stage:research": "node stage-research-models.js",
     "test:research": "node --test mock-research-analysis.test.js",
-    "test:research:emulator": "node --test bigballs-research.emulator.test.js mock-research-firestore.emulator.test.js"
+    "test:research:emulator": "node --test --test-concurrency=1 bigballs-research.emulator.test.js mock-research-firestore.emulator.test.js bigballs-unattended.emulator.test.js"
   },
   "dependencies": {
     "firebase-admin": "14.5.1",
