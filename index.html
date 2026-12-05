@@ -411,7 +411,7 @@ main{width:100%;min-width:0}
 .rc-detail h5,.rc-model h5{margin:0;font-size:.9rem}.rc-detail ul{padding-inline-start:20px}
 .rc-detail-terms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
 .rc-detail-terms>div{min-width:0}.rc-model p{margin:4px 0;font-size:.82rem}
-.rw-preview{margin:14px 0;padding:14px;border:1px solid #3b536d;border-radius:11px;background:#132238}
+.rw-preview{overflow-anchor:none;margin:14px 0;padding:14px;border:1px solid #3b536d;border-radius:11px;background:#132238}
 .rw-preview h3{margin:0}.rw-preview p{margin:5px 0 10px}.rw-preview .rc-status{margin:10px 0}
 .rw-markets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;align-items:start}
 .rw-markets .rc-card{margin:0}.rw-markets .rc-card p{margin:4px 0}
@@ -594,8 +594,8 @@ main{width:100%;min-width:0}
  </header>
  <p class="rc-no-picks">No qualifying betting picks. Validated betting recommendations: <strong>0</strong>.</p>
  <section id="researchWorkflow" class="rw-preview" aria-labelledby="research-workflow-title" hidden>
-  <h3 id="research-workflow-title">Synthetic research preview</h3>
-  <p class="muted">Local statistical models with fictional players, fixtures, and lines. No AI service or bookmaker feed is connected.</p>
+  <h3 id="research-workflow-title" data-rw="title">Synthetic research preview</h3>
+  <p class="muted" data-rw="mode">Local statistical models with fictional players, fixtures, and lines. No AI service or bookmaker feed is connected.</p>
   <div class="rc-actions">
    <button type="button" class="primary" data-rw="analyze" disabled>Run AI Analysis</button>
    <button type="button" data-rw="review" disabled>Review Completed Games</button>
@@ -604,7 +604,12 @@ main{width:100%;min-width:0}
   <label data-rw="scenario-control" hidden>Synthetic result <select data-rw="scenario">
    <option value="played">Played</option><option value="dnp">Did not play</option>
    <option value="unresolved">Unresolved participation</option>
+   <option value="unavailable">Unavailable statistics</option>
+   <option value="identity">Identity mismatch</option>
   </select></label>
+  <p data-rw="overview" aria-live="polite"></p>
+  <div data-rw="history"></div>
+  <div class="rw-markets" data-rw="forecasts"></div>
   <p data-rw="summary"></p>
   <div class="rw-markets" data-rw="results"></div>
  </section>
@@ -631,7 +636,8 @@ main{width:100%;min-width:0}
 /* Layout preference is local to this device. Wide by default: desktop-width page
    automatically fits the phone, and pinch zoom remains enabled. No API usage. */
 const researchPreviewParams=new URLSearchParams(location.search);
-if(['localhost','127.0.0.1'].includes(location.hostname)&&researchPreviewParams.get('researchPrototype')==='1'&&
+const localResearchPreview=['localhost','127.0.0.1'].includes(location.hostname)&&researchPreviewParams.get('researchPrototype')==='1';
+if(localResearchPreview&&document.documentElement.dataset.researchOffline!=='1'&&
    ['mock','retained'].includes(researchPreviewParams.get('researchBackend'))){
  document.documentElement.dataset.researchMock='1';
  if(researchPreviewParams.get('researchBackend')==='retained')document.documentElement.dataset.researchRetained='1';
@@ -6568,7 +6574,7 @@ if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWo
    finally{button.disabled=false}
   }
   button.addEventListener('click',loadGames);
-  if(document.documentElement.dataset.researchMock!=='1')loadGames();
+  if(document.documentElement.dataset.researchMock!=='1'&&document.documentElement.dataset.researchOffline!=='1')loadGames();
 })();
 </script><script type="module">
 const root=document.getElementById('researchTab');
@@ -6590,14 +6596,30 @@ try{
 }finally{
  clearTimeout(timer);
 }
-if(new URLSearchParams(location.search).get('researchPrototype')==='1'){
+if(localResearchPreview){
  const workflow=document.getElementById('researchWorkflow');
  workflow.hidden=false;
  if(document.documentElement.dataset.researchMock==='1'){
   const workflowStatus=workflow.querySelector('[data-rw=status]');
   if(workflow.querySelector('[data-rw=analyze]').disabled&&!workflowStatus.hasAttribute('data-error'))
    workflowStatus.textContent='Waiting for the local demo backend and emulator sign-in…';
- }else import('./research-workflow.mjs').then(({mountResearchWorkflow})=>mountResearchWorkflow(workflow)).catch(()=>{
+ }else import('./research-workflow.mjs').then(({mountResearchWorkflow})=>{
+  const offline=document.documentElement.dataset.researchOffline==='1';
+  const retained=offline&&researchPreviewParams.get('researchBackend')==='snapshot';
+  mountResearchWorkflow(workflow,{
+   readSnapshot:retained?async()=>{
+    const response=await fetch('./retained-view.json',{cache:'no-store',redirect:'error'});
+    if(!response.ok)throw Error('Retained forecast unavailable');
+    return response.json();
+   }:undefined
+  });
+  if(offline){
+   document.getElementById('tab-research').click();
+   document.getElementById('login').hidden=true;
+   document.getElementById('app').style.display='block';
+   for(const button of document.querySelectorAll('.tabs [data-tab]:not([data-tab="research"]),#updateAppButton'))button.disabled=true;
+  }
+ }).catch(()=>{
   const workflowStatus=workflow.querySelector('[data-rw=status]');
   workflowStatus.setAttribute('data-error','');
   workflowStatus.textContent='The synthetic workflow could not load. Reload this preview to try again.';

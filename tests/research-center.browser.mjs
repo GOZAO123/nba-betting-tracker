@@ -58,7 +58,7 @@ const server = createServer(async (req, res) => {
   if (path === prefix + 'retained-test' && req.method === 'POST') {
     retainedCalls++;
     const data = { status: 'ok', mode: 'retained-replay', datasetKind: 'genuine', newlyReconciled: 0,
-      alreadyReviewed: 1, forecasts: [{ startAt: Date.parse('2026-12-01T22:00:00Z'), markets: [] }], evaluation: null };
+      alreadyReviewed: 1, outcomeFingerprints: ['a'.repeat(64)], forecasts: [{ forecastSha256: 'b'.repeat(64), startAt: Date.parse('2026-12-01T22:00:00Z'), markets: [] }], evaluation: null };
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
     return;
   }
@@ -349,10 +349,10 @@ try {
     return document.getElementById('researchWorkflow').getAttribute('aria-busy');
   })()`), 'true');
   await wait("document.querySelector('[data-rw=status]').textContent.includes('Synthetic analysis complete')");
-  assert.equal(await js("document.querySelectorAll('#researchWorkflow .rc-card').length"), 8);
+  assert.equal(await js("document.querySelectorAll('[data-rw=forecasts] .rc-card').length"), 8);
   await click('#researchWorkflow details summary');
   assert.ok(await fit());
-  assert.match(await js("document.querySelector('#researchWorkflow .rc-card').textContent"), /Over model disagreement \d+\.\d pp/);
+  assert.match(await js("document.querySelector('[data-rw=forecasts] .rc-card').textContent"), /Over model disagreement \d+\.\d pp/);
   await screenshot('research-workflow-desktop.png');
   await click('[data-rw=review]');
   await wait("document.querySelector('[data-rw=status]').textContent.includes('Errors are descriptive')");
@@ -362,7 +362,7 @@ try {
   await wait('innerWidth === 390');
   await click('[data-rw=analyze]');
   await wait("document.querySelector('[data-rw=status]').textContent.includes('Synthetic analysis complete')");
-  assert.equal(await js("document.querySelectorAll('#researchWorkflow .rc-card').length"), 8);
+  assert.equal(await js("document.querySelectorAll('[data-rw=forecasts] .rc-card').length"), 8);
   await click('[data-rw=review]');
   await wait("document.querySelector('[data-rw=status]').textContent.includes('Errors are descriptive')");
   await click('#researchWorkflow details summary');
@@ -383,7 +383,7 @@ try {
     assert.ok(summary.includes('Resolved player observations: ' + Number(scenario === 'dnp')));
     assert.ok(summary.includes('Unresolved participation: ' + Number(scenario === 'unresolved')));
     assert.ok(summary.includes('Scored observations: 0'));
-    assert.equal(await js("document.querySelectorAll('#researchWorkflow .rc-card').length"), 0);
+    assert.equal(await js("document.querySelectorAll('[data-rw=results] .rc-card').length"), 0);
   }
   assert.equal(external.length, workflowExternal);
   assert.equal(await js('fixtureFirestoreCalls'), 1);
@@ -427,9 +427,10 @@ try {
       return document.getElementById('researchWorkflow').getAttribute('aria-busy');
     })()`), 'true');
     await wait("document.querySelector('[data-rw=status]').textContent.includes(" + JSON.stringify(message) + ")");
-    assert.equal(await js("document.querySelectorAll('#researchWorkflow .rc-card').length"), mode === 'ok' ? 8 : 0);
+    assert.equal(await js("document.querySelectorAll('[data-rw=forecasts] .rc-card').length"), mode === 'ok' ? 8 : 0);
   }
   assert.equal(backendCalls, 6);
+  assert.match(await js("document.querySelector('[data-rw=overview]').textContent"), /Preserved forecasts: 1.*Pending forecasts: Unavailable/);
   assert.match(await js("document.querySelector('[data-rw=summary]').textContent"), /demo-fixture-\d+.*Timing unverified/);
   assert.ok(await fit());
   for (const width of [320, 390]) {
@@ -446,7 +447,7 @@ try {
   await wait("document.querySelector('[data-rw=status]').textContent.includes('Partial synthetic review')");
   assert.equal(reviewCalls, 3);
   assert.match(await workflowSummary(), /Newly reconciled: 1.*Unresolved this review: 1.*Due forecasts remain.*Future or deferred forecasts waiting.*Bounded evaluation/);
-  assert.match(await js("document.querySelector('#researchWorkflow .rc-card').textContent"), /Signed error -1.00/);
+  assert.match(await js("document.querySelector('[data-rw=results] .rc-card').textContent"), /Signed error -1.00/);
   await screenshot('completed-games-desktop.png');
   await dimensions(390, 1050, true);
   await wait('innerWidth === 390');
@@ -460,6 +461,16 @@ try {
   assert.ok(await fit());
   await screenshot('completed-games-android-390.png');
   assert.equal(reviewCalls, 4);
+  await js("document.querySelector('[data-rw=forecasts] details').open=true");
+  const oldForecast = await workflowSummary();
+  await click('[data-rw=analyze]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('preserved a synthetic forecast')");
+  assert.equal(await js("document.querySelector('[data-rw=forecasts] details').open"), true);
+  mockTime += 86400000;
+  await click('[data-rw=analyze]');
+  await wait("document.querySelector('[data-rw=status]').textContent.includes('preserved a synthetic forecast')");
+  assert.equal(await js("document.querySelector('[data-rw=forecasts] details').open"), false);
+  assert.notEqual(await workflowSummary(), oldForecast);
   assert.equal(external.length, mockExternal);
   assert.equal(await js('fixtureFirestoreCalls'), 1);
   assert.deepEqual(pageErrors, []);
@@ -473,6 +484,7 @@ try {
   await click('[data-rw=review]');
   await wait("document.querySelector('[data-rw=status]').textContent.includes('Retained genuine review')");
   assert.equal(retainedCalls, 2);
+  assert.match(await js("document.querySelector('[data-rw=overview]').textContent"), /Preserved forecasts: Unavailable.*Completed evaluations: 1/);
   assert.ok(await fit());
   assert.deepEqual(pageErrors, []);
   console.log('Chromium passed existing startup, navigation, report import and synthetic review, plus local mock analysis, error states and desktop/mobile layout.');

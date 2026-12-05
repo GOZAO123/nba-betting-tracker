@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWorkflowForecast, formatDisagreement, reviewWorkflowForecast } from '../research-workflow.mjs';
+import { createWorkflowForecast, formatDisagreement, reviewWorkflowForecast, reviewOverview, validateRetainedSnapshot } from '../research-workflow.mjs';
 
 test('the synthetic two-button fixture computes all eight markets with source labels', () => {
   const forecast = createWorkflowForecast();
@@ -57,4 +57,63 @@ test('DNP and unresolved outcomes stay unscored and genuine inputs are rejected'
     assert.equal(review.timingUnverifiedScored, 0);
   }
   assert.throws(() => reviewWorkflowForecast({ ...forecast, datasetKind: 'genuine' }, 'played'), /Invalid synthetic review/);
+});
+
+test('missing statistics and identity mismatches keep synthetic reviews unscored', () => {
+  for (const scenario of ['unavailable', 'identity']) {
+    const review = reviewWorkflowForecast(createWorkflowForecast(), scenario);
+    assert.equal(review.scoredObservations, 0);
+    assert.equal(review.resolvedPlayerObservations, 0);
+    assert.deepEqual(review.markets, []);
+  }
+});
+
+test('retained snapshot validation requires a pending genuine record with eight unique markets', () => {
+  const snapshot = {
+    datasetKind: 'genuine', mode: 'retained-snapshot', status: 'pending', completionEvidence: 'unavailable',
+    snapshot: 'snapshot-' + 'a'.repeat(32), forecastSha256: 'b'.repeat(64), playerLabel: 'Test fixture',
+    generatedAt: 1, startAt: 2, fixture: { home: 'Test Home', away: 'Test Away', evidenceSha256: 'c'.repeat(64) },
+    markets: createWorkflowForecast().rows.map(({ market }) => ({
+      market, line: null, projections: { M0: null, M1: null, M3: null },
+      probabilities: { P0: null, P1: null, P2: null }
+    }))
+  };
+  assert.equal(validateRetainedSnapshot(snapshot), snapshot);
+  for (const change of [
+    { datasetKind: 'synthetic' },
+    { status: 'completed' },
+    { generatedAt: 2 },
+    { fixture: { home: '', away: 'Test Away', evidenceSha256: 'c'.repeat(64) } },
+    { markets: Array(8).fill(snapshot.markets[0]) },
+    { markets: snapshot.markets.map(row => ({ ...row, probabilities: { ...row.probabilities,
+      P0: { over: 0.9, under: 0.9, push: 0 }
+    } })) }
+  ]) assert.throws(() => validateRetainedSnapshot({ ...snapshot, ...change }), /Invalid retained/);
+});
+
+test('synthetic execution is separate from simulated pregame chronology', () => {
+  const before = Date.now();
+  const forecast = createWorkflowForecast();
+  assert.ok(forecast.executedAt >= before && forecast.executedAt <= Date.now());
+  assert.equal(Object.hasOwn(forecast, 'generatedAt'), false);
+  assert.ok(forecast.rows.every(row => row.target.cutoff < row.target.startAt));
+  assert.equal(reviewWorkflowForecast(forecast, 'played').timingQualified, 0);
+});
+
+test('mock counts are limited to unique valid records returned by review', () => {
+  const played = { forecastId: 'played', status: 'played', persisted: true };
+  const data = { datasetKind: 'synthetic', items: [
+    played, played, { forecastId: 'dnp', status: 'dnp', persisted: true },
+    { forecastId: 'missing', status: 'unavailable', persisted: false },
+    { forecastId: 'invalid', status: 'invalid_forecast', persisted: false }
+  ], pending: { dueRemaining: true }, newlyReconciled: 100 };
+  assert.deepEqual(reviewOverview(data), { preserved: 3, pending: 1, completed: 2,
+    scope: 'Forecasts in this review response' });
+});
+
+test('retained emulator counts use only bounded outcome fingerprints', () => {
+  const data = { datasetKind: 'genuine', mode: 'retained-replay', pending: { waiting: true },
+    outcomeFingerprints: ['a'.repeat(64), 'a'.repeat(64)] };
+  assert.deepEqual(reviewOverview(data), { completed: 1, scope: 'Bounded retained replay review' });
+  assert.equal(reviewOverview({ ...data, outcomeFingerprints: undefined }).completed, undefined);
 });
