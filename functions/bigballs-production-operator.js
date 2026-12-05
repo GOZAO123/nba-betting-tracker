@@ -33,14 +33,36 @@ function createSchedulerLifecycle({ scope, request }) {
   };
 }
 
+function createDeadlineReconciler({ scope, pause, deadline, now = Date.now }) {
+  if (!Number.isSafeInteger(deadline) || deadline <= 0 ||
+      !/^https:\/\/[a-z0-9-]+\.run\.app$/.test(scope.audience ?? "")) throw new Error("Approved deadline and exact target required.");
+  return async () => {
+    const current = now();
+    if (current < deadline) return "not_due";
+    if (await pause({ action:"pause", job:scope.job }) !== "paused") throw new Error("Deadline shutdown unconfirmed.");
+    // Flag delays beyond the proposed five-minute grace so a supervisor can
+    // distinguish late recovery from timely confirmation.
+    return now() >= deadline + 5 * 60_000 ? "paused_late" : "paused";
+  };
+}
+
+function schedulerPause(scope) {
+  const auth = new GoogleAuth({ scopes:["https://www.googleapis.com/auth/cloud-platform"] });
+  return createSchedulerLifecycle({ scope, request:options => auth.request({ ...options, timeout:5000, retry:false }) });
+}
+
 async function main(args, env = process.env) {
   const [action, ...paths] = args;
-  const counts = { provision:2, start:1, retire:0, reconcile:0 };
+  const counts = { provision:2, start:1, retire:0, reconcile:0, "pause-deadline":0 };
   if (!Object.hasOwn(counts, action) || paths.length !== counts[action] || env.FUNCTIONS_EMULATOR ||
       env.FIRESTORE_EMULATOR_HOST || env.NBA_RESEARCH_OPERATOR_PROJECT !== "nba-betting-tracker-3979d") {
     throw new Error("Explicit production operator context required.");
   }
   const scope = productionScope(env);
+  if (action === "pause-deadline") {
+    return createDeadlineReconciler({ scope, pause:schedulerPause(scope),
+      deadline:Number(env.NBA_RESEARCH_LIFECYCLE_DEADLINE_MS) })();
+  }
   const app = initializeApp({ projectId:scope.projectId });
   const control = createGenuineResearchRuntime({ db:getFirestore(app), scope,
     verifierKey:Buffer.from(env.NBA_RESEARCH_PUBLIC_KEY ?? "", "base64").toString("utf8"),
@@ -58,17 +80,18 @@ async function main(args, env = process.env) {
       await control.retire();
       return "retired";
     case "reconcile": {
-      const auth = new GoogleAuth({ scopes:["https://www.googleapis.com/auth/cloud-platform"] });
-      const pause = createSchedulerLifecycle({ scope, request:options => auth.request({ ...options, timeout:5000, retry:false }) });
-      return pause(await control.inspectShutdown());
+      return schedulerPause(scope)(await control.inspectShutdown());
     }
   }
 }
 
 if (require.main === module) {
-  main(process.argv.slice(2)).then(result => console.log(result)).catch(() => {
+  main(process.argv.slice(2)).then(result => {
+    console.log(result);
+    if (result === "paused_late") process.exitCode = 2;
+  }).catch(() => {
     console.error("Research operator action failed or requires independent confirmation.");
     process.exitCode = 1;
   });
 }
-module.exports = { createSchedulerLifecycle };
+module.exports = { createSchedulerLifecycle, createDeadlineReconciler };

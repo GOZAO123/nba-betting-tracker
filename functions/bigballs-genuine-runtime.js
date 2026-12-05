@@ -268,4 +268,4 @@ function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey,
       }), inspectShutdown }) };
 }
 
-module.exports = { createGenuineResearchRuntime, createGuardedRehearsalTransport, googleIdTokenVerifier };
+module.exports = { createGenuineResearchRuntime, createGuardedRehearsalTransport, googleIdTokenVerifier, verifySchedulerIdentity };

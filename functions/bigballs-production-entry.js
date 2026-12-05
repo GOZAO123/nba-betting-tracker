@@ -4,6 +4,7 @@ const https = require("node:https");
 const { OAuth2Client } = require("google-auth-library");
 const { onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+const { createIdentityProbe } = require("./bigballs-identity-probe");
 const { defineSecret } = require("firebase-functions/params");
 const { createGenuineResearchRuntime, googleIdTokenVerifier } = require("./bigballs-genuine-runtime");
 
@@ -52,16 +53,23 @@ function runtimeIdentity(env, readMetadata = metadata) {
     ]);
     // K_REVISION is supplied by Cloud Run. The signed release must identify the
     // independently reviewed deployed revision, including its image provenance.
-    return { projectId, principal, release:env.K_REVISION };
+    return { projectId, principal, service:env.K_SERVICE, release:env.K_REVISION };
   };
 }
 
 function createProductionHandler({ env, secretAttached, database, verifyIdToken, verifyRuntimeIdentity,
-  readCredential, requester, loadNative, now, elapsed }) {
+  readCredential, requester, loadNative, now = Date.now, elapsed }) {
   const scope = productionScope({ ...env, NBA_RESEARCH_APPROVED_REVISION:env.K_REVISION });
+  const probe = createIdentityProbe({ env, scope, secretAttached, verifyIdToken, verifyRuntimeIdentity, now });
   return async function trustedResearch(req, res) {
     res.set("Cache-Control", "no-store");
     if (req.method !== "POST") return res.status(405).end();
+    const unique = name => {
+      const raw = req.rawHeaders ?? [];
+      let count = 0;
+      for (let i = 0; i < raw.length; i += 2) if (raw[i].toLowerCase() === name) count++;
+      return count <= 1;
+    };
     const authorization = req.get("authorization");
     const oidc = typeof authorization === "string" && /^Bearer [\w.-]{1,12000}$/.test(authorization)
       ? authorization.slice(7) : null;
@@ -70,7 +78,18 @@ function createProductionHandler({ env, secretAttached, database, verifyIdToken,
     const scheduleTime = typeof scheduled === "string" && /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00)(?:\.0{1,9})?(?:Z|\+00:00)$/.test(scheduled)
       ? scheduled.slice(0, 19) + "Z" : null;
     if (!oidc || !scheduleTime || ![jobId, scope.job].includes(invocationJob) ||
-        req.get("x-serverless-authorization")) return res.status(403).end();
+        req.get("x-serverless-authorization") !== undefined ||
+        !["authorization", "x-cloudscheduler-scheduletime", "x-cloudscheduler-jobname", "x-nba-probe-revision"].every(unique)) {
+      return res.status(403).end();
+    }
+    if (env.NBA_RESEARCH_IDENTITY_PROBE === "true") {
+      try {
+        const status = await probe({ oidc, scheduleTime, revision:req.get("x-nba-probe-revision") });
+        return status === 200 ? res.status(200).json({ status:"identity_verified" }) : res.status(status).end();
+      } catch {
+        return res.status(503).end();
+      }
+    }
     if (!secretAttached || env.NBA_RESEARCH_ENABLED !== "true") return res.status(204).end();
     if (!/^\d{10,30}$/.test(scope.schedulerSubject ?? "") ||
         !/^https:\/\/[a-z0-9-]+\.run\.app$/.test(scope.audience ?? "") ||
