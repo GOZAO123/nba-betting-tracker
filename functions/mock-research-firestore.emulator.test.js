@@ -213,10 +213,15 @@ test("Auth and Functions enforce verified owner; browser persistence writes are 
   const invokeReview = token => call(token, "researchReviewMock", {});
   assert.equal((await invokeReview()).error?.status, "UNAUTHENTICATED");
   assert.equal((await invokeReview(await signIn("other@example.test"))).error?.status, "PERMISSION_DENIED");
+  assert.equal((await invokeReview(token)).result?.status, "waiting");
+  const harness = await reviewHarness(ownerUid);
+  const started = Date.now() - 3 * 24 * 3_600_000;
+  const admission = new Date(Math.floor(started / 86_400_000) * 86_400_000 + 22 * 3_600_000).toISOString();
+  const due = await harness.forecast(admission);
   const reviewed = (await invokeReview(token)).result;
-  assert.equal(reviewed?.status, "ok");
+  assert.equal(reviewed?.status, "partial");
   assert.equal(reviewed.newlyReconciled, 1);
-  assert.equal(reviewed.items[0].forecastId, result.result.id);
+  assert.equal(reviewed.items[0].forecastId, due.output.id);
   assert.equal(reviewed.evaluation.scheduleOnly.eligibleMarkets, 8);
   assert.equal(reviewed.evaluation.timingQualified.forecasts, 0);
   assert.equal((await invokeReview(token)).result?.alreadyReviewed, 1);
@@ -265,8 +270,7 @@ const loadCompletionModels = async () => Object.assign({},
   await import("./research-models/chronological-evaluation-metrics.mjs"),
   await import("./research-models/probability-evaluation-metrics.mjs"));
 
-async function reviewHarness() {
-  const ownerUid = randomUUID();
+async function reviewHarness(ownerUid = randomUUID()) {
   const auth = { uid: ownerUid, token: { email_verified: true } };
   let time = Date.parse("2026-12-07T22:00:00Z");
   const now = () => time++;

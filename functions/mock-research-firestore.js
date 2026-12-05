@@ -4,6 +4,8 @@ const { createHash, randomUUID } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { setTimeout: delay } = require("node:timers/promises");
 
+const { confirmedRateLimit } = require("./bigballs-transport");
+
 const collection = "mockResearchPersistence";
 const bigBallsDailyLimit = 900;
 const leaseMs = 25_000;
@@ -16,26 +18,58 @@ function accountingRef(db, kind, day) {
   return db.collection(collection).doc("accounting-" + kind + "-" + day);
 }
 
-// The counter is application-wide. A reservation is charged before dispatch
-// and is never refunded, including after an ambiguous failure.
-async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp, rateControlled = false }) {
+function quotaState(daily, rate, time) {
+  const attempts = daily.exists ? daily.get("attempts") : 0;
+  const previous = rate?.exists ? rate.get("reservations") : [];
+  const holdUntil = rate?.get("holdUntil") ?? 0;
+  const valid = Number.isSafeInteger(attempts) && attempts >= 0 &&
+    Array.isArray(previous) && previous.every(value => Number.isSafeInteger(value) && value <= time) &&
+    Number.isSafeInteger(holdUntil) && holdUntil >= 0;
+  const recent = valid ? previous.filter(value => time - value < 65_000) : [];
+  return { valid, attempts, recent, holdUntil,
+    dailyRemaining: valid ? Math.max(0, bigBallsDailyLimit - attempts) : 0,
+    rollingRemaining: valid ? Math.max(0, 85 - recent.length) : 0 };
+}
+
+// Reservations are charged once and retained after ambiguous failures.
+async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp, rateControlled = false, admit = () => {} }) {
   const day = utcDay(time);
   const ref = accountingRef(db, kind, day);
-  const snapshot = await transaction.get(ref);
-  const attempts = snapshot.exists ? snapshot.get("attempts") : 0;
-  if (!Number.isSafeInteger(attempts) || attempts < 0 || attempts >= bigBallsDailyLimit) return false;
-  if (rateControlled) {
-    const rate = db.collection(collection).doc(kind + "-dispatch-rate");
-    const state = await transaction.get(rate);
-    const previous = state.exists ? state.get("reservations") : [];
-    if (!Array.isArray(previous) || previous.some(value => !Number.isSafeInteger(value) || value > time) ||
-        (state.get("holdUntil") ?? 0) > time) return false;
-    const recent = previous.filter(value => time - value < 65_000);
-    if (recent.length >= 85) return false;
-    transaction.set(rate, { reservations: [...recent, time], updatedAt: serverTimestamp() }, { merge: true });
-  }
-  transaction.set(ref, { kind, day, attempts: attempts + 1, updatedAt: serverTimestamp() });
+  const daily = await transaction.get(ref);
+  const rate = rateControlled ? db.collection(collection).doc(kind + "-dispatch-rate") : null;
+  const state = quotaState(daily, rate ? await transaction.get(rate) : null, time);
+  if (!state.dailyRemaining || !state.rollingRemaining || state.holdUntil > time) return false;
+  admit();
+  if (rate) transaction.set(rate, { reservations: [...state.recent, time], updatedAt: serverTimestamp() }, { merge: true });
+  transaction.set(ref, { kind, day, attempts: state.attempts + 1, updatedAt: serverTimestamp() });
   return true;
+}
+
+async function readAcquisitionQuota(db, kind, time) {
+  const [daily, rate] = await db.getAll(accountingRef(db, kind, utcDay(time)),
+    db.collection(collection).doc(kind + "-dispatch-rate"));
+  const { recent, ...quota } = quotaState(daily, rate, time);
+  return { ...quota, day: utcDay(time) };
+}
+
+async function readAcquisitionAccounting(db, kind, day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day)) ||
+      utcDay(Date.parse(day)) !== day) throw new RangeError("Invalid acquisition day.");
+  const ref = accountingRef(db, kind, day);
+  return db.runTransaction(async tx => {
+    const daily = await tx.get(ref);
+    const records = await tx.get(ref.collection("attempts").limit(bigBallsDailyLimit + 1));
+    const committedReservations = daily.get("attempts") ?? 0;
+    const counts = { reserved: 0, dispatch_intent: 0, succeeded: 0, rate_limited: 0, uncertain: 0 };
+    for (const record of records.docs) {
+      const state = record.get("state");
+      if (!Object.hasOwn(counts, state)) throw new Error("Invalid acquisition attempt state.");
+      counts[state]++;
+    }
+    if (!Number.isSafeInteger(committedReservations) || committedReservations < records.size ||
+        committedReservations > bigBallsDailyLimit) throw new Error("Invalid acquisition accounting.");
+    return { committedReservations, ...counts, unattributedReservations: committedReservations - records.size };
+  }, { readOnly: true });
 }
 
 function createMockResearchPersistence({ db, ownerUid, HttpsError, serverTimestamp, now = Date.now }) {
@@ -212,7 +246,7 @@ function createMockResearchPersistence({ db, ownerUid, HttpsError, serverTimesta
 }
 
 function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.now, cacheRef,
-  kind = "mock", datasetKind = kind === "bigballs" ? "genuine" : "synthetic" }) {
+  kind = "mock", datasetKind = kind === "bigballs" ? "genuine" : "synthetic", observe = async () => {} }) {
   const genuine = kind === "bigballs" || kind === "bigballs-test";
   const fail = (code, message) => { throw new HttpsError(code, message); };
   const waitUntil = async (operation, checkBudget) => {
@@ -226,7 +260,7 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
     } while (Date.now() < end);
     fail("aborted", "Research acquisition is already in progress.");
   };
-  return async function acquire(key, fresh, load, canStart = () => true) {
+  return async function acquire(key, fresh, load, canStart = () => true, observeAttempt = () => {}) {
     const checkBudget = () => {
       if (!canStart()) fail("deadline-exceeded", "Completed-game evidence budget exhausted.");
     };
@@ -241,8 +275,15 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
       if (previous && fresh(previous)) return { hit: true, value: previous };
       const time = now();
       const day = utcDay(time);
+      const state = snapshot.get("state");
+      const confirmed = snapshot.get("rateLimitSource") === "verified_transport_429";
+      if (genuine && ((state === "failed" && !confirmed) ||
+          (state === "pending" && snapshot.get("expiresAt") <= time))) {
+        throw Object.assign(new HttpsError("failed-precondition", "Research acquisition requires uncertainty review."),
+          { disposition: "held_uncertain" });
+      }
       if (snapshot.get("reservedDay") === day) {
-        if (snapshot.get("state") === "failed" ||
+        if ((snapshot.get("state") === "failed" && !confirmed) ||
             (snapshot.get("state") === "pending" && snapshot.get("expiresAt") <= time)) {
           fail("failed-precondition", "Mock acquisition is held for this UTC day after an uncertain attempt.");
         }
@@ -250,13 +291,21 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
       }
       if (snapshot.get("state") === "pending" && snapshot.get("expiresAt") > time) return undefined;
       checkBudget();
-      const reserved = await reserveAcquisition({ db, transaction: tx, kind, time, serverTimestamp, rateControlled: genuine });
+      const reserved = await reserveAcquisition({ db, transaction: tx, kind, time, serverTimestamp, rateControlled: genuine, admit: genuine ? checkBudget : undefined });
       if (!reserved) fail("resource-exhausted", "The mock acquisition UTC-day allowance is full.");
       tx.set(cache, { datasetKind, state: "pending", token, reservedDay: day,
         expiresAt: time + (genuine ? 5_000 : leaseMs), reservedAt: serverTimestamp() }, { merge: true });
+      if (genuine) tx.create(accountingRef(db, kind, day).collection("attempts").doc(token), {
+        requestKey: digest(key), state: "reserved", createdAt: serverTimestamp()
+      });
       return { day, previous, token };
     }), checkBudget);
     if (reservation.hit) return reservation.value;
+    const attempt = genuine ? accountingRef(db, kind, reservation.day).collection("attempts").doc(token) : null;
+    if (attempt) {
+      observeAttempt(attempt.path);
+      await observe("after_reservation", key);
+    }
     const assertOwnership = (snapshot, time) => {
       if (snapshot.get("token") !== token || snapshot.get("state") !== "pending" ||
           snapshot.get("reservedDay") !== reservation.day || (time !== null && !(snapshot.get("expiresAt") > time))) {
@@ -269,8 +318,10 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
       const policy = rate ? await tx.get(rate) : null;
       if (rate) tx.set(rate, { holdUntil: Math.max(policy.get("holdUntil") ?? 0, now() + holdMs) }, { merge: true });
       assertOwnership(current, genuine ? null : now());
-      tx.update(cache, { state, ...(state === "ready" && { payload: JSON.stringify(value) }),
+      tx.update(cache, { state, rateLimitSource: rate ? "verified_transport_429" : null, ...(state === "ready" && { payload: JSON.stringify(value) }),
         finishedAt: serverTimestamp() });
+      if (attempt) tx.update(attempt, { state: state === "ready" ? "succeeded" : rate ? "rate_limited" : "uncertain",
+        completedAt: serverTimestamp() });
     });
     // Re-read after the reservation commits. Dispatch stays outside retriable transactions.
     checkBudget();
@@ -279,16 +330,29 @@ function createResearchAcquirer({ db, HttpsError, serverTimestamp, now = Date.no
     const dispatchAt = now();
     assertOwnership(current, dispatchAt);
     if (utcDay(dispatchAt) !== reservation.day) fail("aborted", "Mock acquisition reservation crossed UTC midnight.");
+    if (attempt) {
+      await db.runTransaction(async tx => {
+        const current = await tx.get(cache);
+        checkBudget();
+        assertOwnership(current, now());
+        if (utcDay(now()) !== reservation.day) fail("aborted", "Acquisition crossed UTC midnight.");
+        tx.update(attempt, { state: "dispatch_intent", dispatchIntentAt: serverTimestamp() });
+      });
+      checkBudget();
+      assertOwnership(current, now());
+      if (utcDay(now()) !== reservation.day) fail("aborted", "Acquisition crossed UTC midnight.");
+    }
     let value;
     try {
       value = await load(reservation.previous, reservation.token);
     } catch (error) {
-      await finish("failed", undefined, error?.holdMs);
+      await finish("failed", undefined, confirmedRateLimit(error));
       throw error;
     }
     await finish("ready", value);
+    if (attempt) await observe("after_evidence", key);
     return value;
   };
 }
 
-module.exports = { createMockResearchPersistence, reserveAcquisition, createResearchAcquirer };
+module.exports = { createMockResearchPersistence, reserveAcquisition, createResearchAcquirer, readAcquisitionQuota, readAcquisitionAccounting };

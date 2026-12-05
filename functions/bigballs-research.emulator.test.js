@@ -116,6 +116,7 @@ test("genuine cache pages charge once, ambiguous attempts remain held, and 899/9
   await assert.rejects(two.acquire({ ...page, offset: 100 }, 60_000, mock), { code: "resource-exhausted" });
   assert.equal(calls, 2);
   time += 6_000;
+  await assert.rejects(two.acquire(next, 60_000, mock), { code: "failed-precondition" });
   await two.acquire({ ...page, offset: 100 }, 60_000, mock);
   assert.equal((await counter("2030-01-20").get()).get("attempts"), 1);
   assert.equal(calls, 3);
@@ -182,70 +183,7 @@ test("bounded discovery visits multiple fixtures and players and abstains withou
 
 const syntheticScope = ownerUid => db.doc("bigBallsResearchPersistence/" + hash("prospective-test:" + ownerUid));
 
-function syntheticNativeSource() {
-  let phase = "scheduled";
-  let clockFloor = Date.now();
-  const now = () => Math.max(clockFloor, Date.now());
-  const start = now() + 2 * 3_600_000;
-  const date = time => new Date(time).toISOString().slice(0, 10);
-  const targetDate = date(start);
-  const season = new Date(start).getUTCFullYear() - 1;
-  const playerId = randomUUID();
-  const teamId = randomUUID();
-  const awayId = randomUUID();
-  const matchId = randomUUID();
-  const player = { id: playerId, name: "Synthetic native athlete", team_id: teamId, sport: "basketball", league_name: "NBA" };
-  const away = { id: awayId, name: "Synthetic Away", short_name: "SYA" };
-  const fixture = (id, when) => ({ id, match_id: id, season, sport: "basketball", league: "NBA",
-    season_type: "Regular Season", game_date: date(when), time_precision: "timestamp", kickoff_utc: new Date(when).toISOString(),
-    home: { id: teamId }, away, status: "finished" });
-  const upcoming = fixture(matchId, start);
-  const historical = Array.from({ length: 20 }, (_, i) => fixture(randomUUID(), start - (i + 2) * 86_400_000));
-  const stats = i => ({ points: 15 + i % 8, rebounds: 4 + i % 4, assists: 3 + i % 4,
-    three_pointers_made: 1 + i % 3, minutes: 25 + i % 7 });
-  const counts = new Map();
-  const page = (data, limit, offset = 0) => ({ data, pagination: { total: data.length, limit, offset } });
-  const transport = createBigBallsTransport({ datasetKind: "synthetic", now: () => now() - 500,
-    offlineCredential: "offline-placeholder", offlineFetch(raw) {
-      const url = new URL(raw);
-      const path = url.pathname;
-      counts.set(raw, (counts.get(raw) ?? 0) + 1);
-      let value;
-      if (path === "/v1/matches" && url.searchParams.has("date")) {
-        const status = phase === "conflict" ? "cancelled" : phase;
-        const row = { ...upcoming, status, ...(phase === "conflict" ? { away: { id: randomUUID() } } : {}) };
-        value = page(url.searchParams.get("date") === targetDate ? [row] : [], 100);
-      } else if (path === "/v1/players") {
-        value = page(url.searchParams.get("teamId") === teamId ? [player] : [], 50,
-          Number(url.searchParams.get("offset")));
-      } else if (path.endsWith("/profile")) {
-        value = { data: { id: playerId, current_team_id: teamId, sport: "basketball" } };
-      } else if (path.endsWith("/gamelog")) {
-        value = { data: historical.map((row, i) => {
-          const line = stats(i);
-          return { date: row.game_date, abbr: away.short_name, opponent: away.name, postseason: false,
-            min_played: line.minutes, pts: line.points, reb: line.rebounds, ast: line.assists, fg3m: line.three_pointers_made };
-        }) };
-      } else if (path === "/v1/matches") {
-        value = { ...page(historical, 200), meta: { source_precedence: { key: "canonical_game_id", rule: "synthetic fixture only" } } };
-      } else if (path.endsWith("/box")) {
-        const id = path.split("/")[4];
-        const index = historical.findIndex(row => row.id === id);
-        assert.ok(index >= 0 || id === matchId, "unexpected synthetic box identity");
-        value = { data: { match_id: id, home: [{ player_id: playerId, team_id: teamId,
-          name: player.name, ...stats(Math.max(index, 0)) }], away: [] },
-        meta: { box_available: true, players_returned: 1, players_unassigned: 0 } };
-      } else assert.fail("Unrecognised synthetic profile");
-      return new Response(JSON.stringify(value), { headers: {
-        "content-type": "application/json", "bbs-version": "2026-11-09"
-      } });
-    }
-  });
-  return { now, start, playerId, matchId, counts, transport, phase(value) {
-    phase = value;
-    clockFloor = Math.max(clockFloor + 6 * 60_000, start + 3_600_000);
-  } };
-}
+const { syntheticNativeSource } = require("./synthetic-bigballs-fixture.cjs");
 
 async function syntheticProspective(source) {
   // Reset only the synthetic emulator rate pocket after another fixture advances its clock.
@@ -288,6 +226,15 @@ test("synthetic prospective evidence passes native validators, freezes all eight
   assert.ok(timestamp >= record.value.generatedAt && timestamp < record.value.deadline);
   assert.equal(timestamp, record.preservedAt);
   assert.equal((await h.store.create(record.value)).inserted, false);
+  const scope = "stale-owner-rehearsal";
+  const old = await h.store.claimDiscovery(scope);
+  const future = createBigBallsStore({ ...h, now: () => old.until + 1 });
+  const newLease = await future.claimDiscovery(scope);
+  assert.notEqual(newLease.token, old.token);
+  await assert.rejects(h.store.create(record.value, undefined, old.token), { code: "aborted" });
+  await assert.rejects(h.store.checkpoint(old.token, h.key, { state: "completed", deadline: record.value.deadline }),
+    { code: "aborted" });
+  await future.releaseDiscovery(newLease.token, null);
   source.phase("finished");
   const reviewed = await h.actions.review(h.request);
   assert.equal(reviewed.newlyReconciled, 1);
@@ -378,7 +325,7 @@ test("fenced discovery resumes in a fresh process and rotates past unavailable p
         acquire(profile) {
           let data = [];
           if (profile.type === "fixtures" && profile.date === "2030-01-21") data = fixtures.map((match, index) => ({
-            match_id: match, status: "scheduled", kickoff_utc: new Date(time + 3_600_000).toISOString(),
+            match_id: match, season: 2029, status: "scheduled", kickoff_utc: new Date(time + 3_600_000).toISOString(),
             home: { id: teams[index * 2] }, away: { id: teams[index * 2 + 1] } }));
           if (profile.type === "roster") data = (profile.teamId === teams[0] ? players.slice(0, 16) :
             profile.teamId === teams[2] ? players.slice(16) : []).map(id => ({
@@ -425,4 +372,350 @@ test("fenced discovery resumes in a fresh process and rotates past unavailable p
   assert.equal(await make(db).claimDiscovery(scope), null);
   await make(db).releaseDiscovery(winner.token, { position: "old-slate", retry: 1 });
   assert.equal((await make(db).claimDiscovery("2030-01-22")).cursor, null);
+});
+
+test("offline worker resumes across clients and preserves eight synthetic forecasts across independent teams and UTC slates", async () => {
+  const base = Date.parse("2042-01-21T20:00:00Z");
+  let stopped = false;
+  let stopTriggered = false;
+  const source = syntheticNativeSource({ multi: true, now: () => base, beforeResponse() {
+    if (source.counts.size === 3 && !stopTriggered) {
+      stopTriggered = true;
+      stopped = true;
+    }
+  } });
+  const timestamp = () => require("firebase-admin/firestore").Timestamp.fromMillis(source.now());
+  await db.doc("mockResearchPersistence/bigballs-test-dispatch-rate").delete();
+  const ownerUid = randomUUID();
+  const args = { ownerUid, HttpsError, serverTimestamp: timestamp, now: source.now, mode: "prospective-test" };
+  const gates = { enabled: () => true, emergencyStop: () => stopped };
+  const make = client => createBigBallsActions({ ...args, enabled: () => true,
+    store: createBigBallsStore({ ...args, db: client }), loadNative: native,
+    transport: source.transport
+  });
+  const cold = await make(db).planOffline();
+  assert.equal(cold.knownNewReservations, 2);
+  assert.equal(cold.validCacheHits, 0);
+  assert.ok(cold.upperEstimate > cold.knownNewReservations);
+  assert.equal((await make(db).runOfflineBatch()).status, "disabled");
+  assert.equal(source.counts.size, 0);
+  await make(db).runOfflineWorker(gates);
+  assert.equal(stopped, true);
+  assert.equal(source.counts.size, 3);
+  assert.equal((await make(otherDb).runOfflineBatch(gates)).status, "disabled");
+  const mixed = await make(db).planOffline();
+  assert.ok(mixed.validCacheHits > 0 && mixed.knownNewReservations > 0);
+  const resolutions = source.counts.size;
+  assert.equal(resolutions, 3);
+  stopped = false;
+  const batches = await make(otherDb).runOfflineWorker(gates, 16);
+  const forecasts = batches.flatMap(batch => batch.forecasts);
+  assert.equal(forecasts.length, 8, JSON.stringify(batches.map(batch => ({ deferred: batch.deferred, unresolved: batch.unresolved }))));
+  assert.equal(new Set(forecasts.map(row => row.fixtureId)).size, 2);
+  assert.equal(new Set(forecasts.map(row => row.playerId)).size, 8);
+  assert.ok(forecasts.every(row => row.markets.length === 8));
+  const boxCounts = [...source.counts].filter(([url]) => url.endsWith("/box"));
+  assert.equal(boxCounts.length, 40);
+  assert.ok([...source.counts.values()].every(count => count === 1));
+  const stored = syntheticScope(ownerUid).collection("forecasts");
+  const frozen = snapshot => snapshot.docs.map(doc => [doc.id, doc.get("nativePayload"), doc.get("sha256")]);
+  const before = frozen(await stored.get());
+  const warm = await make(db).planOffline();
+  assert.equal(warm.knownNewReservations, 0);
+  assert.equal(warm.unresolved.length, 0);
+  const rerun = await make(db).runOfflineWorker(gates);
+  assert.equal(rerun.flatMap(batch => batch.forecasts).length, 0);
+  assert.deepEqual(frozen(await stored.get()), before);
+  assert.ok([...source.counts.values()].every(count => count === 1));
+  console.log("Synthetic offline worker metrics", JSON.stringify({ fixtures: 2, playerFixturePairs: 8,
+    distinctPlayers: new Set(forecasts.map(row => row.playerId)).size, forecasts: 8,
+    uniqueAttempts: source.counts.size, sharedBoxes: boxCounts.length, stoppedAtAttempts: 3,
+    resumeCacheHits: batches.reduce((sum, batch) => sum + batch.acquisition.cacheHits, 0),
+    rerunCacheHits: rerun.reduce((sum, batch) => sum + batch.acquisition.cacheHits, 0) }));
+});
+
+test("offline acquisition holds uncertain dispatch across UTC rollover and respects a confirmed cooldown", async () => {
+  let time = Date.parse("2041-01-21T23:59:50Z");
+  const args = { db, ownerUid: randomUUID(), HttpsError, serverTimestamp, now: () => time, mode: "prospective-test" };
+  const make = client => createBigBallsStore({ ...args, db: client });
+  const first = make(db);
+  const resumed = make(otherDb);
+  const rate = db.doc("mockResearchPersistence/bigballs-test-dispatch-rate");
+  await rate.delete();
+  const uncertain = { type: "box", matchId: randomUUID() };
+  const limited = { type: "box", matchId: randomUUID() };
+  const canStart = () => true;
+  await assert.rejects(first.acquire(uncertain, 0, () => {
+    throw Object.assign(new HttpsError("unavailable", "Synthetic ambiguous result"), { holdMs: 60_000 });
+  }, canStart), { code: "unavailable" });
+  const confirmed = createBigBallsTransport({ datasetKind: "synthetic", now: args.now,
+    offlineCredential: "offline-placeholder", offlineFetch: () => new Response(null, { status: 429 }) });
+  await assert.rejects(first.acquire(limited, 0, confirmed, canStart), { code: "resource-exhausted" });
+  const accounting = date => db.doc("mockResearchPersistence/accounting-bigballs-test-" + date);
+  assert.equal((await accounting("2041-01-21").get()).get("attempts"), 2);
+  time += 20_000;
+  const unexpected = () => assert.fail("Uncertain or cooled-down acquisition was dispatched");
+  await assert.rejects(resumed.acquire(uncertain, 0, unexpected, canStart), { code: "failed-precondition" });
+  await assert.rejects(resumed.acquire(limited, 0, unexpected, canStart), { code: "resource-exhausted" });
+  assert.equal((await accounting("2041-01-22").get()).exists, false);
+  time += 60_000;
+  await assert.rejects(resumed.acquire(limited, 0, () => {
+    throw new HttpsError("unavailable", "Synthetic dispatch after cooldown");
+  }, canStart), { code: "unavailable" });
+  assert.equal((await accounting("2041-01-22").get()).get("attempts"), 1);
+  assert.equal((await accounting("2041-01-21").get()).get("attempts"), 2);
+});
+
+test("a killed worker recovers in a new process at each durable acquisition boundary", async t => {
+  const { fork } = require("node:child_process");
+  const { once } = require("node:events");
+  const { join } = require("node:path");
+  const script = join(__dirname, "synthetic-bigballs-worker-child.cjs");
+  const states = ["before_reservation", "after_reservation", "during_dispatch", "after_evidence", "after_forecast"];
+  let offset = 0;
+  for (const stage of states) await t.test(stage, { timeout: 55_000 }, async () => {
+    const owner = randomUUID();
+    const base = Date.parse("2043-02-01T23:59:30Z") + offset++ * 86_400_000;
+    const day = new Date(base).toISOString().slice(0, 10);
+    const daily = db.doc("mockResearchPersistence/accounting-bigballs-test-" + day);
+    const scope = syntheticScope(owner);
+    const start = (time, boundary) => fork(script, [owner, String(base), String(time), boundary],
+      { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+    const awaitMessage = child => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error("Worker barrier timed out"));
+      }, 42_000);
+      child.once("message", value => { clearTimeout(timer); resolve(value); });
+      child.once("error", error => { clearTimeout(timer); reject(error); });
+      child.once("exit", (code, signal) => { clearTimeout(timer); reject(new Error("Worker exited before barrier: " + code + "/" + signal)); });
+    });
+    let child = start(base, stage);
+    try {
+      const reached = await awaitMessage(child);
+      assert.equal(reached.stage, stage);
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+      const evidence = scope.collection("testEvidence").doc(hash(reached.identity));
+      const forecast = scope.collection("forecasts").doc(hash(reached.key));
+      const before = await Promise.all([daily.get(), evidence.get(), forecast.get()]);
+      const attempt = await daily.collection("attempts").where("requestKey", "==", hash(reached.identity)).get();
+      const expectedState = { after_reservation: "reserved", during_dispatch: "dispatch_intent",
+        after_evidence: "succeeded", after_forecast: "succeeded" }[stage];
+      assert.deepEqual(attempt.docs.map(doc => doc.get("state")), expectedState ? [expectedState] : []);
+      child = start(base + 45_000, "none");
+      const resumedExit = once(child, "exit");
+      const resumed = await awaitMessage(child);
+      assert.deepEqual(await resumedExit, [0, null]);
+      assert.equal(resumed.stage, "done");
+      const held = ["after_reservation", "during_dispatch"].includes(stage);
+      assert.equal(resumed.sentTarget, Number(stage === "before_reservation"));
+      assert.equal(resumed.disposition, held ? "held_uncertain" : "completed");
+      assert.equal(resumed.forecasts, held || stage === "after_forecast" ? 1 : 2);
+      const after = await Promise.all([daily.get(), evidence.get(), forecast.get()]);
+      assert.deepEqual(after[0].data(), before[0].data());
+      if (before[1].exists) assert.deepEqual(after[1].data(), before[1].data());
+      if (before[2].exists) assert.deepEqual(after[2].data(), before[2].data());
+      assert.equal((await scope.collection("forecasts").get()).size, held ? 1 : 2);
+      console.log("Worker restart boundary", stage, JSON.stringify({ priorReservations: before[0].get("attempts"),
+        attemptState: expectedState ?? "absent", forecastsAdded: resumed.forecasts, targetDispatchedOnRestart: resumed.sentTarget }));
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    }
+  });
+});
+
+test("worker respects an exhausted UTC budget, continues beyond an unavailable early player and expires missed work", async () => {
+  const { Timestamp } = require("firebase-admin/firestore");
+  const base = Date.parse("2045-01-21T23:59:30Z");
+  let time = base;
+  let early;
+  const source = syntheticNativeSource({ now: () => time, anchor: base, playerCount: 3, beforeResponse(url) {
+    if (url.pathname.endsWith("/" + early.id + "/profile")) throw new Error("Injected ambiguous offline failure");
+  } });
+  early = [...source.groups[0].players].sort((a, b) => a.id.localeCompare(b.id))[0];
+  const ownerUid = randomUUID();
+  const args = { db, ownerUid, HttpsError, mode: "prospective-test", now: source.now,
+    serverTimestamp: () => Timestamp.fromMillis(time) };
+  const make = client => {
+    const store = createBigBallsStore({ ...args, db: client });
+    return { store, actions: createBigBallsActions({ ...args, store, loadNative: native,
+      transport: source.transport, enabled: () => true }) };
+  };
+  const { store, actions } = make(db);
+  for (const date of ["2045-01-21", "2045-01-22"]) {
+    await store.acquire({ type: "fixtures", date }, 300_000, source.transport);
+  }
+  for (const teamId of [source.groups[0].teamId, source.groups[0].away.id]) {
+    await store.acquire({ type: "roster", teamId, offset: 0 }, 3_600_000, source.transport);
+  }
+  const old = db.doc("mockResearchPersistence/accounting-bigballs-test-2045-01-21");
+  await old.update({ attempts: 899 });
+  const gates = { enabled: () => true, emergencyStop: () => false };
+  const earlyKey = source.matchId + ":" + early.id;
+  const [first, overlap] = await Promise.all([actions.runOfflineBatch(gates), make(otherDb).actions.runOfflineBatch(gates)]);
+  const initial = [first, overlap].filter(batch => batch.acquisition);
+  assert.equal(initial.reduce((sum, batch) => sum + batch.acquisition.committedReservations, 0), 1);
+  assert.equal(initial.reduce((sum, batch) => sum + batch.acquisition.failedOrUncertain, 0), 1);
+  assert.equal((await old.get()).get("attempts"), 900);
+  const oldFrozen = (await old.get()).data();
+  assert.equal((await store.getDisposition(earlyKey)).state, "deferred");
+  const plan = await make(otherDb).actions.planOffline();
+  assert.equal(plan.quota.dailyRemaining, 0);
+  assert.equal(plan.immediatelyAvailable, 0);
+  assert.ok(plan.validCacheHits >= 4);
+  assert.ok(plan.dependencies.some(row => row.state === "held_uncertain"));
+  const count = source.counts.size;
+  time += 70_000;
+  const later = await make(otherDb).actions.runOfflineWorker(gates, 12);
+  assert.equal(later.flatMap(batch => batch.forecasts).length, 2);
+  assert.equal((await store.getDisposition(earlyKey)).state, "held_uncertain");
+  assert.deepEqual((await old.get()).data(), oldFrozen);
+  const current = await db.doc("mockResearchPersistence/accounting-bigballs-test-2045-01-22").get();
+  assert.equal(current.get("attempts"), source.counts.size - count);
+  const accounting = await actions.offlineAccounting("2045-01-22");
+  assert.equal(accounting.committedReservations, current.get("attempts"));
+  assert.equal(accounting.succeeded, accounting.committedReservations);
+  assert.equal(accounting.unattributedReservations, 0);
+  assert.equal(later.reduce((sum, batch) => sum + batch.acquisition.committedReservations, 0), current.get("attempts"));
+  assert.equal([...source.counts].find(([url]) => url.endsWith("/" + early.id + "/profile"))[1], 1);
+  time = source.start + 1_000;
+  const final = await actions.runOfflineWorker(gates);
+  assert.equal(final.flatMap(batch => batch.forecasts).length, 0);
+  assert.equal((await store.getDisposition(earlyKey)).state, "expired");
+  console.log("Integrated budget recovery", JSON.stringify({ priorDay: 900, nextDay: current.get("attempts"),
+    rolloverForecasts: 2, priorUncertainDispatches: 1, expiredWork: 1 }));
+});
+
+test("emergency stop keeps charged reservations and persisted evidence while blocking new writes", async () => {
+  const { Timestamp } = require("firebase-admin/firestore");
+  const base = Date.parse("2046-01-21T08:00:00Z");
+  for (const stopAt of ["after_reservation", "before_forecast"]) {
+    const now = () => base + (stopAt === "before_forecast" ? 86_400_000 : 0);
+    const source = syntheticNativeSource({ now });
+    let stopped = false;
+    const ownerUid = randomUUID();
+    const args = { db, HttpsError, ownerUid, now, mode: "prospective-test",
+      serverTimestamp: () => Timestamp.fromMillis(now()),
+      observe(stage, request) {
+        if (stopAt === "after_reservation" && stage === "after_reservation") stopped = true;
+        if (stopAt === "before_forecast" && stage === "after_evidence" &&
+            request === requestPath({ type: "box", matchId: source.groups[0].historical.at(-1).id })) stopped = true;
+      } };
+    const store = createBigBallsStore(args);
+    const actions = createBigBallsActions({ ...args, store, loadNative: native,
+      transport: source.transport, enabled: () => true });
+    const gates = { enabled: () => true, emergencyStop: () => stopped };
+    const batches = await actions.runOfflineWorker(gates, 12);
+    assert.equal(stopped, true);
+    assert.equal(batches.flatMap(batch => batch.forecasts).length, 0);
+    const reserved = batches.reduce((sum, batch) => sum + batch.acquisition.committedReservations, 0);
+    const succeeded = batches.reduce((sum, batch) => sum + batch.acquisition.successful, 0);
+    const scope = syntheticScope(ownerUid);
+    assert.equal((await scope.collection("forecasts").get()).size, 0);
+    if (stopAt === "after_reservation") {
+      assert.equal(source.counts.size, 0);
+      assert.equal(reserved, 1);
+      assert.equal(batches[0].acquisition.withoutDispatchIntent, 1);
+    } else {
+      assert.equal(reserved, source.counts.size);
+      assert.equal(succeeded, reserved);
+      assert.equal((await scope.collection("testEvidence").where("state", "==", "ready").get()).size, succeeded);
+    }
+  }
+});
+
+test("read-only cache inspection distinguishes stale, corrupt, reserved, unavailable and uncertain evidence", async () => {
+  const base = Date.parse("2047-01-21T08:00:00Z");
+  let time = base;
+  let entered;
+  let release;
+  let pause = false;
+  const barrier = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const source = syntheticNativeSource({ now: () => time, anchor: base });
+  const ownerUid = randomUUID();
+  const args = { db, HttpsError, ownerUid, now: source.now, mode: "prospective-test", serverTimestamp,
+    async observe(stage) {
+      if (pause && stage === "after_reservation") { entered(); await held; }
+    } };
+  const store = createBigBallsStore(args);
+  const from = syntheticScope(ownerUid);
+  const fixture = { type: "fixtures", date: "2047-01-21" };
+  const membership = { type: "profile", playerId: source.playerId };
+  const { readProviderEvidence } = await native();
+  const inspect = profile => store.inspect(profile, 300_000,
+    (value, path, asOf) => readProviderEvidence(value, path, asOf, "synthetic").payload);
+  assert.equal((await inspect(fixture)).state, "missing");
+  await store.acquire(fixture, 300_000, source.transport);
+  assert.equal((await inspect(fixture)).state, "fresh");
+  time += 301_000;
+  assert.equal((await inspect(fixture)).state, "stale");
+  const cached = from.collection("testEvidence").doc(hash(requestPath(fixture)));
+  const tampered = JSON.parse((await cached.get()).get("payload"));
+  tampered.body = Buffer.from('{"data":[]}').toString("base64");
+  await cached.update({ payload: JSON.stringify(tampered) });
+  assert.equal((await inspect(fixture)).state, "invalid");
+  const calls = source.counts.size;
+  await assert.rejects(store.acquire(fixture, 300_000, () => assert.fail("Invalid cache dispatched")),
+    { code: "data-loss" });
+  assert.equal(source.counts.size, calls);
+  pause = true;
+  const acquisition = store.acquire(membership, 300_000, () => assert.fail("stopped dispatch"), () => pause);
+  try {
+    await barrier;
+    assert.equal((await inspect(membership)).state, "reserved");
+    time += 6_000;
+    assert.equal((await inspect(membership)).state, "held_uncertain");
+  } finally {
+    pause = false;
+    release();
+    await assert.rejects(acquisition, { code: "deadline-exceeded" });
+  }
+  const rateLimited = { type: "box", matchId: randomUUID() };
+  const reject = createBigBallsTransport({ now: args.now, datasetKind: "synthetic",
+    offlineCredential: "offline-placeholder", offlineFetch: () => new Response(null, { status: 429 }) });
+  await assert.rejects(store.acquire(rateLimited, 0, reject), { code: "resource-exhausted" });
+  assert.equal((await inspect(rateLimited)).state, "temporarily_unavailable");
+  const snapshots = await from.collection("testEvidence").get();
+  const quota = await store.quota();
+  await Promise.all([inspect(fixture), inspect(membership), inspect(rateLimited)]);
+  assert.deepEqual((await from.collection("testEvidence").get()).docs.map(doc => doc.data()),
+    snapshots.docs.map(doc => doc.data()));
+  assert.deepEqual(await store.quota(), quota);
+});
+
+test("a fully warm eligible forecast can be preserved with no remaining daily reservations", async () => {
+  const { Timestamp } = require("firebase-admin/firestore");
+  const base = Date.parse("2048-01-21T08:00:00Z");
+  const source = syntheticNativeSource({ now: () => base });
+  const ownerUid = randomUUID();
+  const args = { db, HttpsError, ownerUid, now: source.now, mode: "prospective-test",
+    serverTimestamp: () => Timestamp.fromMillis(base) };
+  const store = createBigBallsStore(args);
+  const group = source.groups[0];
+  const profiles = [{ type: "fixtures", date: "2048-01-21" },
+    { type: "roster", teamId: group.teamId, offset: 0 }, { type: "roster", teamId: group.away.id, offset: 0 },
+    { type: "profile", playerId: source.playerId }, { type: "history", playerId: source.playerId, season: group.upcoming.season },
+    { type: "teamHistory", teamId: group.teamId, season: group.upcoming.season },
+    ...group.historical.map(row => ({ type: "box", matchId: row.id }))];
+  for (const profile of profiles) await store.acquire(profile, 300_000, source.transport);
+  const daily = db.doc("mockResearchPersistence/accounting-bigballs-test-2048-01-21");
+  await daily.update({ attempts: 900 });
+  const before = (await daily.get()).data();
+  const calls = source.counts.size;
+  const actions = createBigBallsActions({ ...args, store, loadNative: native, enabled: () => true,
+    transport: () => assert.fail("Fully warm worker dispatched with an exhausted budget") });
+  const plan = await actions.planOffline();
+  assert.equal(plan.validCacheHits, 26);
+  assert.equal(plan.knownNewReservations, 0);
+  assert.equal(plan.immediatelyAvailable, 0);
+  const run = await actions.runOfflineWorker({ enabled: () => true, emergencyStop: () => false });
+  assert.equal(run.flatMap(batch => batch.forecasts).length, 1);
+  assert.equal(run[0].acquisition.committedReservations, 0);
+  assert.equal(run[0].acquisition.cacheHits, 26);
+  assert.equal(source.counts.size, calls);
+  assert.deepEqual((await daily.get()).data(), before);
+  console.log("Warm exhausted worker", JSON.stringify({ dailyReservations: 900, cacheHits: 26, newReservations: 0, forecasts: 1 }));
 });

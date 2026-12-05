@@ -44,9 +44,16 @@ function requestPath(profile) {
   }
 }
 
+const confirmedRateLimits = new WeakMap();
 function providerError(code, message, holdMs) {
-  return Object.assign(new Error(message), { code, holdMs });
+  const error = Object.assign(new Error(message), { code, holdMs });
+  if (code === "resource-exhausted" && Number.isSafeInteger(holdMs) && holdMs >= 60_000) {
+    confirmedRateLimits.set(error, holdMs);
+  }
+  return error;
 }
+
+const confirmedRateLimit = error => confirmedRateLimits.get(error);
 
 // The candidate has no live binding. The injected requester is explicitly an
 // offline adapter. This is the single-attempt HTTPS contract for later wiring.
@@ -97,4 +104,4 @@ function createBigBallsTransport({ offlineFetch, offlineCredential, now = Date.n
   };
 }
 
-module.exports = { createBigBallsTransport, requestPath };
+module.exports = { createBigBallsTransport, requestPath, confirmedRateLimit };

@@ -1,14 +1,14 @@
 "use strict";
 
 const { createHash, randomUUID } = require("node:crypto");
-const { createResearchAcquirer } = require("./mock-research-firestore");
+const { createResearchAcquirer, readAcquisitionQuota, readAcquisitionAccounting } = require("./mock-research-firestore");
 const { requestPath } = require("./bigballs-transport");
 const hash = text => createHash("sha256").update(text).digest("hex");
 const batch = 6;
 const contract = "bigballs:nba:native-statistical-forecast:v1";
 const immutableResultStatuses = new Set(["played", "explicit_dnp", "cancelled"]);
 
-function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = Date.now, mode }) {
+function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = Date.now, mode, observe }) {
   const test = mode === "prospective-test";
   if (!["retained-replay", "prospective", "prospective-test"].includes(mode) || !ownerUid ||
       (test && (db.projectId !== "demo-nba-statistical-research" ||
@@ -19,12 +19,22 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
   const fail = (code, message) => { throw new HttpsError(code, message); };
   const root = db.collection("bigBallsResearchPersistence").doc(hash(mode + ":" + ownerUid));
   const evidence = test ? root.collection("testEvidence") : db.collection("bigBallsResearchEvidence");
-  const acquire = createResearchAcquirer({ db, HttpsError, serverTimestamp, now, kind: test ? "bigballs-test" : "bigballs", datasetKind,
-    cacheRef: path => evidence.doc(hash(path)) });
+  const kind = test ? "bigballs-test" : "bigballs";
+  const cacheRef = path => evidence.doc(hash(path));
+  const acquire = createResearchAcquirer({ db, HttpsError, serverTimestamp, now, kind, datasetKind,
+    cacheRef, observe: test ? observe : undefined });
   const cursorRef = root.collection("control").doc("discovery");
   const forecastRef = key => root.collection("forecasts").doc(hash(key));
   const pendingRef = key => root.collection("pending").doc(hash(key));
   const outcomeRef = key => root.collection("outcomes").doc(hash(key));
+
+  function validReceipt(value, path, token = value?.meta?.acquisitionRef) {
+    return value?.meta?.datasetKind === datasetKind && /^[0-9a-f-]{36}$/.test(token ?? "") &&
+      value.meta.acquisitionRef === token && value.meta.httpStatus === 200 &&
+      value.meta.requestUrl === "https://api.bigballsdata.com" + path &&
+      typeof value.body === "string" && value.body.length <= 524_288 &&
+      hash(Buffer.from(value.body, "base64")) === value.meta.sha256;
+  }
 
   function readForecast(snapshot) {
     if (!snapshot.exists) return null;
@@ -56,14 +66,91 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
   }
 
   return {
+    async inspect(profile, ttl, validate) {
+      if (!test) fail("failed-precondition", "Offline planning requires the synthetic emulator.");
+      const path = requestPath(profile);
+      const snapshot = await cacheRef(path).get();
+      if (!snapshot.exists) return { state: "missing" };
+      if (snapshot.get("datasetKind") !== datasetKind) return { state: "invalid" };
+      const time = now();
+      const raw = snapshot.get("payload");
+      let stale = false;
+      if (raw !== undefined) {
+        try {
+          const value = JSON.parse(raw);
+          const age = time - Date.parse(value.meta.retrievedAtUtc);
+          if (!Number.isFinite(age) || age < 0) return { state: "invalid" };
+          // Validate the historical receipt against its original capture time.
+          const payload = validate(value, path, time);
+          if (age < ttl) return { state: "fresh", payload };
+          stale = true;
+        } catch {
+          return { state: "invalid" };
+        }
+      }
+      const state = snapshot.get("state");
+      if (state === "pending") return { state: snapshot.get("expiresAt") > time ? "reserved" : "held_uncertain" };
+      if (state === "failed") return { state: snapshot.get("rateLimitSource") === "verified_transport_429" ?
+        "temporarily_unavailable" : "held_uncertain" };
+      return { state: stale ? "stale" : "invalid" };
+    },
+    quota() {
+      if (!test) fail("failed-precondition", "Offline planning requires the synthetic emulator.");
+      return readAcquisitionQuota(db, kind, now());
+    },
+    dailyAccounting(date) {
+      if (!test) fail("failed-precondition", "Offline reporting requires the synthetic emulator.");
+      return readAcquisitionAccounting(db, kind, date);
+    },
+    async attemptReport(paths) {
+      if (!test) fail("failed-precondition", "Offline reporting requires the synthetic emulator.");
+      const rows = paths.length ? await db.getAll(...paths.map(path => db.doc(path))) : [];
+      const count = state => rows.filter(row => row.get("state") === state).length;
+      return { committedReservations: rows.filter(row => row.exists).length, successful: count("succeeded"),
+        rateLimited: count("rate_limited"), failedOrUncertain: count("uncertain") + count("dispatch_intent"),
+        withoutDispatchIntent: count("reserved") };
+    },
+    peekForecast(key) {
+      return forecastRef(key).get().then(readForecast);
+    },
+    async getDisposition(key) {
+      return (await root.collection("work").doc(hash(key)).get()).data();
+    },
+    async checkpoint(token, key, data) {
+      const ref = root.collection("work").doc(hash(key));
+      await db.runTransaction(async tx => {
+        const lease = await tx.get(cursorRef);
+        if (lease.get("token") !== token || !(lease.get("until") > now())) fail("aborted", "Discovery lease expired.");
+        const terminal = ["completed", "ineligible", "expired"].includes(data.state);
+        tx.set(ref, { key, ...data, expiresAt: terminal ? null : data.deadline, updatedAt: serverTimestamp() });
+      });
+    },
+    async expireWork(token) {
+      await db.runTransaction(async tx => {
+        const lease = await tx.get(cursorRef);
+        const time = now();
+        if (lease.get("token") !== token || !(lease.get("until") > time)) fail("aborted", "Discovery lease expired.");
+        const due = await tx.get(root.collection("work").where("expiresAt", "<=", time).orderBy("expiresAt").limit(24));
+        if (due.empty) return;
+        const forecasts = await tx.getAll(...due.docs.map(doc => forecastRef(doc.get("key"))));
+        due.docs.forEach((document, i) => {
+          const saved = readForecast(forecasts[i]);
+          const preserved = saved && !saved.exclusion;
+          tx.update(document.ref, { state: preserved ? "completed" : "expired",
+            reason: preserved ? "preserved" : "forecast_window_closed", priorState: document.get("state"),
+            expiresAt: null, nextEligibleAt: null, updatedAt: serverTimestamp() });
+        });
+      });
+    },
     async claimDiscovery(scope) {
       const token = randomUUID();
       return db.runTransaction(async tx => {
         const previous = await tx.get(cursorRef);
         if (previous.get("until") > now()) return null;
         const cursor = previous.get("scope") === scope ? previous.get("cursor") : null;
-        tx.set(cursorRef, { scope, cursor: cursor ?? null, token, until: now() + 35_000 });
-        return { token, cursor: cursor ?? null };
+        const until = now() + 35_000;
+        tx.set(cursorRef, { scope, cursor: cursor ?? null, token, until });
+        return { token, cursor: cursor ?? null, until };
       });
     },
     async releaseDiscovery(token, cursor) {
@@ -74,28 +161,26 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
         }
       });
     },
-    async acquire(profile, ttl, dispatch, canStart) {
+    async acquire(profile, ttl, dispatch, canStart, observeAttempt) {
       if (mode === "retained-replay") fail("failed-precondition", "Retained replay cannot acquire evidence.");
       const path = requestPath(profile);
       return acquire(path, cached => {
+        if (!validReceipt(cached, path)) fail("data-loss", "Invalid cached acquisition receipt.");
         const age = now() - Date.parse(cached.meta.retrievedAtUtc);
-        return age >= 0 && age < ttl;
+        if (!Number.isFinite(age) || age < 0) fail("data-loss", "Invalid cached acquisition time.");
+        return age < ttl;
       }, async (_previous, token) => {
         const captured = await dispatch(profile, token);
-        if (captured?.meta?.datasetKind !== datasetKind || captured.meta.acquisitionRef !== token ||
-            captured.meta.requestUrl !== "https://api.bigballsdata.com" + path || typeof captured.body !== "string" ||
-            captured.body.length > 524_288 || hash(Buffer.from(captured.body, "base64")) !== captured.meta.sha256) {
-          fail("data-loss", "Invalid genuine acquisition receipt.");
-        }
+        if (!validReceipt(captured, path, token)) fail("data-loss", "Invalid genuine acquisition receipt.");
         return captured;
-      }, canStart);
+      }, canStart, observeAttempt);
     },
     async get(key) {
       const record = readForecast(await forecastRef(key).get());
       if (record?.exclusion) await quarantine(key);
       return record;
     },
-    async create(value, replay) {
+    async create(value, replay, discoveryToken, canCommit = () => true) {
       if (value?.contract !== contract || value.kind !== "forecast" || value.datasetKind !== datasetKind ||
           value.timing !== "schedule_only" || (value.target?.actualTipOffUtc !== null) ||
           !(value.cutoff <= value.generatedAt && value.generatedAt < value.deadline) ||
@@ -116,16 +201,24 @@ function createBigBallsStore({ db, ownerUid, HttpsError, serverTimestamp, now = 
       const ref = forecastRef(key);
       const inserted = await db.runTransaction(async tx => {
         const existing = await tx.get(ref);
+        if (discoveryToken !== undefined) {
+          const lease = await tx.get(cursorRef);
+          if (lease.get("token") !== discoveryToken || !(lease.get("until") > now())) {
+            fail("aborted", "Discovery lease expired.");
+          }
+        }
         if (existing.exists) {
           if (mode === "retained-replay" && existing.get("sha256") !== sha256) fail("already-exists", "Conflicting replay forecast.");
           return false;
         }
+        if (!canCommit()) fail("deadline-exceeded", "Research worker was stopped.");
         if (mode !== "retained-replay" && now() >= value.deadline) fail("failed-precondition", "Forecast preservation window closed.");
         tx.create(ref, { nativePayload, sha256, mode, createdAt: serverTimestamp(),
           ...(replay && { originalPreservedAt: replay.preservedAt }) });
         tx.create(pendingRef(key), { key, checkAfter: value.target.scheduledStartAt });
         return true;
       });
+      if (test && inserted) await observe?.("after_forecast", key);
       const record = readForecast(await ref.get());
       if (record?.exclusion) await quarantine(key);
       return { inserted: inserted && !record?.exclusion, record };
