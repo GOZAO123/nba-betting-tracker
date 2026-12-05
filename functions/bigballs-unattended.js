@@ -61,11 +61,13 @@ function readCutover(evidence, time) {
 }
 
 function createUnattendedResearch({ db, ownerUid, HttpsError, serverTimestamp, loadNative, offlineTransport,
-  capability, verifyCutover, enabled = () => false, now = Date.now, elapsed = () => performance.now(), observe }) {
+  capability, verifyCutover, enabled = () => false, now = Date.now, elapsed = () => performance.now(), observe, commissioningDailyLimit }) {
   if (!ownerUid || !capability || typeof capability !== "object" || db.projectId !== "demo-nba-statistical-research" ||
       !/^127\.0\.0\.1:[0-9]+$/.test(process.env.FIRESTORE_EMULATOR_HOST || "")) {
     throw new Error("Unattended rehearsal requires isolated synthetic Firestore.");
   }
+  if (commissioningDailyLimit !== undefined && (!Number.isSafeInteger(commissioningDailyLimit) ||
+      commissioningDailyLimit < 1 || commissioningDailyLimit > 24)) throw new Error("Invalid commissioning reservation ceiling.");
   const kind = "bigballs-test";
   const control = authorityRef(db);
   const rate = db.collection("mockResearchPersistence").doc(kind + "-dispatch-rate");
@@ -83,7 +85,8 @@ function createUnattendedResearch({ db, ownerUid, HttpsError, serverTimestamp, l
     return db.runTransaction(async tx => {
       const current = await tx.get(control);
       if (current.exists) {
-        if (current.get("authority") !== proposedAuthority || current.get("fingerprint") !== fingerprint) {
+        if (current.get("authority") !== proposedAuthority || current.get("fingerprint") !== fingerprint ||
+            current.get("commissioningDailyLimit") !== commissioningDailyLimit) {
           throw new Error("A different cutover authority is already admitted.");
         }
         return false;
@@ -104,6 +107,7 @@ function createUnattendedResearch({ db, ownerUid, HttpsError, serverTimestamp, l
       tx.set(rate, { reservations: [...cutover.backendRecent, ...cutover.recent].sort((a, b) => a - b),
         holdUntil: Math.max(cooldown, cutover.holdUntil) }, { merge: true });
       tx.create(control, { authority: proposedAuthority, fingerprint, holds: cutover.holds, stopped: true,
+        ...(commissioningDailyLimit === undefined ? {} : { commissioningDailyLimit }),
         until: 0, notBefore: 0, nextDiscoveryAt: 0, completedEventAt: -1 });
       return true;
     });

@@ -18,16 +18,17 @@ function accountingRef(db, kind, day) {
   return db.collection(collection).doc("accounting-" + kind + "-" + day);
 }
 
-function quotaState(daily, rate, time) {
+function quotaState(daily, rate, time, admissionLimit = bigBallsDailyLimit) {
   const attempts = daily.exists ? daily.get("attempts") : 0;
   const previous = rate?.exists ? rate.get("reservations") : [];
   const holdUntil = rate?.get("holdUntil") ?? 0;
-  const valid = Number.isSafeInteger(attempts) && attempts >= 0 &&
+  const valid = Number.isSafeInteger(admissionLimit) && admissionLimit > 0 && admissionLimit <= bigBallsDailyLimit &&
+    Number.isSafeInteger(attempts) && attempts >= 0 &&
     Array.isArray(previous) && previous.every(value => Number.isSafeInteger(value) && value <= time) &&
     Number.isSafeInteger(holdUntil) && holdUntil >= 0;
   const recent = valid ? previous.filter(value => time - value < 65_000) : [];
   return { valid, attempts, recent, holdUntil,
-    dailyRemaining: valid ? Math.max(0, bigBallsDailyLimit - attempts) : 0,
+    dailyRemaining: valid ? Math.max(0, admissionLimit - attempts) : 0,
     rollingRemaining: valid ? Math.max(0, 85 - recent.length) : 0 };
 }
 
@@ -50,16 +51,17 @@ async function assertAcquisitionAuthority(db, tx, kind, token, time) {
     throw Object.assign(new Error("Shared acquisition ownership is unavailable."),
       { code: token ? "aborted" : "permission-denied" });
   }
+  return state.get("commissioningDailyLimit");
 }
 
 // Reservations are charged once and retained after ambiguous failures.
 async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp, rateControlled = false, admit = () => {}, authorityToken }) {
-  await assertAcquisitionAuthority(db, transaction, kind, authorityToken, time);
+  const admissionLimit = await assertAcquisitionAuthority(db, transaction, kind, authorityToken, time);
   const day = utcDay(time);
   const ref = accountingRef(db, kind, day);
   const daily = await transaction.get(ref);
   const rate = rateControlled ? db.collection(collection).doc(kind + "-dispatch-rate") : null;
-  const state = quotaState(daily, rate ? await transaction.get(rate) : null, time);
+  const state = quotaState(daily, rate ? await transaction.get(rate) : null, time, admissionLimit);
   if (!state.dailyRemaining || !state.rollingRemaining || state.holdUntil > time) return false;
   admit();
   if (rate) transaction.set(rate, { reservations: [...state.recent, time], updatedAt: serverTimestamp() }, { merge: true });
@@ -68,9 +70,9 @@ async function reserveAcquisition({ db, transaction, kind, time, serverTimestamp
 }
 
 async function readAcquisitionQuota(db, kind, time) {
-  const [daily, rate] = await db.getAll(accountingRef(db, kind, utcDay(time)),
-    db.collection(collection).doc(kind + "-dispatch-rate"));
-  const { recent, ...quota } = quotaState(daily, rate, time);
+  const [daily, rate, authority] = await db.getAll(accountingRef(db, kind, utcDay(time)),
+    db.collection(collection).doc(kind + "-dispatch-rate"), ...(kind === "bigballs-test" ? [authorityRef(db)] : []));
+  const { recent, ...quota } = quotaState(daily, rate, time, authority?.get("commissioningDailyLimit"));
   return { ...quota, day: utcDay(time) };
 }
 
