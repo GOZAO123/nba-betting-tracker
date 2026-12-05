@@ -14,8 +14,8 @@ const hash = text => createHash("sha256").update(text).digest("hex");
 const sourceNames = ["backend", "commissioning", "diagnostics"];
 const safeTime = value => Number.isSafeInteger(value) && value >= 0;
 
-function readCutover(evidence, time) {
-  if (evidence?.datasetKind !== "synthetic" || !safeTime(evidence.through) || evidence.through > time ||
+function readCutover(evidence, time, datasetKind = "synthetic") {
+  if (evidence?.datasetKind !== datasetKind || !safeTime(evidence.through) || evidence.through > time ||
       time - evidence.through >= rateWindow || dayOf(evidence.through) !== dayOf(time) ||
       !Array.isArray(evidence.sources) || evidence.sources.length !== sourceNames.length) {
     throw new Error("Incomplete or stale cutover evidence.");

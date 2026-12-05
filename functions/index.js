@@ -1234,3 +1234,5 @@ if (isMockResearchEnvironment(process.env)) {
     researchAnalyzeMock: onCall({ region: "europe-west1", timeoutSeconds: 20, maxInstances: 2 }, runMockResearch)
   });
 }
+
+exports.trustedBigBallsResearch = require("./bigballs-production-entry").bindProductionExport();

@@ -7,7 +7,7 @@ const { createBigBallsTransport, requestPath, confirmedRateLimit } = require("./
 const { accountingRef } = require("./mock-research-firestore");
 const { readCutover } = require("./bigballs-unattended");
 const { profile, eventSlot } = require("./bigballs-trusted-runtime");
-const { readActivation, activationDigest, genuineAuthorityRef, authorityMatches, createExecutionContext,
+const { verifyStartApproval, readActivation, activationDigest, genuineAuthorityRef, authorityMatches, createExecutionContext,
   isGenuineExecution, profileAllowed } = require("./bigballs-genuine-authority");
 
 const hash = value => createHash("sha256").update(value).digest("hex");
@@ -40,13 +40,16 @@ async function verifySchedulerIdentity(token, verifyIdToken, scope, now) {
   }
 }
 
-// Private candidate transport. The fixed requester is bound only to an injected
-// loopback rehearsal adapter. Admission records the one possible wire use.
+// Admission records the one possible wire use before acquiring a credential.
 function createGuardedRehearsalTransport({ db, context, now, serverTimestamp, syntheticFetch }) {
   if (!rehearseOnly(db) || !isGenuineExecution(context) || context.db !== db ||
       !context.rehearsal || typeof syntheticFetch !== "function") throw new Error("Genuine networking is unbound.");
-  const fixed = createBigBallsTransport({ offlineFetch: syntheticFetch, offlineCredential: "synthetic-placeholder",
-    datasetKind: "synthetic", now: () => now() - 500 });
+  return createGuardedTransport({ db, context, now, serverTimestamp, requester:syntheticFetch,
+    readCredential:() => "synthetic-placeholder" });
+}
+
+function createGuardedTransport({ db, context, now, serverTimestamp, requester, readCredential }) {
+  if (!isGenuineExecution(context) || context.db !== db) throw new Error("Trusted execution required.");
   return async (operation, reservation) => {
     const path = requestPath(operation);
     if (!profileAllowed(context, operation.type) || !/^[0-9a-f-]{36}$/.test(reservation ?? "")) {
@@ -71,6 +74,11 @@ function createGuardedRehearsalTransport({ db, context, now, serverTimestamp, sy
     try {
       await context.check(null, path);
       if (utcDay(now()) !== day || now() >= expiresAt) throw Object.assign(new Error("Transport reservation expired."), { code: "aborted" });
+      const credential = await readCredential();
+      await context.check(null, path);
+      if (utcDay(now()) !== day || now() >= expiresAt) throw Object.assign(new Error("Transport reservation expired."), { code:"aborted" });
+      const fixed = createBigBallsTransport({ offlineFetch:requester, offlineCredential:credential,
+        datasetKind:context.rehearsal ? "synthetic" : "genuine", now:context.rehearsal ? () => now() - 500 : now });
       return await fixed(operation, reservation);
     } catch (error) {
       // A transport-confirmed 429 must remain a provider-wide hold even if a
@@ -89,7 +97,7 @@ function createGuardedRehearsalTransport({ db, context, now, serverTimestamp, sy
 }
 
 function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey, keyId, verifyIdToken, verifyRuntimeIdentity, ownerUid,
-  HttpsError, serverTimestamp, loadNative, rehearsalCapability, syntheticFetch, observe,
+  HttpsError, serverTimestamp, loadNative, rehearsalCapability, syntheticFetch, productionBinding, readEnvelope, observe,
   enabled = () => false, now = Date.now, elapsed = () => performance.now() }) {
   const scope = Object.freeze({ ...configuredScope });
   const rehearsal = rehearseOnly(db);
@@ -97,8 +105,13 @@ function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey,
       (db.projectId !== "nba-betting-tracker-3979d" || process.env.FIRESTORE_EMULATOR_HOST || syntheticFetch))) {
     throw new Error("Invalid genuine runtime scope.");
   }
+  const productionScope = !rehearsal && scope.databaseId === "(default)" && db.databaseId === scope.databaseId;
+  const productionBound = productionScope && productionBinding && typeof readEnvelope === "function" && typeof productionBinding.requester === "function" &&
+    typeof productionBinding.readCredential === "function";
+  if (productionBinding && !productionBound) throw new Error("Invalid production transport scope.");
   const ref = genuineAuthorityRef(db);
-  const proofFor = envelope => readActivation(envelope, { publicKey: verifierKey, keyId, scope }, now());
+  const verifier = { publicKey:verifierKey, keyId, scope };
+  const proofFor = envelope => readActivation(envelope, verifier, now());
   function requireRehearsal(presented) {
     if (!rehearsal || !rehearsalCapability || presented !== rehearsalCapability) {
       throw new HttpsError("permission-denied", "Rehearsal administration is unavailable.");
@@ -107,6 +120,10 @@ function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey,
 
   async function stageRehearsal(presented, envelope, evidence) {
     requireRehearsal(presented);
+    return provision(envelope, evidence, false);
+  }
+
+  async function provision(envelope, evidence, stopped) {
     const proof = proofFor(envelope);
     const snapshot = structuredClone(evidence);
     if (!proof || proof.cutoverSha256 !== hash(JSON.stringify(snapshot))) {
@@ -116,7 +133,7 @@ function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey,
       const current = await tx.get(ref);
       if (current.exists) throw new HttpsError("already-exists", "Shared authority is already established.");
       const time = now();
-      const cutover = readCutover(snapshot, time);
+      const cutover = readCutover(snapshot, time, rehearsal ? "synthetic" : "genuine");
       const daily = accountingRef(db, "bigballs", utcDay(time));
       const rate = db.doc("mockResearchPersistence/bigballs-dispatch-rate");
       const [dayState, rateState] = await Promise.all([tx.get(daily), tx.get(rate)]);
@@ -133,8 +150,21 @@ function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey,
         holdUntil:Math.max(cutover.holdUntil, holdUntil) }, { merge:true });
       tx.create(ref, { proofDigest:activationDigest(proof), authorityId:proof.authorityId,
         providerScope:proof.providerScope, cutoverSha256:proof.cutoverSha256, holds:cutover.holds,
-        stopped:false, retired:false, job:proof.job, expiresAt:proof.expiresAt, maxAdmissions:proof.maxAdmissions,
+        stopped, retired:false, ...(stopped && { envelope, activated:false, provisionedAt:time }), job:proof.job, expiresAt:proof.expiresAt, maxAdmissions:proof.maxAdmissions,
         totalAdmissions:0, operationalEnd:0, coordinatorEnd:0, lastSlot:-1, nextAt:0 });
+    });
+  }
+
+  async function activateProvisioned(approval) {
+    await db.runTransaction(async tx => {
+      const current = await tx.get(ref);
+      const proof = proofFor(current.get("envelope"));
+      if (!proof || current.get("proofDigest") !== activationDigest(proof) ||
+          current.get("stopped") !== true || current.get("retired") !== false || current.get("activated") !== false ||
+          !verifyStartApproval(approval, verifier, proof, now(), current.get("provisionedAt"))) {
+        throw new HttpsError("failed-precondition", "Separate start approval required.");
+      }
+      tx.update(ref, { activated:true, stopped:false, startApproval:approval });
     });
   }
 
@@ -147,7 +177,7 @@ function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey,
     });
   }
 
-  async function run({ oidc, scheduledAt, job, envelope } = {}) {
+  async function run({ oidc, scheduledAt, scheduleTime, job, envelope } = {}) {
     const began = elapsed();
     if (!await verifySchedulerIdentity(oidc, verifyIdToken, scope, now())) {
       throw new HttpsError("permission-denied", "Trusted scheduler identity required.");
@@ -158,21 +188,20 @@ function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey,
       throw new HttpsError("permission-denied", "Trusted runtime identity required.");
     }
     const time = now();
-    const slot = eventSlot({ scheduledAt }, time);
+    const slot = eventSlot({ scheduledAt, scheduleTime }, time);
     if (slot === null || job !== scope.job) return { status:"invalid_invocation" };
-    const proof = proofFor(envelope);
+    const proof = proofFor(rehearsal || !readEnvelope ? envelope : await readEnvelope(ref));
     if (!proof) return { status:"activation_unavailable", shutdownRequired:true };
     if (slot < proof.notBefore || slot >= proof.expiresAt) return { status:"invalid_invocation" };
-    // Genuine credential and network bindings are intentionally absent in this
-    // candidate. The same worker and guard path below can run only in rehearsal.
-    if (!rehearsal || typeof syntheticFetch !== "function") return { status:"transport_unbound" };
+    if (rehearsal ? typeof syntheticFetch !== "function" : !productionBound) return { status:"transport_unbound" };
     const operation = randomUUID();
     const coordinator = randomUUID();
     const day = db.doc("bigBallsGenuineRuntimeDays/" + pacific.format(time));
     const elapsedAllowed = () => enabled() && elapsed() - began < profile.budgetMs;
     const claim = await db.runTransaction(async tx => {
       const current = await tx.get(ref);
-      if (!authorityMatches(current, proof)) return { status:"authority_unavailable", shutdownRequired:true };
+      if (!authorityMatches(current, proof) || (!rehearsal && (current.get("activated") !== true ||
+          !verifyStartApproval(current.get("startApproval"), verifier, proof, now(), current.get("provisionedAt"))))) return { status:"authority_unavailable", shutdownRequired:true };
       if (current.get("operationalEnd") > now() || current.get("coordinatorEnd") > now()) return { status:"busy" };
       if (slot <= current.get("lastSlot")) return { status:"duplicate" };
       const count = current.get("totalAdmissions");
@@ -201,7 +230,10 @@ function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey,
     const context = createExecutionContext({ db, proof, operation, coordinator, now, elapsedAllowed, rehearsal });
     const options = { db, ownerUid, HttpsError, now, serverTimestamp, mode:"prospective", authorityToken:context };
     const store = createBigBallsStore({ ...options, observe });
-    const transport = createGuardedRehearsalTransport({ db, context, now, serverTimestamp, syntheticFetch });
+    const transport = rehearsal
+      ? createGuardedRehearsalTransport({ db, context, now, serverTimestamp, syntheticFetch })
+      : createGuardedTransport({ db, context, now, serverTimestamp, requester:productionBinding.requester,
+        readCredential:productionBinding.readCredential });
     const worker = createBigBallsActions({ ...options, store, loadNative, transport, enabled:elapsedAllowed, budgetNow:elapsed });
     try {
       const outcome = await worker.runOfflineBatch({ enabled:elapsedAllowed, emergencyStop:() => !elapsedAllowed() });
@@ -219,15 +251,21 @@ function createGenuineResearchRuntime({ db, scope: configuredScope, verifierKey,
       throw error;
     }
   }
-  async function inspectRehearsalShutdown(presented) {
-    requireRehearsal(presented);
+  async function inspectShutdown() {
     const state = await ref.get();
     if (!state.exists || state.get("job") !== scope.job) return { action:"review" };
     const stop = state.get("stopped") === true || state.get("retired") === true ||
       state.get("expiresAt") <= now() || state.get("totalAdmissions") >= state.get("maxAdmissions");
     return { action:stop ? "pause" : "none", job:scope.job };
   }
-  return { run, stageRehearsal, setRehearsalStop, inspectRehearsalShutdown };
+  return { run, stageRehearsal, setRehearsalStop,
+    inspectRehearsalShutdown:presented => { requireRehearsal(presented); return inspectShutdown(); },
+    ...(productionScope && { provisionStopped:(envelope, evidence) => provision(envelope, evidence, true),
+      activateProvisioned, retire:() => db.runTransaction(async tx => {
+        const current = await tx.get(ref);
+        if (!current.exists || current.get("job") !== scope.job) throw new HttpsError("failed-precondition", "Authority missing.");
+        tx.update(ref, { stopped:true, retired:true });
+      }), inspectShutdown }) };
 }
 
 module.exports = { createGenuineResearchRuntime, createGuardedRehearsalTransport, googleIdTokenVerifier };

@@ -55,8 +55,8 @@ function providerError(code, message, holdMs) {
 
 const confirmedRateLimit = error => confirmedRateLimits.get(error);
 
-// The candidate has no live binding. The injected requester is explicitly an
-// offline adapter. This is the single-attempt HTTPS contract for later wiring.
+// The requester implements the fixed, single-attempt contract. Trusted callers
+// bind it after durable admission.
 function createBigBallsTransport({ offlineFetch, offlineCredential, now = Date.now, datasetKind = "genuine" } = {}) {
   return async function request(profile, acquisitionRef) {
     const path = requestPath(profile);
@@ -97,6 +97,8 @@ function createBigBallsTransport({ offlineFetch, offlineCredential, now = Date.n
       // Only our sanitized rate-limit error can carry a cooldown.
       if (response?.status === 429 && error?.code === "resource-exhausted") throw error;
       throw providerError("unavailable", "Big Balls evidence was unavailable or invalid.");
+    } finally {
+      response?.body?.destroy?.();
     }
     return { body: raw.toString("base64"), meta: { datasetKind, requestUrl: url, httpStatus: 200,
       sha256: createHash("sha256").update(raw).digest("hex"), retrievedAtUtc: new Date(now()).toISOString(),

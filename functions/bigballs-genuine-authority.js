@@ -26,6 +26,7 @@ function readActivation(envelope, { publicKey, keyId, scope }, now) {
     const proof = JSON.parse(raw.toString("utf8"));
     if (!raw.equals(Buffer.from(JSON.stringify(proof))) || proof.type !== "bigballs-activation-v1" ||
         !scopeKeys.every(name => typeof scope[name] === "string" && scope[name].length > 0 && proof[name] === scope[name]) ||
+        (scope.databaseId !== undefined && proof.databaseId !== scope.databaseId) ||
         !hex(proof.cutoverSha256) || !hex(proof.ownerApprovalSha256) ||
         proof.legacySuspendedAndDrained !== true || proof.revocation !== "durable-stop-and-retire" ||
         !isTime(proof.notBefore) || !isTime(proof.expiresAt) || proof.notBefore > now || proof.expiresAt <= now ||
@@ -39,6 +40,24 @@ function readActivation(envelope, { publicKey, keyId, scope }, now) {
     return authenticated;
   } catch {
     return null;
+  }
+}
+
+function verifyStartApproval(envelope, { publicKey, keyId }, proof, now, provisionedAt) {
+  try {
+    if (envelope?.keyId !== keyId || typeof envelope.payload !== "string" ||
+        !/^[a-zA-Z0-9_-]{1,2048}$/.test(envelope.payload) || !/^[a-zA-Z0-9_-]{86}$/.test(envelope.signature ?? "")) return false;
+    const bytes = Buffer.from(envelope.payload, "base64url");
+    const approval = JSON.parse(bytes.toString("utf8"));
+    const key = publicKey?.type === "public" ? publicKey : createPublicKey(publicKey);
+    return key.asymmetricKeyType === "ed25519" && bytes.equals(Buffer.from(JSON.stringify(approval))) &&
+      verify(null, bytes, key, Buffer.from(envelope.signature, "base64url")) &&
+      approval.type === "bigballs-start-v1" && approval.proofDigest === activationDigest(proof) &&
+      approval.ownerApprovalSha256 === proof.ownerApprovalSha256 && isTime(approval.issuedAt) &&
+      isTime(provisionedAt) && approval.issuedAt >= Math.max(provisionedAt, proof.notBefore) && approval.issuedAt <= now &&
+      approval.expiresAt === proof.expiresAt && now < approval.expiresAt;
+  } catch {
+    return false;
   }
 }
 
@@ -97,5 +116,5 @@ function profileAllowed(context, type) {
   return leases.get(context)?.profiles.includes(type) === true;
 }
 
-module.exports = { readActivation, activationDigest, genuineAuthorityRef, authorityMatches, createExecutionContext,
+module.exports = { verifyStartApproval, readActivation, activationDigest, genuineAuthorityRef, authorityMatches, createExecutionContext,
   isGenuineExecution, profileAllowed, requiredNumbers };

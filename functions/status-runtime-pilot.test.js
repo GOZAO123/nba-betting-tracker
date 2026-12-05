@@ -50,9 +50,27 @@ function load() {
 test("52C startup and status registration use dedicated identity only", () => {
   const x = load();
   assert.equal(x.initialized, 1);
-  assert.equal(Object.keys(x.exports).length, 15);
+  assert.deepEqual(Object.keys(x.exports).sort(), [
+    "ledgerAutoSettleProspective", "ledgerBatchCaptureProspective", "ledgerCaptureProspective",
+    "ledgerReconcileReviewedInactive", "ledgerSettleProspective", "oddsBackendStatus", "oddsPapiCollectOneQuote",
+    "oddsPapiDetailedPropsProbe", "oddsPapiMarketCatalogProbe", "oddsPapiNbaFeasibilityProbe",
+    "oddsPapiNbaIdentitySchemaDiagnostic", "oddsPapiNbaMarketAudit", "oddsPapiNbaOddsProbe",
+    "oddsPapiTournamentProbe", "oddsPapiVerifiedPropsProbe", "trustedBigBallsResearch"
+  ]);
+  const endpoint = x.exports.trustedBigBallsResearch.__endpoint;
+  assert.equal(endpoint.platform, "gcfv2");
+  assert.deepEqual(endpoint.region, ["europe-west1"]);
+  assert.deepEqual(endpoint.httpsTrigger, { invoker:["private"] });
+  assert.equal(endpoint.scheduleTrigger, undefined);
+  assert.equal(endpoint.secretEnvironmentVariables, undefined);
+  assert.equal(endpoint.serviceAccountEmail, "nba-research-worker@nba-betting-tracker-3979d.iam.gserviceaccount.com");
+  assert.equal(endpoint.availableMemoryMb, 256);
+  assert.equal(endpoint.timeoutSeconds, 25);
+  assert.equal(endpoint.concurrency, 1);
+  assert.equal(endpoint.maxInstances, 1);
+  assert.equal(endpoint.minInstances, 0);
   assert.equal(x.exports.oddsPapiAccountPreflight, undefined);
-  assert.deepEqual(Object.keys(x.exports).filter(k => x.exports[k].options.serviceAccount).sort(),
+  assert.deepEqual(Object.keys(x.exports).filter(k => x.exports[k].options?.serviceAccount).sort(),
     ["oddsBackendStatus", "oddsPapiNbaIdentitySchemaDiagnostic"]);
   assert.deepEqual(JSON.parse(JSON.stringify(x.exports.oddsBackendStatus.options)), {
     region: "europe-west1", maxInstances: 2, enforceAppCheck: false,
