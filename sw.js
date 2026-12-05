@@ -1,16 +1,17 @@
 /* Update 76.1C.4
    Each worker serves only its verified release snapshot. Keep the cache version and
    the byte digests in sync whenever the HTML, worker, or a listed asset changes. */
-const APP_CACHE = 'nba-tracker-shell-v77-0d3c';
-const PREVIOUS_SHELLS = ['nba-tracker-shell-v77-0d3a', 'nba-tracker-shell-v77-0d1', 'nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-0a', 'nba-tracker-shell-v77-0a1', 'nba-tracker-shell-v77-0b', 'nba-tracker-shell-v77-0c', 'nba-tracker-shell-v77-0ca'];
+const APP_CACHE = 'nba-tracker-shell-v77-0d4c';
+const PREVIOUS_SHELLS = ['nba-tracker-shell-v77-0d4a', 'nba-tracker-shell-v77-0d3c', 'nba-tracker-shell-v77-0d3a', 'nba-tracker-shell-v77-0d1', 'nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-0a', 'nba-tracker-shell-v77-0a1', 'nba-tracker-shell-v77-0b', 'nba-tracker-shell-v77-0c', 'nba-tracker-shell-v77-0ca'];
 const SHELL_ASSETS = {
-  'index.html': '3fde8808b8b32398766a8a0eed737eb49f49dd452b1dbe7868e2ec6b7830ccf8',
+  'index.html': '521f65fa15758b235a729123b713ecd0d356b8447bba51a132f4fb9c6f5a5639',
   'manifest.webmanifest': 'dfb69b7aa5ac76618bce020360a3a90fae7b6b03a12756c51165eaff160047bb',
   'icon.svg': '7e9f601c59e9d6a1461dc24713054dbf948dc841d427bd0ebcb3164c5f784cab',
   'research-center.mjs': '5f4489ba51d876b6a9dfb02976f2405c5262e7bfe4ad2987d82ad97e97aeb240',
   'research-center-report.mjs': 'fc258b7737827b5be823c48c4aeee1cce804280fd217d16e94ed26584b1bbbca',
   'research-center-demo.mjs': '81cbde87aaacf647386a6b55367f7709022837260edd1e3a90be9e9f82d49015',
-  'research-workflow.mjs': 'bbd91ee9115f34133651274d64ced9752d5cee5d2498756bdb27f0781afc5a1e',
+  'research-history.mjs': '09a69f2c64a9ccbdb31b1d46b98b790768c50fc62683995c39de6fe0513955b4',
+  'research-workflow.mjs': '0399640270764da111cd1b0f5e2517acf2886dac56da1e193b62874173e6d6ba',
   'research-candidate-ranking.mjs': 'eb9ca8c140be1a44fca4db5bd3368fa8764ecfa02e29b0d514d7f36e0b3bbe10',
   'historical-evidence-adapter.mjs': '317c2b1f34946853e65317c9a04607e4bf2622f8eb3c377ad63b4de43a4f8f4a',
   'player-statistical-features.mjs': '371eb4ef05ef5e2152207f2db268dd578897f7514e2241dc01dcb5d63904251f',

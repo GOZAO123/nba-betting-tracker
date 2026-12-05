@@ -412,6 +412,15 @@ main{width:100%;min-width:0}
 .rc-detail-terms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
 .rc-detail-terms>div{min-width:0}.rc-model p{margin:4px 0;font-size:.82rem}
 .rw-preview{overflow-anchor:none;margin:14px 0;padding:14px;border:1px solid #3b536d;border-radius:11px;background:#132238}
+.rh-dashboard{margin-top:20px;min-width:0}
+.rh-dashboard table{width:100%;border-collapse:collapse;font-size:.88rem}
+.rh-dashboard caption{text-align:left;font-weight:700;margin-bottom:8px}
+.rh-dashboard th,.rh-dashboard td{padding:4px;text-align:left;overflow-wrap:normal;word-break:normal}
+.rh-dashboard td{white-space:nowrap;font-variant-numeric:tabular-nums}
+.rh-dashboard tbody tr{border-top:1px solid #38516d}
+.rh-dashboard .rh-metrics{margin-top:9px;min-width:0}
+.rh-dashboard ul{padding-left:22px}
+@media (max-width:360px){.rh-dashboard .rh-metrics{padding:8px}.rh-dashboard table{font-size:.8rem}.rh-dashboard th,.rh-dashboard td{padding:2px}}
 .rw-preview h3{margin:0}.rw-preview p{margin:5px 0 10px}.rw-preview .rc-status{margin:10px 0}
 .rw-markets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px;align-items:start}
 .rw-markets .rc-card{margin:0}.rw-markets .rc-card p{margin:4px 0}
@@ -608,10 +617,27 @@ main{width:100%;min-width:0}
    <option value="identity">Identity mismatch</option>
   </select></label>
   <p data-rw="overview" aria-live="polite"></p>
-  <div data-rw="history"></div>
+  <div id="preservedResearchForecast" data-rw="history"></div>
   <div class="rw-markets" data-rw="forecasts"></div>
   <p data-rw="summary"></p>
   <div class="rw-markets" data-rw="results"></div>
+  <section class="rh-dashboard" data-rw="dashboard" aria-labelledby="research-history-title" hidden>
+   <h3 id="research-history-title">Research History and Performance</h3>
+   <p data-rh="scope"></p>
+   <p data-rh="counts"></p>
+   <div class="rc-filters">
+    <label>Performance market <select data-rh="market"></select></label>
+    <label data-rh="status-filter">History outcome (list only) <select data-rh="status" aria-describedby="rh-filter-scope">
+     <option value="">All outcomes</option><option value="played">Played</option>
+     <option value="dnp">DNP</option><option value="pending">Pending</option>
+    </select></label>
+   </div>
+   <a data-rh="retained-history" href="#preservedResearchForecast" hidden>View preserved forecast and evidence</a>
+   <p class="muted" id="rh-filter-scope" data-rh="filter-scope" hidden>Performance and counts use the full sample for the selected market.</p>
+   <ul data-rh="history"></ul>
+   <p class="muted" data-rh="limitations"></p>
+   <div data-rh="metrics"></div>
+  </section>
  </section>
  <div class="rc-actions">
   <button type="button" class="primary" data-rc="import" disabled>Import research report</button>

@@ -1,6 +1,7 @@
 import { createSyntheticResearchDemo } from './research-center-demo.mjs';
 import { formatLisbon } from './research-center-report.mjs';
 import { scoreProbability } from './probability-evaluation-metrics.mjs';
+import { mountResearchHistory } from './research-history.mjs';
 
 const PTS = 19, REB = 6, AST = 3;
 const actuals = { PTS, REB, AST, '3PT': 2, PR: PTS + REB, PA: PTS + AST, RA: REB + AST, PRA: PTS + REB + AST };
@@ -98,6 +99,7 @@ export function mountResearchWorkflow(root, { analyzeMock, reviewMock, genuineRe
   const summary = get('summary');
   const results = get('results');
   const forecasts = get('forecasts');
+  const dashboard = get('dashboard');
   const scenario = get('scenario');
   const overview = get('overview');
   const history = get('history');
@@ -108,8 +110,8 @@ export function mountResearchWorkflow(root, { analyzeMock, reviewMock, genuineRe
       ? 'Read-only commissioning snapshot · Big Balls · Live acquisition disabled'
       : 'Local emulator replay · Big Balls · Live acquisition disabled';
   } else if (local) {
-    get('title').textContent = 'Synthetic demonstration';
-    get('mode').textContent = 'Fictional players, statistics and research lines · Current session only';
+    get('title').textContent = 'Interactive synthetic session';
+    get('mode').textContent = 'Forecast counts cover this interactive session. The fixed performance sample below has its own counts.';
   }
   if (readSnapshot) {
     actionButtons[0].textContent = 'Reload Preserved Forecast';
@@ -172,6 +174,7 @@ export function mountResearchWorkflow(root, { analyzeMock, reviewMock, genuineRe
         ' · Push ' + percent(row.probabilities[id].push)
       : id + ' · Unavailable'), 'Experimental probabilities')));
     displayedForecast = key;
+    if (dashboard) mountResearchHistory(dashboard, { retained: true });
   }
   function showForecast() {
     const { rows, fixture, playerLabel } = forecast;
@@ -379,6 +382,7 @@ export function mountResearchWorkflow(root, { analyzeMock, reviewMock, genuineRe
     status.textContent = genuineReplay ? 'Retained genuine evidence preview · Live acquisition disabled.' : 'Local mock backend preview.';
   } else if (readSnapshot) void run('analysis');
   else {
+    if (dashboard) mountResearchHistory(dashboard);
     setOverview(0, 0, 0);
     status.textContent = 'Run a synthetic analysis to begin.';
   }
