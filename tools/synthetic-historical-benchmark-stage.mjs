@@ -39,7 +39,7 @@ function latency(samples) {
   return { samples: ordered.length, medianMs: (ordered[mid] + ordered[Math.ceil(ordered.length / 2) - 1]) / 2,
     p95Ms: ordered[Math.ceil(ordered.length * 0.95) - 1], minMs: ordered[0], maxMs: ordered.at(-1) };
 }
-function plansAndCounts(path) {
+function plansAndCounts(path, pagination = {}) {
   const db = new DatabaseSync(join(path, 'history.sqlite'), { readOnly: true });
   try {
     const queries = {
@@ -55,6 +55,8 @@ function plansAndCounts(path) {
         FROM snapshot_mapping sm JOIN mapping m USING(provider,kind,native_id) JOIN batch b ON b.id=m.batch_id
         WHERE sm.snapshot_id=? AND (? IS NULL OR m.provider=?) ORDER BY m.provider,m.kind,m.native_id`, 'latest', null, null]
     };
+    if (pagination.actualDeepPage) queries.pagination = pagination.actualDeepPage;
+    Object.assign(queries, pagination);
     const plans = Object.fromEntries(Object.entries(queries).map(([name, [sql, ...args]]) =>
       [name, db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail)]));
     const counts = db.prepare(`SELECT (SELECT count(DISTINCT subject) FROM revision) AS appearances,
@@ -73,6 +75,21 @@ function plansAndCounts(path) {
   } finally { db.close(); }
 }
 
+function capturePageQuery(store, options) {
+  const prepare = DatabaseSync.prototype.prepare;
+  let captured;
+  try {
+    DatabaseSync.prototype.prepare = function (sql) {
+      const statement = prepare.call(this, sql);
+      if (!sql.includes('FROM snapshot_revision sr JOIN revision r')) return statement;
+      return { all(...args) { captured = [sql, ...args]; return statement.all(...args); } };
+    };
+    store.readSnapshot('latest', options);
+    assert.ok(captured, 'Missing snapshot pagination SQL');
+    return captured;
+  } finally { DatabaseSync.prototype.prepare = prepare; }
+}
+
 function readView(store, snapshot, checkpoint, maxPages = Infinity) {
   const expected = createHash('sha256');
   const full = createHash('sha256');
@@ -83,6 +100,7 @@ function readView(store, snapshot, checkpoint, maxPages = Infinity) {
   let lastCursor;
   let firstPageMs;
   let deepPageMs;
+  const fullPages = [];
   const measurement = timed(() => {
     do {
       lastCursor = after;
@@ -90,6 +108,7 @@ function readView(store, snapshot, checkpoint, maxPages = Infinity) {
       if (pages === 0) firstPageMs = measured.ms;
       deepPageMs = measured.ms;
       const page = measured.result;
+      if (page.rows.length === 120) fullPages.push({ after, ms: measured.ms, rows: page.rows.length });
       const aliases = JSON.stringify(page.mappings);
       if (pages === 0) {
         mappingJSON = aliases;
@@ -107,7 +126,10 @@ function readView(store, snapshot, checkpoint, maxPages = Infinity) {
       checkpoint('read-' + snapshot);
     } while (after !== null && pages < maxPages);
   });
-  return { rows, pages, firstPageMs, deepPageMs, lastCursor, sampled: after !== null, ms: measurement.ms, rowsPerSecond: rows * 1000 / measurement.ms,
+  const representativePages = fullPages.length ? {
+    first: fullPages[0], middle: fullPages[Math.floor(fullPages.length / 2)], deep: fullPages.at(-1)
+  } : null;
+  return { rows, pages, representativePages, firstPageMs, deepPageMs, lastCursor, sampled: after !== null, ms: measurement.ms, rowsPerSecond: rows * 1000 / measurement.ms,
     digest: expected.digest('hex'), fullDigest: full.digest('hex'),
     mappingCount: JSON.parse(mappingJSON).length };
 }
@@ -121,8 +143,8 @@ function freeze(store, id, options, path, checkpoint) {
   return { ms: run.ms, ...run.result, storage: storage(path) };
 }
 
-export function runStage(root, target, seed, checkpoint, { diagnostics = false, stressMappings = 0 } = {}) {
-  const groups = workload(target, seed, stressMappings);
+export function runStage(root, target, seed, checkpoint, { diagnostics = false, stressMappings = 0, batchRows = 120 } = {}) {
+  const groups = workload(target, seed, stressMappings, batchRows);
   const data = join(root, 'data');
   const backup = join(root, 'backup');
   const restored = join(root, 'restored');
@@ -169,10 +191,17 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
     verifyView(latest, expected.latest);
     let readbackTrials;
     let artifactCounts;
+    let paginationPlans;
     if (diagnostics) {
       const repeated = readView(store, 'latest', checkpoint);
       assert.equal(repeated.fullDigest, latest.fullDigest);
       readbackTrials = [latest, repeated];
+      const deep = latest.representativePages?.deep.after ?? latest.lastCursor;
+      paginationPlans = {
+        actualFirstPage: capturePageQuery(store, { limit: 120 }),
+        actualDeepPage: capturePageQuery(store, { after: deep, limit: 120 }),
+        actualFilteredDeepPage: capturePageQuery(store, { after: deep, provider: groups[0].provider, limit: 120 })
+      };
       artifactCounts = {
         first: artifactWork(() => store.readSnapshot('latest', { limit: 120 })).counts,
         deep: artifactWork(() => store.readSnapshot('latest', { after: latest.lastCursor, limit: 120 })).counts,
@@ -197,14 +226,18 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
       mappingSamples.push(measured.ms);
     }
     checkpoint('integrity');
-    const integrity = timed(() => store.verifyIntegrity());
-    assert.equal(integrity.result.artifacts, counts.artifacts);
+    const integrityTrials = Array.from({ length: diagnostics ? 3 : 1 }, () => {
+      checkpoint('integrity');
+      const run = timed(() => store.verifyIntegrity());
+      assert.equal(run.result.artifacts, counts.artifacts);
+      return run.ms;
+    });
     // Reproduce an abandoned, unreferenced stage file in this benchmark's own directory.
     writeFileSync(join(data, 'artifacts', 'stage-' + randomUUID()), 'synthetic abandoned stage', { flag: 'wx' });
     checkpoint('recovery');
     const recovery = timed(() => store.recover());
     assert.deepEqual(recovery.result, { artifacts: counts.artifacts, removed: 1 });
-    const inspection = plansAndCounts(data);
+    const inspection = plansAndCounts(data, paginationPlans);
     assert.deepEqual(inspection.counts, counts);
     assert.deepEqual(inspection.snapshotRows, Object.fromEntries(Object.entries(expected)
       .map(([name, view]) => [name, view.rows])));
@@ -229,13 +262,13 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
       } finally { copy.close(); }
     });
     checkpoint('stage-finished');
-    return { target, seed, ...inspection, maxArtifactBytes, excludedAsOfAppearances: target - inspection.snapshotRows['as-of'],
+    return { target, seed, batchRows, ...inspection, maxArtifactBytes, excludedAsOfAppearances: target - inspection.snapshotRows['as-of'],
       quarantined: latestSnapshot.conflicts, import: { ms: bulk.ms, observationsPerSecond: target * 1000 / bulk.ms,
         batchLatency: latency(samples), storage: initialStorage }, incremental: { ms: update.ms,
         revisionCount: counts.corrections, storage: updatedStorage },
       snapshots: { initial: initialSnapshot, latest: latestSnapshot, asOf: asOfSnapshot, lateAsOf: lateAsOfSnapshot },
       readback: { initial, latest, asOf, initialFirstPageStable: true, trials: readbackTrials, artifactCounts },
-      mappingReadback: { bytes: mappingBytes, ...latency(mappingSamples) }, integrityMs: integrity.ms,
+      mappingReadback: { bytes: mappingBytes, ...latency(mappingSamples) }, integrityMs: integrityTrials[0], integrityTrials,
       recovery: { ms: recovery.ms, ...recovery.result }, persistent,
       bytesPerAppearance: persistent.total / target, bytesPerRevision: persistent.total / counts.revisions,
       backup: { ms: backedUp.ms, bytes: backupBytes }, restore: { ms: restore.ms, ...restore.result },

@@ -45,6 +45,30 @@ const schema = `
   PRAGMA user_version=2;
 `;
 
+const integrityIndexes = `
+  CREATE INDEX batch_digest_lookup ON batch(digest);
+  CREATE INDEX revision_batch_lookup ON revision(batch_id);
+  CREATE INDEX mapping_batch_lookup ON mapping(batch_id);
+`;
+let expectedSchemas;
+
+function schemaIdentity(db) {
+  return JSON.stringify(db.prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name').all());
+}
+
+function syntheticSchemas() {
+  if (!expectedSchemas) {
+    const reference = new DatabaseSync(':memory:');
+    try {
+      reference.exec(schema);
+      const legacy = schemaIdentity(reference);
+      reference.exec(integrityIndexes);
+      expectedSchemas = { legacy, indexed: schemaIdentity(reference) };
+    } finally { reference.close(); }
+  }
+  return expectedSchemas;
+}
+
 function requireThat(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -264,8 +288,13 @@ export function openSyntheticHistoricalStore(root, { boundary = () => {} } = {})
         db.prepare('PRAGMA foreign_keys').get().foreign_keys === 1, 'unsafe SQLite settings');
       if (app === 0 && version === 0 && !db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()) {
         db.exec(schema);
+        db.exec(integrityIndexes);
       } else {
         requireThat(app === applicationId && version === 2, 'unsupported database');
+        const known = syntheticSchemas();
+        const actual = schemaIdentity(db);
+        requireThat(actual === known.legacy || actual === known.indexed, 'unsupported synthetic database schema');
+        if (actual === known.legacy) db.exec(integrityIndexes);
       }
     });
   } catch (error) { db.close(); throw error; }
@@ -467,10 +496,20 @@ export function openSyntheticHistoricalStore(root, { boundary = () => {} } = {})
     requireThat(id(snapshotId) && (after === null || text(after, 256)) && count(limit) &&
       limit > 0 && limit <= maxRows && (provider === null || id(provider)), 'invalid pagination');
     requireThat(db.prepare('SELECT 1 FROM snapshot WHERE id=?').get(snapshotId), 'unknown snapshot');
+    const filters = ['sr.snapshot_id=?'];
+    const parameters = [snapshotId];
+    if (after !== null) {
+      filters.push('sr.subject>?');
+      parameters.push(after);
+    }
+    if (provider !== null) {
+      filters.push('b.provider=?');
+      parameters.push(provider);
+    }
     const page = db.prepare(`SELECT sr.subject,r.id,r.body,r.parent,b.digest,b.received_at,b.provider
       FROM snapshot_revision sr JOIN revision r ON r.id=sr.revision_id JOIN batch b ON b.id=r.batch_id
-      WHERE sr.snapshot_id=? AND (? IS NULL OR sr.subject>?) AND (? IS NULL OR b.provider=?)
-      ORDER BY sr.subject LIMIT ?`).all(snapshotId, after, after, provider, provider, limit + 1);
+      WHERE ${filters.join(' AND ')}
+      ORDER BY sr.subject LIMIT ?`).all(...parameters, limit + 1);
     const cache = new Map();
     const artifactSize = db.prepare('SELECT size FROM artifact WHERE digest=?');
     let cachedWeight = 0;

@@ -31,10 +31,10 @@ function measureStorage(root) {
   }
 }
 
-function supervise(root, stage, target, seed, options, remainingMs, diagnostics, stressMappings, onPhase) {
+function supervise(root, stage, target, seed, options, remainingMs, diagnostics, stressMappings, batchRows, onPhase) {
   return new Promise((resolveStage, rejectStage) => {
     const child = fork(file, ['--worker', stage, String(target), String(seed),
-      String(options.maxBytes), String(options.maxRssBytes), String(Number(diagnostics)), String(stressMappings)],
+      String(options.maxBytes), String(options.maxRssBytes), String(Number(diagnostics)), String(stressMappings), String(batchRows)],
     { execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     let outcome;
     let reason;
@@ -81,14 +81,15 @@ function supervise(root, stage, target, seed, options, remainingMs, diagnostics,
 }
 
 export async function runBenchmarks({ targets = mandatory, seed = 770067, allowLarge = false,
-  limits = {}, onStage = () => {}, onPhase = () => {}, diagnostics = false, stressMappings = 0 } = {}) {
+  limits = {}, onStage = () => {}, onPhase = () => {}, diagnostics = false, stressMappings = 0, batchRows = 120 } = {}) {
   const options = { ...defaults, ...limits };
   const largest = allowLarge ? optional.at(-1) : mandatory.at(-1);
   if (!Array.isArray(targets) || targets.length === 0 || targets.length > 5 ||
       targets.some((target, i) => !Number.isSafeInteger(target) || target < 1 ||
         target > largest || (i > 0 && target <= targets[i - 1])) ||
       typeof diagnostics !== 'boolean' || !Number.isInteger(stressMappings) ||
-      stressMappings < 0 || stressMappings > 120 || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff ||
+      stressMappings < 0 || stressMappings > 120 || !Number.isInteger(batchRows) ||
+      batchRows < 8 || batchRows > 120 || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff ||
       Object.keys(options).some(key => !Object.hasOwn(defaults, key) ||
         !Number.isSafeInteger(options[key]) || options[key] <= 0 || options[key] > defaults[key])) {
     throw new Error('Invalid benchmark sizes, seed or resource limits');
@@ -117,7 +118,7 @@ export async function runBenchmarks({ targets = mandatory, seed = 770067, allowL
       }
       const stage = join(root, 'stage-' + target);
       mkdirSync(stage);
-      const result = await supervise(root, stage, target, seed, options, remaining, diagnostics, stressMappings, onPhase);
+      const result = await supervise(root, stage, target, seed, options, remaining, diagnostics, stressMappings, batchRows, onPhase);
       results.push(result);
       onStage(result);
       if (result.status !== 'completed') break;
@@ -133,7 +134,7 @@ export async function runBenchmarks({ targets = mandatory, seed = 770067, allowL
   return report();
 }
 
-function worker(stage, target, seed, maxBytes, maxRssBytes, diagnostics, stressMappings) {
+function worker(stage, target, seed, maxBytes, maxRssBytes, diagnostics, stressMappings, batchRows) {
   if (!isOwned(dirname(stage)) || stage !== join(dirname(stage), 'stage-' + target) ||
       realpathSync(stage) !== stage || !process.send) throw new Error('Invalid worker sandbox');
   const started = performance.now();
@@ -154,7 +155,7 @@ function worker(stage, target, seed, maxBytes, maxRssBytes, diagnostics, stressM
   }
   try {
     checkpoint('preflight');
-    const result = runStage(stage, target, seed, checkpoint, { diagnostics: Boolean(diagnostics), stressMappings });
+    const result = runStage(stage, target, seed, checkpoint, { diagnostics: Boolean(diagnostics), stressMappings, batchRows });
     process.send({ status: 'completed', ...result });
   } catch (error) {
     if (error instanceof ResourceStop) {

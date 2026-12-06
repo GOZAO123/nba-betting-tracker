@@ -12,11 +12,11 @@ const correctionsPerProvider = 8;
 const mappingsPerProvider = 12;
 const pad = (n, width) => String(n).padStart(width, '0');
 
-export function workload(target, seed, stressMappings = 0) {
+export function workload(target, seed, stressMappings = 0, batchRows = batchSize) {
   if (!Number.isSafeInteger(target) || target < 1 || target > 1_500_000 ||
-      !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Invalid workload');
+      !Number.isInteger(batchRows) || batchRows < 8 || batchRows > batchSize || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Invalid workload');
   return sources.map((provider, i) => ({
-    provider, count: i === 0 ? Math.ceil(target / 2) : Math.floor(target / 2), seed, stressMappings
+    provider, count: i === 0 ? Math.ceil(target / 2) : Math.floor(target / 2), seed, stressMappings, batchRows
   })).filter(group => group.count);
 }
 
@@ -53,21 +53,21 @@ function appearance(group, index, corrected = false) {
     correction: null
   };
 }
-function bulkReceipt(index) {
-  return Math.floor(index / batchSize) % 11 === 10 ? lateReceipt : earlyReceipt;
+function bulkReceipt(index, batchRows) {
+  return Math.floor(index / batchRows) % 11 === 10 ? lateReceipt : earlyReceipt;
 }
 function alias(index) {
   return { kind: 'athlete', native: pad(index, 4), target: 'shared-' + pad(index, 4), locator: 'map-' + index };
 }
 export function* bulkBatches(group) {
   let previousCursor = null;
-  for (let start = 0; start < group.count; start += batchSize) {
+  for (let start = 0; start < group.count; start += group.batchRows) {
     const batchId = group.provider + '-bulk-' + start;
-    const rows = Array.from({ length: Math.min(batchSize, group.count - start) }, (_, n) =>
+    const rows = Array.from({ length: Math.min(group.batchRows, group.count - start) }, (_, n) =>
       appearance(group, start + n));
     const mappingCount = group.stressMappings || (start === 0 ? mappingsPerProvider : 0);
     const mappings = Array.from({ length: Math.min(mappingCount, rows.length) }, (_, i) => alias(start + i));
-    yield batch({ batchId, provider: group.provider, previousCursor, retrieved: bulkReceipt(start), rows, mappings,
+    yield batch({ batchId, provider: group.provider, previousCursor, retrieved: bulkReceipt(start, group.batchRows), rows, mappings,
       extra: { provenance: { provider: group.provider } } });
     previousCursor = batchId;
   }
@@ -95,7 +95,7 @@ export function expectedView(groups, kind, limit = Infinity) {
     for (let index = 0; index < group.count && rows < limit; index++) {
       const corrected = (kind === 'latest' || kind === 'late-as-of') && index < correctionsPerProvider;
       const row = appearance(group, index, corrected);
-      const retrieved = corrected ? correctionReceipt : bulkReceipt(index);
+      const retrieved = corrected ? correctionReceipt : bulkReceipt(index, group.batchRows);
       if ((kind === 'as-of' && (!row.publishedAt || retrieved >= cutoff)) ||
           (kind === 'late-as-of' && (!row.publishedAt || retrieved >= laterCutoff))) continue;
       hash.update(JSON.stringify(project(group.provider, row, retrieved, corrected)) + '\n');
@@ -106,7 +106,7 @@ export function expectedView(groups, kind, limit = Infinity) {
 }
 export function expectedCounts(groups) {
   return groups.reduce((out, group) => {
-    const batches = Math.ceil(group.count / batchSize);
+    const batches = Math.ceil(group.count / group.batchRows);
     const corrections = Math.min(correctionsPerProvider, group.count);
     out.appearances += group.count;
     out.revisions += group.count + corrections;
@@ -115,9 +115,9 @@ export function expectedCounts(groups) {
     out.deliveries += batches + 1;
     out.artifacts += batches + 1;
     out.mappings += group.stressMappings
-      ? Math.floor(group.count / batchSize) * group.stressMappings +
-        Math.min(group.stressMappings, group.count % batchSize)
-      : Math.min(mappingsPerProvider, group.count);
+      ? Math.floor(group.count / group.batchRows) * group.stressMappings +
+        Math.min(group.stressMappings, group.count % group.batchRows)
+      : Math.min(mappingsPerProvider, group.count, group.batchRows);
     return out;
   }, { appearances: 0, revisions: 0, corrections: 0, batches: 0, deliveries: 0, artifacts: 0, mappings: 0 });
 }
