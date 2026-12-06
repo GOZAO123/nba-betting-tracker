@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync,
-  openSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+  openSync, readFileSync, readSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const contract = 'nba-historical-synthetic-v2';
 const maxBytes = 2 * 1024 * 1024;
 const maxRows = 120;
+const snapshotArtifactEntries = 8;
+const snapshotArtifactWeight = 8 * 1024 * 1024;
 const applicationId = 0x4e424148;
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
@@ -276,6 +278,27 @@ export function openSyntheticHistoricalStore(root, { boundary = () => {} } = {})
       'artifact integrity failure');
     return file;
   }
+  function loadSnapshotArtifact(digest, size) {
+    requireThat(typeof digest === 'string' && digestPattern.test(digest) &&
+      count(size) && size > 0 && size <= maxBytes, 'invalid stored artifact metadata');
+    const file = join(artifacts, digest);
+    requireThat(checkedFile(file, maxBytes).size === size, 'artifact integrity failure');
+    // Read at most the recorded length plus one byte so an unexpectedly grown file fails closed.
+    const buffer = Buffer.allocUnsafe(size + 1);
+    const descriptor = openSync(file, 'r');
+    let offset = 0;
+    try {
+      while (offset < buffer.length) {
+        const length = readSync(descriptor, buffer, offset, buffer.length - offset, null);
+        if (length === 0) break;
+        offset += length;
+      }
+    } finally { closeSync(descriptor); }
+    requireThat(offset === size, 'artifact integrity failure');
+    const bytes = buffer.subarray(0, size);
+    requireThat(sha256(bytes) === digest, 'artifact integrity failure');
+    return parseSource(bytes);
+  }
   function storedRevision(row, records) {
     const [provider, game, athlete] = JSON.parse(row.subject);
     const body = JSON.parse(row.body);
@@ -448,19 +471,38 @@ export function openSyntheticHistoricalStore(root, { boundary = () => {} } = {})
       FROM snapshot_revision sr JOIN revision r ON r.id=sr.revision_id JOIN batch b ON b.id=r.batch_id
       WHERE sr.snapshot_id=? AND (? IS NULL OR sr.subject>?) AND (? IS NULL OR b.provider=?)
       ORDER BY sr.subject LIMIT ?`).all(snapshotId, after, after, provider, provider, limit + 1);
-    const rows = page.slice(0, limit).map(row => {
-      const meta = db.prepare('SELECT size FROM artifact WHERE digest=?').get(row.digest);
-      return storedRevision(row, parseSource(readFileSync(verifyArtifact(row.digest, meta.size))));
-    });
-    const mappings = db.prepare(`SELECT m.provider,m.kind,m.native_id AS native,m.target,m.locator,b.digest
-      FROM snapshot_mapping sm JOIN mapping m USING(provider,kind,native_id) JOIN batch b ON b.id=m.batch_id
-      WHERE sm.snapshot_id=? AND (? IS NULL OR m.provider=?) ORDER BY m.provider,m.kind,m.native_id`)
-      .all(snapshotId, provider, provider);
-    for (const { kind, native, target, locator, digest } of mappings) {
-      const size = db.prepare('SELECT size FROM artifact WHERE digest=?').get(digest).size;
-      bindMapping({ kind, native, target, locator }, parseSource(readFileSync(verifyArtifact(digest, size))));
+    const cache = new Map();
+    const artifactSize = db.prepare('SELECT size FROM artifact WHERE digest=?');
+    let cachedWeight = 0;
+    function recordsFor(digest) {
+      const size = artifactSize.get(digest)?.size;
+      const cached = cache.get(digest);
+      if (cached) {
+        requireThat(cached.size === size, 'inconsistent stored artifact metadata');
+        return cached.records;
+      }
+      const records = loadSnapshotArtifact(digest, size);
+      // Account for parsed objects and strings conservatively. Large artifacts remain uncached.
+      const weight = size * 32 + 4096;
+      if (cache.size < snapshotArtifactEntries && cachedWeight + weight <= snapshotArtifactWeight) {
+        cache.set(digest, { size, records });
+        cachedWeight += weight;
+      }
+      return records;
     }
-    return { kind: contract, rows, mappings, next: page.length > limit ? page[limit - 1].subject : null };
+    try {
+      const rows = page.slice(0, limit).map(row => {
+        return storedRevision(row, recordsFor(row.digest));
+      });
+      const mappings = db.prepare(`SELECT m.provider,m.kind,m.native_id AS native,m.target,m.locator,b.digest
+        FROM snapshot_mapping sm JOIN mapping m USING(provider,kind,native_id) JOIN batch b ON b.id=m.batch_id
+        WHERE sm.snapshot_id=? AND (? IS NULL OR m.provider=?) ORDER BY m.provider,m.kind,m.native_id`)
+        .all(snapshotId, provider, provider);
+      for (const { kind, native, target, locator, digest } of mappings) {
+        bindMapping({ kind, native, target, locator }, recordsFor(digest));
+      }
+      return { kind: contract, rows, mappings, next: page.length > limit ? page[limit - 1].subject : null };
+    } finally { cache.clear(); }
   }
 
   function backup(destination) {

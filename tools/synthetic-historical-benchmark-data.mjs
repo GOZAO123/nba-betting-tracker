@@ -12,11 +12,11 @@ const correctionsPerProvider = 8;
 const mappingsPerProvider = 12;
 const pad = (n, width) => String(n).padStart(width, '0');
 
-export function workload(target, seed) {
+export function workload(target, seed, stressMappings = 0) {
   if (!Number.isSafeInteger(target) || target < 1 || target > 1_500_000 ||
       !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Invalid workload');
   return sources.map((provider, i) => ({
-    provider, count: i === 0 ? Math.ceil(target / 2) : Math.floor(target / 2), seed
+    provider, count: i === 0 ? Math.ceil(target / 2) : Math.floor(target / 2), seed, stressMappings
   })).filter(group => group.count);
 }
 
@@ -65,8 +65,8 @@ export function* bulkBatches(group) {
     const batchId = group.provider + '-bulk-' + start;
     const rows = Array.from({ length: Math.min(batchSize, group.count - start) }, (_, n) =>
       appearance(group, start + n));
-    const mappings = start === 0 ? Array.from({ length: Math.min(mappingsPerProvider, group.count) },
-      (_, i) => alias(i)) : [];
+    const mappingCount = group.stressMappings || (start === 0 ? mappingsPerProvider : 0);
+    const mappings = Array.from({ length: Math.min(mappingCount, rows.length) }, (_, i) => alias(start + i));
     yield batch({ batchId, provider: group.provider, previousCursor, retrieved: bulkReceipt(start), rows, mappings,
       extra: { provenance: { provider: group.provider } } });
     previousCursor = batchId;
@@ -114,7 +114,10 @@ export function expectedCounts(groups) {
     out.batches += batches + 1;
     out.deliveries += batches + 1;
     out.artifacts += batches + 1;
-    out.mappings += Math.min(mappingsPerProvider, group.count);
+    out.mappings += group.stressMappings
+      ? Math.floor(group.count / batchSize) * group.stressMappings +
+        Math.min(group.stressMappings, group.count % batchSize)
+      : Math.min(mappingsPerProvider, group.count);
     return out;
   }, { appearances: 0, revisions: 0, corrections: 0, batches: 0, deliveries: 0, artifacts: 0, mappings: 0 });
 }

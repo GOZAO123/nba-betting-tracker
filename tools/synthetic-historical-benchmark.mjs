@@ -31,10 +31,10 @@ function measureStorage(root) {
   }
 }
 
-function supervise(root, stage, target, seed, options, remainingMs) {
+function supervise(root, stage, target, seed, options, remainingMs, diagnostics, stressMappings, onPhase) {
   return new Promise((resolveStage, rejectStage) => {
     const child = fork(file, ['--worker', stage, String(target), String(seed),
-      String(options.maxBytes), String(options.maxRssBytes)],
+      String(options.maxBytes), String(options.maxRssBytes), String(Number(diagnostics)), String(stressMappings)],
     { execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     let outcome;
     let reason;
@@ -69,6 +69,9 @@ function supervise(root, stage, target, seed, options, remainingMs) {
     }
     child.on('message', message => {
       if (message.phase) lastPhase = message.phase;
+      if (message.phase && diagnostics) {
+        try { onPhase({ target, ...message }); } catch { stop('phase-log-failure'); }
+      }
       if (message.rss >= threshold(options.maxRssBytes)) stop('rss');
       if (message.status) outcome = message;
     });
@@ -78,13 +81,14 @@ function supervise(root, stage, target, seed, options, remainingMs) {
 }
 
 export async function runBenchmarks({ targets = mandatory, seed = 770067, allowLarge = false,
-  limits = {}, onStage = () => {} } = {}) {
+  limits = {}, onStage = () => {}, onPhase = () => {}, diagnostics = false, stressMappings = 0 } = {}) {
   const options = { ...defaults, ...limits };
   const largest = allowLarge ? optional.at(-1) : mandatory.at(-1);
   if (!Array.isArray(targets) || targets.length === 0 || targets.length > 5 ||
       targets.some((target, i) => !Number.isSafeInteger(target) || target < 1 ||
         target > largest || (i > 0 && target <= targets[i - 1])) ||
-      !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff ||
+      typeof diagnostics !== 'boolean' || !Number.isInteger(stressMappings) ||
+      stressMappings < 0 || stressMappings > 120 || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff ||
       Object.keys(options).some(key => !Object.hasOwn(defaults, key) ||
         !Number.isSafeInteger(options[key]) || options[key] <= 0 || options[key] > defaults[key])) {
     throw new Error('Invalid benchmark sizes, seed or resource limits');
@@ -113,7 +117,7 @@ export async function runBenchmarks({ targets = mandatory, seed = 770067, allowL
       }
       const stage = join(root, 'stage-' + target);
       mkdirSync(stage);
-      const result = await supervise(root, stage, target, seed, options, remaining);
+      const result = await supervise(root, stage, target, seed, options, remaining, diagnostics, stressMappings, onPhase);
       results.push(result);
       onStage(result);
       if (result.status !== 'completed') break;
@@ -129,9 +133,10 @@ export async function runBenchmarks({ targets = mandatory, seed = 770067, allowL
   return report();
 }
 
-function worker(stage, target, seed, maxBytes, maxRssBytes) {
+function worker(stage, target, seed, maxBytes, maxRssBytes, diagnostics, stressMappings) {
   if (!isOwned(dirname(stage)) || stage !== join(dirname(stage), 'stage-' + target) ||
       realpathSync(stage) !== stage || !process.send) throw new Error('Invalid worker sandbox');
+  const started = performance.now();
   let last = -Infinity;
   let previousPhase;
   function checkpoint(phase, reserve = 0) {
@@ -142,14 +147,14 @@ function worker(stage, target, seed, maxBytes, maxRssBytes) {
       const bytes = byteSize(stage);
       if (bytes + reserve >= threshold(maxBytes)) throw new ResourceStop('storage', phase);
       if (diskBytes(stage).available < reserve + 64 * MiB) throw new ResourceStop('free-disk', phase);
-      process.send({ phase, rss });
+      process.send({ phase, rss, bytes, elapsedMs: now - started });
       last = now;
       previousPhase = phase;
     }
   }
   try {
     checkpoint('preflight');
-    const result = runStage(stage, target, seed, checkpoint);
+    const result = runStage(stage, target, seed, checkpoint, { diagnostics: Boolean(diagnostics), stressMappings });
     process.send({ status: 'completed', ...result });
   } catch (error) {
     if (error instanceof ResourceStop) {

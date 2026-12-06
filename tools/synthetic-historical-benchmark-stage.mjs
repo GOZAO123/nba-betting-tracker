@@ -4,6 +4,7 @@ import { cpSync, lstatSync, mkdirSync, readdirSync, statfsSync, writeFileSync } 
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
+import { artifactWork } from './synthetic-historical-benchmark-probe.mjs';
 import { openSyntheticHistoricalStore } from './synthetic-historical-store.mjs';
 import { bulkBatches, correctionBatch, cutoff, laterCutoff, expectedCounts, expectedView, project, workload } from './synthetic-historical-benchmark-data.mjs';
 
@@ -79,9 +80,16 @@ function readView(store, snapshot, checkpoint, maxPages = Infinity) {
   let rows = 0;
   let pages = 0;
   let mappingJSON;
+  let lastCursor;
+  let firstPageMs;
+  let deepPageMs;
   const measurement = timed(() => {
     do {
-      const page = store.readSnapshot(snapshot, { after, limit: 120 });
+      lastCursor = after;
+      const measured = timed(() => store.readSnapshot(snapshot, { after, limit: 120 }));
+      if (pages === 0) firstPageMs = measured.ms;
+      deepPageMs = measured.ms;
+      const page = measured.result;
       const aliases = JSON.stringify(page.mappings);
       if (pages === 0) {
         mappingJSON = aliases;
@@ -99,7 +107,7 @@ function readView(store, snapshot, checkpoint, maxPages = Infinity) {
       checkpoint('read-' + snapshot);
     } while (after !== null && pages < maxPages);
   });
-  return { rows, pages, sampled: after !== null, ms: measurement.ms, rowsPerSecond: rows * 1000 / measurement.ms,
+  return { rows, pages, firstPageMs, deepPageMs, lastCursor, sampled: after !== null, ms: measurement.ms, rowsPerSecond: rows * 1000 / measurement.ms,
     digest: expected.digest('hex'), fullDigest: full.digest('hex'),
     mappingCount: JSON.parse(mappingJSON).length };
 }
@@ -113,8 +121,8 @@ function freeze(store, id, options, path, checkpoint) {
   return { ms: run.ms, ...run.result, storage: storage(path) };
 }
 
-export function runStage(root, target, seed, checkpoint) {
-  const groups = workload(target, seed);
+export function runStage(root, target, seed, checkpoint, { diagnostics = false, stressMappings = 0 } = {}) {
+  const groups = workload(target, seed, stressMappings);
   const data = join(root, 'data');
   const backup = join(root, 'backup');
   const restored = join(root, 'restored');
@@ -159,6 +167,18 @@ export function runStage(root, target, seed, checkpoint) {
     const lateAsOfSnapshot = freeze(store, 'late-as-of', { asOf: laterCutoff }, data, checkpoint);
     const latest = readView(store, 'latest', checkpoint);
     verifyView(latest, expected.latest);
+    let readbackTrials;
+    let artifactCounts;
+    if (diagnostics) {
+      const repeated = readView(store, 'latest', checkpoint);
+      assert.equal(repeated.fullDigest, latest.fullDigest);
+      readbackTrials = [latest, repeated];
+      artifactCounts = {
+        first: artifactWork(() => store.readSnapshot('latest', { limit: 120 })).counts,
+        deep: artifactWork(() => store.readSnapshot('latest', { after: latest.lastCursor, limit: 120 })).counts,
+        mappings: artifactWork(() => store.readSnapshot('latest', { after: '~', limit: 1 })).counts
+      };
+    }
     const asOf = readView(store, 'as-of', checkpoint, 1);
     verifyView(asOf, expectedView(groups, 'as-of', 120));
     const firstPageAfter = JSON.stringify(store.readSnapshot('initial', { limit: 1 }));
@@ -214,7 +234,7 @@ export function runStage(root, target, seed, checkpoint) {
         batchLatency: latency(samples), storage: initialStorage }, incremental: { ms: update.ms,
         revisionCount: counts.corrections, storage: updatedStorage },
       snapshots: { initial: initialSnapshot, latest: latestSnapshot, asOf: asOfSnapshot, lateAsOf: lateAsOfSnapshot },
-      readback: { initial, latest, asOf, initialFirstPageStable: true },
+      readback: { initial, latest, asOf, initialFirstPageStable: true, trials: readbackTrials, artifactCounts },
       mappingReadback: { bytes: mappingBytes, ...latency(mappingSamples) }, integrityMs: integrity.ms,
       recovery: { ms: recovery.ms, ...recovery.result }, persistent,
       bytesPerAppearance: persistent.total / target, bytesPerRevision: persistent.total / counts.revisions,
