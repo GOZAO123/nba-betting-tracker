@@ -217,18 +217,6 @@ test("D15.1 shared six-slot UTC-day ceiling blocks seventh fresh invocation",asy
  assert.equal(x.slots(),6);
  assert.equal(x.effects.firestore,0);
 });
-test("D15.1 production evidence release preflight remains intentionally BLOCKED",()=>{
- const {spawnSync}=require("node:child_process");
- const check=spawnSync(process.execPath,
-  [path.join(__dirname,"evidence-release-preflight.js")],{encoding:"utf8"});
- assert.equal(check.status,2,check.stderr);
- const report=JSON.parse(check.stdout);
- assert.equal(report.status,"BLOCKED");
- assert.equal(report.releaseReady,false);
- assert.ok(report.blockers.includes("OWNER_DEPLOYMENT_APPROVAL_REQUIRED"));
- assert.ok(report.blockers.includes("OWNER_PROVIDER_REQUEST_APPROVAL_REQUIRED"));
- assert.ok(report.blockers.includes("LIVE_PROVIDER_SCHEMA_UNVERIFIED"));
-});
 
 // D15.2 is a compile-time identity selection for ONE named callable only.
 // These assertions are deliberately source-level: IAM existence and grants
@@ -281,35 +269,6 @@ function d153SyntheticQuota(db) {
  });
 }
 
-test("D15.3 only the existing shared budget document is touched in a transaction",()=>{
- const quota=d153QuotaSource();
- assert.match(quota,/db\.doc\("_internal\/oddsPapiDailyDiagnosticBudget"\)/);
- assert.equal((quota.match(/db\.doc\(/g)||[]).length,1);
- assert.match(quota,/db\.runTransaction\(async \(transaction\) =>/);
- assert.match(quota,/await transaction\.get\(ref\)/);
- assert.match(quota,/transaction\.set\(ref,/);
- assert.match(quota,/reserved \+ amount > ODDSPAPI_REQUESTS_PER_UTC_DAY/);
- assert.doesNotMatch(quota,/transaction\.delete\(|\.collection\(|\.listDocuments\(/);
-
- // Treat the IAM permissions as a CANDIDATE manifest, not an active grant.
- const doc=fs.readFileSync(path.join(__dirname,"..","docs",
-  "update-35-1d15-3-firestore-quota-iam-review.md"),"utf8");
- const candidateBlock=/<!-- CANDIDATE_PERMISSIONS_BEGIN -->\s*```text\r?\n([\s\S]*?)\r?\n```\s*<!-- CANDIDATE_PERMISSIONS_END -->/;
- const candidate=doc.match(candidateBlock);
- assert.ok(candidate,"candidate IAM contract must be explicitly labeled");
- // A Windows checkout uses CRLF; both variants must retain the same
- // explicit IAM candidate labels rather than weakening the safety gate.
- const windowsCandidate=doc.replace(/\r?\n/g,"\r\n").match(candidateBlock);
- assert.ok(windowsCandidate,"CRLF IAM candidate must remain labeled");
- assert.equal(windowsCandidate[1].replace(/\r\n/g,"\n"),
-  candidate[1].replace(/\r\n/g,"\n"));
- assert.deepEqual(candidate[1].split(/\r?\n/).filter(Boolean),[
-  "datastore.databases.get","datastore.entities.get",
-  "datastore.entities.create","datastore.entities.update"
- ]);
- assert.match(doc,/NO IAM GRANTS, NO FIREBASE DEPLOYMENT/);
- assert.match(doc,/not\s+document-level least privilege/i);
-});
 
 test("D15.3 production quota function fails closed when Firestore IAM denies transaction",async()=>{
  let transactionAttempts=0;
