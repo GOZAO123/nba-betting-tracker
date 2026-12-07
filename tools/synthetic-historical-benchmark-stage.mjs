@@ -90,13 +90,14 @@ function capturePageQuery(store, options) {
   } finally { DatabaseSync.prototype.prepare = prepare; }
 }
 
-function readView(store, snapshot, checkpoint, maxPages = Infinity) {
+function readView(store, snapshot, checkpoint, maxPages = Infinity, identify = false) {
   const expected = createHash('sha256');
   const full = createHash('sha256');
   let after = null;
   let rows = 0;
   let pages = 0;
   let mappingJSON;
+  const identities = new Map();
   let lastCursor;
   let firstPageMs;
   let deepPageMs;
@@ -115,6 +116,11 @@ function readView(store, snapshot, checkpoint, maxPages = Infinity) {
         full.update(aliases + '\n');
       } else assert.equal(aliases, mappingJSON);
       for (const row of page.rows) {
+        if (identify) {
+          if (!identities.has(row.source)) identities.set(row.source, { athlete: new Set(), team: new Set(), game: new Set() });
+          const namespace = identities.get(row.source);
+          for (const kind of ['athlete', 'team', 'game']) namespace[kind].add(row[kind]);
+        }
         const logical = project(row.source, row, row.retrievedAt, Boolean(row.correction));
         expected.update(JSON.stringify(logical) + '\n');
         full.update(JSON.stringify(row) + '\n');
@@ -129,7 +135,32 @@ function readView(store, snapshot, checkpoint, maxPages = Infinity) {
   const representativePages = fullPages.length ? {
     first: fullPages[0], middle: fullPages[Math.floor(fullPages.length / 2)], deep: fullPages.at(-1)
   } : null;
-  return { rows, pages, representativePages, firstPageMs, deepPageMs, lastCursor, sampled: after !== null, ms: measurement.ms, rowsPerSecond: rows * 1000 / measurement.ms,
+  let identityCoverage;
+  if (identify) {
+    const mappings = JSON.parse(mappingJSON);
+    const unique = { athlete: new Set(), team: new Set(), game: new Set() };
+    const canonical = { athlete: new Set(), team: new Set() };
+    const providers = {};
+    for (const [provider, ids] of identities) {
+      const own = mappings.filter(mapping => mapping.provider === provider);
+      providers[provider] = {};
+      for (const kind of ['athlete', 'team', 'game']) {
+        for (const native of ids[kind]) unique[kind].add(native);
+        providers[provider][kind] = ids[kind].size;
+        if (kind === 'game') continue;
+        const aliases = own.filter(mapping => mapping.kind === kind);
+        for (const alias of aliases) {
+          assert.ok(ids[kind].has(alias.native), 'Mapping absent from observations');
+          canonical[kind].add(alias.target);
+        }
+        providers[provider]['mapped-' + kind] = aliases.length;
+      }
+    }
+    identityCoverage = { providers, unique: Object.fromEntries(Object.entries(unique).map(([k,v]) => [k,v.size])),
+      canonicalAthletes: canonical.athlete.size, canonicalTeams: canonical.team.size,
+      mappingEvidenceArtifacts: new Set(mappings.map(mapping => mapping.digest)).size };
+  }
+  return { rows, pages, identityCoverage, representativePages, firstPageMs, deepPageMs, lastCursor, sampled: after !== null, ms: measurement.ms, rowsPerSecond: rows * 1000 / measurement.ms,
     digest: expected.digest('hex'), fullDigest: full.digest('hex'),
     mappingCount: JSON.parse(mappingJSON).length };
 }
@@ -139,12 +170,14 @@ function verifyView(actual, expected) {
 function freeze(store, id, options, path, checkpoint) {
   checkpoint('freeze-' + id);
   const run = timed(() => store.freezeSnapshot(id, options));
-  checkpoint('freeze-' + id);
+  checkpoint('freeze-' + id, 0, { ms: run.ms, ...run.result });
   return { ms: run.ms, ...run.result, storage: storage(path) };
 }
 
-export function runStage(root, target, seed, checkpoint, { diagnostics = false, stressMappings = 0, batchRows = 120 } = {}) {
-  const groups = workload(target, seed, stressMappings, batchRows);
+export function runStage(root, target, seed, checkpoint, { diagnostics = false, stressMappings = 0, batchRows = 120, lifecycle = 0 } = {}) {
+  const identityDensity = lifecycle >= 2;
+  const fullViews = lifecycle === 1;
+  const groups = workload(target, seed, stressMappings, batchRows, identityDensity);
   const data = join(root, 'data');
   const backup = join(root, 'backup');
   const restored = join(root, 'restored');
@@ -154,6 +187,7 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
     const expected = Object.fromEntries(['initial', 'latest', 'as-of', 'late-as-of'].map(kind => [kind, expectedView(groups, kind)]));
     const counts = expectedCounts(groups);
     const parents = new Map();
+    let replayInput;
     const samples = [];
     let imported = 0;
     let maxArtifactBytes = 0;
@@ -163,6 +197,7 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
           checkpoint('bulk-import');
           const { ms, result } = timed(() => store.importBatch(item.manifest, item.rows));
           assert.equal(result.replayed, false);
+          if (lifecycle && !replayInput) replayInput = { item, revisions: result.revisions };
           if (!parents.has(group.provider)) parents.set(group.provider, result.revisions.slice(0, 8));
           imported += item.rows.length;
           maxArtifactBytes = Math.max(maxArtifactBytes, item.manifest.bytes.length);
@@ -170,10 +205,26 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
         }
       }
     });
-    checkpoint('bulk-complete');
+    checkpoint('bulk-complete', 0, { ms: bulk.ms, imported });
     assert.equal(imported, target);
+    let replay;
+    if (replayInput) {
+      const readCursors = () => {
+        const db = new DatabaseSync(join(data, 'history.sqlite'), { readOnly: true });
+        try { return db.prepare('SELECT * FROM cursor ORDER BY provider,stream').all(); } finally { db.close(); }
+      };
+      const before = readCursors();
+      const { item, revisions } = replayInput;
+      const run = timed(() => store.importBatch(item.manifest, item.rows));
+      assert.deepEqual(run.result, { replayed: true, revisions });
+      assert.deepEqual(readCursors(), before);
+      replay = { ms: run.ms, cursorUnchanged: true };
+      checkpoint('replay-complete', 0, replay);
+    }
     const initialStorage = storage(data);
     const initialSnapshot = freeze(store, 'initial', {}, data, checkpoint);
+    const frozenBefore = fullViews ? readView(store, 'initial', checkpoint) : null;
+    if (frozenBefore) verifyView(frozenBefore, expected.initial);
     const firstPageBefore = JSON.stringify(store.readSnapshot('initial', { limit: 1 }));
     const update = timed(() => {
       for (const group of groups) {
@@ -183,19 +234,33 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
         maxArtifactBytes = Math.max(maxArtifactBytes, item.manifest.bytes.length);
       }
     });
+    if (lifecycle) checkpoint('corrections-complete', 0, { ms: update.ms, revisions: counts.corrections });
     const updatedStorage = storage(data);
     const latestSnapshot = freeze(store, 'latest', {}, data, checkpoint);
     const asOfSnapshot = freeze(store, 'as-of', { asOf: cutoff }, data, checkpoint);
     const lateAsOfSnapshot = freeze(store, 'late-as-of', { asOf: laterCutoff }, data, checkpoint);
-    const latest = readView(store, 'latest', checkpoint);
+    const latest = readView(store, 'latest', checkpoint, Infinity, Boolean(lifecycle));
+    if (lifecycle) checkpoint('latest-read-complete', 0, latest);
+    if (identityDensity) {
+      assert.equal(latest.identityCoverage.canonicalAthletes, 600);
+      assert.equal(latest.identityCoverage.canonicalTeams, 30);
+      for (const provider of Object.values(latest.identityCoverage.providers)) {
+        assert.equal(provider.athlete, 600);
+        assert.equal(provider.team, 30);
+        assert.equal(provider['mapped-athlete'], 600);
+        assert.equal(provider['mapped-team'], 30);
+      }
+    }
     verifyView(latest, expected.latest);
     let readbackTrials;
     let artifactCounts;
     let paginationPlans;
     if (diagnostics) {
-      const repeated = readView(store, 'latest', checkpoint);
-      assert.equal(repeated.fullDigest, latest.fullDigest);
-      readbackTrials = [latest, repeated];
+      if (!lifecycle) {
+        const repeated = readView(store, 'latest', checkpoint);
+        assert.equal(repeated.fullDigest, latest.fullDigest);
+        readbackTrials = [latest, repeated];
+      } else readbackTrials = [latest];
       const deep = latest.representativePages?.deep.after ?? latest.lastCursor;
       paginationPlans = {
         actualFirstPage: capturePageQuery(store, { limit: 120 }),
@@ -204,16 +269,21 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
       };
       artifactCounts = {
         first: artifactWork(() => store.readSnapshot('latest', { limit: 120 })).counts,
-        deep: artifactWork(() => store.readSnapshot('latest', { after: latest.lastCursor, limit: 120 })).counts,
+        middle: artifactWork(() => store.readSnapshot('latest', { after: latest.representativePages?.middle.after ?? null, limit: 120 })).counts,
+        deep: artifactWork(() => store.readSnapshot('latest', { after: deep, limit: 120 })).counts,
         mappings: artifactWork(() => store.readSnapshot('latest', { after: '~', limit: 1 })).counts
       };
     }
-    const asOf = readView(store, 'as-of', checkpoint, 1);
-    verifyView(asOf, expectedView(groups, 'as-of', 120));
+    const asOf = readView(store, 'as-of', checkpoint, fullViews ? Infinity : 1);
+    verifyView(asOf, fullViews ? expected['as-of'] : expectedView(groups, 'as-of', 120));
     const firstPageAfter = JSON.stringify(store.readSnapshot('initial', { limit: 1 }));
     assert.equal(firstPageAfter, firstPageBefore);
-    const initial = readView(store, 'initial', checkpoint, 1);
-    verifyView(initial, expectedView(groups, 'initial', 120));
+    const initial = readView(store, 'initial', checkpoint, fullViews ? Infinity : 1);
+    verifyView(initial, fullViews ? expected.initial : expectedView(groups, 'initial', 120));
+    if (frozenBefore) assert.equal(initial.fullDigest, frozenBefore.fullDigest);
+    const lateAsOf = lifecycle ? readView(store, 'late-as-of', checkpoint, fullViews ? Infinity : 1) : null;
+    if (lateAsOf) verifyView(lateAsOf, fullViews ? expected['late-as-of'] : expectedView(groups, 'late-as-of', 120));
+    if (lifecycle) checkpoint('frozen-reads-complete', 0, { initial, asOf, lateAsOf });
     for (const view of [initial, latest, asOf]) assert.equal(view.mappingCount, counts.mappings);
     assert.equal(initialSnapshot.conflicts + latestSnapshot.conflicts + asOfSnapshot.conflicts + lateAsOfSnapshot.conflicts, 0);
     const mappingSamples = [];
@@ -232,11 +302,13 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
       assert.equal(run.result.artifacts, counts.artifacts);
       return run.ms;
     });
+    if (lifecycle) checkpoint('integrity-complete', 0, { integrityTrials });
     // Reproduce an abandoned, unreferenced stage file in this benchmark's own directory.
     writeFileSync(join(data, 'artifacts', 'stage-' + randomUUID()), 'synthetic abandoned stage', { flag: 'wx' });
     checkpoint('recovery');
     const recovery = timed(() => store.recover());
     assert.deepEqual(recovery.result, { artifacts: counts.artifacts, removed: 1 });
+    if (lifecycle) checkpoint('recovery-complete', 0, recovery);
     const inspection = plansAndCounts(data, paginationPlans);
     assert.deepEqual(inspection.counts, counts);
     assert.deepEqual(inspection.snapshotRows, Object.fromEntries(Object.entries(expected)
@@ -247,6 +319,7 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
     const backedUp = timed(() => store.backup(backup));
     assert.equal(backedUp.result.artifacts, counts.artifacts);
     const backupBytes = byteSize(backup);
+    if (lifecycle) checkpoint('backup-complete', 0, { ms: backedUp.ms, bytes: backupBytes });
     checkpoint('restore', backupBytes);
     const restore = timed(() => {
       cpSync(backup, restored, { recursive: true, errorOnExist: true, force: false });
@@ -258,16 +331,25 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
         const restoredInspection = plansAndCounts(restored);
         assert.deepEqual(restoredInspection.counts, counts);
         assert.deepEqual(restoredInspection.snapshotRows, inspection.snapshotRows);
-        return { rows: view.rows, asOfRows: restoredInspection.snapshotRows['as-of'], digest: view.fullDigest };
+        const frozenDigests = { latest: view.fullDigest };
+        if (lifecycle) {
+          for (const [id, original] of [['initial', initial], ['as-of', asOf], ['late-as-of', lateAsOf]]) {
+            const restored = readView(copy, id, checkpoint, fullViews ? Infinity : 1);
+            assert.equal(restored.fullDigest, original.fullDigest);
+            frozenDigests[id] = restored.fullDigest;
+          }
+        }
+        return { rows: view.rows, asOfRows: restoredInspection.snapshotRows['as-of'], digest: view.fullDigest, frozenDigests };
       } finally { copy.close(); }
     });
-    checkpoint('stage-finished');
+    checkpoint('stage-finished', 0, lifecycle ? { restoreMs: restore.ms, ...restore.result } : undefined);
     return { target, seed, batchRows, ...inspection, maxArtifactBytes, excludedAsOfAppearances: target - inspection.snapshotRows['as-of'],
       quarantined: latestSnapshot.conflicts, import: { ms: bulk.ms, observationsPerSecond: target * 1000 / bulk.ms,
         batchLatency: latency(samples), storage: initialStorage }, incremental: { ms: update.ms,
         revisionCount: counts.corrections, storage: updatedStorage },
       snapshots: { initial: initialSnapshot, latest: latestSnapshot, asOf: asOfSnapshot, lateAsOf: lateAsOfSnapshot },
-      readback: { initial, latest, asOf, initialFirstPageStable: true, trials: readbackTrials, artifactCounts },
+      replay, readback: { initial, latest, asOf, lateAsOf, initialFirstPageStable: true,
+        initialFullStable: Boolean(frozenBefore), trials: readbackTrials, artifactCounts },
       mappingReadback: { bytes: mappingBytes, ...latency(mappingSamples) }, integrityMs: integrityTrials[0], integrityTrials,
       recovery: { ms: recovery.ms, ...recovery.result }, persistent,
       bytesPerAppearance: persistent.total / target, bytesPerRevision: persistent.total / counts.revisions,

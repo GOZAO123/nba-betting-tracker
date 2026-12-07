@@ -12,11 +12,14 @@ const correctionsPerProvider = 8;
 const mappingsPerProvider = 12;
 const pad = (n, width) => String(n).padStart(width, '0');
 
-export function workload(target, seed, stressMappings = 0, batchRows = batchSize) {
+export function workload(target, seed, stressMappings = 0, batchRows = batchSize, identityDensity = false) {
   if (!Number.isSafeInteger(target) || target < 1 || target > 1_500_000 ||
       !Number.isInteger(batchRows) || batchRows < 8 || batchRows > batchSize || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw new Error('Invalid workload');
+  if (identityDensity && (target < 1440 || batchRows !== batchSize || stressMappings)) {
+    throw new Error('Identity density requires 720 appearances per provider and standard batching');
+  }
   return sources.map((provider, i) => ({
-    provider, count: i === 0 ? Math.ceil(target / 2) : Math.floor(target / 2), seed, stressMappings, batchRows
+    provider, count: i === 0 ? Math.ceil(target / 2) : Math.floor(target / 2), seed, stressMappings, batchRows, identityDensity
   })).filter(group => group.count);
 }
 
@@ -40,8 +43,8 @@ function appearance(group, index, corrected = false) {
   const seconds = x % 60;
   const played = participation === 'played';
   return {
-    game: pad(game, 7), athlete: pad((game % 10) * 24 + position, 4),
-    team: pad((game % 10) * 2 + Math.floor(position / 12) + (Math.floor(game / 10) % 2) * 20, 3),
+    game: pad(game, 7), athlete: pad((game % (group.identityDensity ? 25 : 10)) * 24 + position, 4),
+    team: group.identityDensity ? pad((game + 7 * Math.floor(position / 12)) % 30, 3) : pad((game % 10) * 2 + Math.floor(position / 12) + (Math.floor(game / 10) % 2) * 20, 3),
     locator: 'row-' + (index % batchSize),
     finalAt: unknownTime ? null : new Date(time).toISOString(),
     publishedAt: corrected ? correctionReceipt : unknownTime ? null : new Date(time + 600000).toISOString(),
@@ -61,16 +64,32 @@ function alias(index) {
 }
 export function* bulkBatches(group) {
   let previousCursor = null;
+  const observed = { athlete: new Set(), team: new Set() };
+  const pending = [];
   for (let start = 0; start < group.count; start += group.batchRows) {
     const batchId = group.provider + '-bulk-' + start;
     const rows = Array.from({ length: Math.min(group.batchRows, group.count - start) }, (_, n) =>
       appearance(group, start + n));
     const mappingCount = group.stressMappings || (start === 0 ? mappingsPerProvider : 0);
-    const mappings = Array.from({ length: Math.min(mappingCount, rows.length) }, (_, i) => alias(start + i));
+    let mappings;
+    if (group.identityDensity) {
+      for (const row of rows) {
+        for (const kind of ['athlete', 'team']) {
+          const native = row[kind];
+          if (observed[kind].has(native)) continue;
+          observed[kind].add(native);
+          pending.push({ kind, native, target: 'canonical-' + kind + '-' + native, locator: 'identity-' + kind + '-' + native });
+        }
+      }
+      mappings = pending.splice(0, batchSize);
+    } else {
+      mappings = Array.from({ length: Math.min(mappingCount, rows.length) }, (_, i) => alias(start + i));
+    }
     yield batch({ batchId, provider: group.provider, previousCursor, retrieved: bulkReceipt(start, group.batchRows), rows, mappings,
       extra: { provenance: { provider: group.provider } } });
     previousCursor = batchId;
   }
+  if (pending.length) throw new Error('Incomplete synthetic identity evidence');
 }
 export function correctionBatch(group, parentIds) {
   const rows = Array.from({ length: Math.min(correctionsPerProvider, group.count) }, (_, index) => ({
@@ -114,7 +133,7 @@ export function expectedCounts(groups) {
     out.batches += batches + 1;
     out.deliveries += batches + 1;
     out.artifacts += batches + 1;
-    out.mappings += group.stressMappings
+    out.mappings += group.identityDensity ? 630 : group.stressMappings
       ? Math.floor(group.count / group.batchRows) * group.stressMappings +
         Math.min(group.stressMappings, group.count % group.batchRows)
       : Math.min(mappingsPerProvider, group.count, group.batchRows);

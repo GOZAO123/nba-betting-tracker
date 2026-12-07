@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, realpathSync } from 'node:fs';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { bulkBatches, expectedCounts, expectedView, workload } from '../tools/synthetic-historical-benchmark-data.mjs';
@@ -54,19 +56,73 @@ test('benchmark verifies as-of filtering, frozen snapshots and restore digests',
   assert.ok(stage.plans.pagination.length > 0);
 });
 
-test('deadline and storage stops stay incomplete and clean only benchmark-owned directories',
-  { timeout: 10000 }, async () => {
-    const temp = realpathSync(tmpdir());
-    const owned = () => readdirSync(temp).filter(name => name.startsWith('nba-history-bench-')).sort();
-    const before = owned();
-    const deadline = await runBenchmarks({ targets: [1000, 10000], limits: { maxMs: 1 } });
-    assert.equal(deadline.stages.length, 1);
-    assert.deepEqual([deadline.stages[0].status, deadline.stages[0].reason], ['stopped', 'wall-time']);
-    const storage = await runBenchmarks({ targets: [1000, 10000], limits: { maxBytes: 1 } });
-    assert.equal(storage.stages.length, 1);
-    assert.deepEqual([storage.stages[0].status, storage.stages[0].reason], ['stopped', 'storage']);
-    assert.deepEqual(owned(), before);
+function isolatedTemp(t) {
+  const temp = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'nba-benchmark-cleanup-test-')));
+  const keys = ['TMPDIR', 'TMP', 'TEMP'];
+  const original = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  for (const key of keys) process.env[key] = temp;
+  t.after(() => {
+    for (const key of keys) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+    fs.rmSync(temp, { recursive: true, force: true });
   });
+  const unrelated = fs.mkdtempSync(join(temp, 'nba-history-bench-unrelated-'));
+  const sentinel = join(unrelated, 'keep');
+  fs.writeFileSync(sentinel, 'unrelated benchmark directory');
+  return { temp, sentinel };
+}
+
+function trackInvocation(temp, options) {
+  const real = fs.mkdtempSync;
+  const roots = [];
+  let result;
+  try {
+    fs.mkdtempSync = function (...args) {
+      const root = real(...args);
+      roots.push(root);
+      return root;
+    };
+    syncBuiltinESMExports();
+    // Creation runs synchronously before runBenchmarks first awaits its worker.
+    result = runBenchmarks(options);
+  } finally {
+    fs.mkdtempSync = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(roots.length, 1);
+  assert.equal(dirname(roots[0]), temp);
+  return { root: roots[0], result };
+}
+
+test('deadline and storage stops stay incomplete and clean only benchmark-owned directories',
+  { timeout: 10000 }, async t => {
+    const { temp, sentinel } = isolatedTemp(t);
+    for (const [limits, reason] of [[{ maxMs: 1 }, 'wall-time'], [{ maxBytes: 1 }, 'storage']]) {
+      const invocation = trackInvocation(temp, { targets: [1, 2], limits });
+      const result = await invocation.result;
+      assert.equal(result.stages.length, 1);
+      assert.deepEqual([result.stages[0].status, result.stages[0].reason], ['stopped', reason]);
+      assert.equal(fs.existsSync(invocation.root), false);
+      assert.equal(fs.readFileSync(sentinel, 'utf8'), 'unrelated benchmark directory');
+    }
+  });
+
+test('overlapping invocations clean their own roots when the other root disappears', { timeout: 10000 }, async t => {
+  const { temp, sentinel } = isolatedTemp(t);
+  const other = trackInvocation(temp, { targets: [1], limits: { maxBytes: 1 } });
+  assert.equal(fs.existsSync(other.root), true);
+  const invocation = trackInvocation(temp, { targets: [10], limits: { maxMs: 8000 } });
+  assert.notEqual(other.root, invocation.root);
+  assert.ok(fs.existsSync(other.root) && fs.existsSync(invocation.root));
+  const [ours, theirs] = await Promise.all([invocation.result, other.result]);
+  assert.equal(ours.stages[0].status, 'completed');
+  assert.equal(theirs.stages[0].reason, 'storage');
+  assert.equal(fs.existsSync(invocation.root), false);
+  assert.equal(fs.existsSync(other.root), false);
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'unrelated benchmark directory');
+});
 
 test('large tiers need explicit opt-in and limits cannot be raised', async () => {
   await assert.rejects(runBenchmarks({ targets: [250000] }), /Invalid benchmark/);
@@ -77,7 +133,7 @@ test('large tiers need explicit opt-in and limits cannot be raised', async () =>
 test('harness imports local synthetic code and offline Node built-ins only', () => {
   for (const name of ['synthetic-historical-benchmark', 'synthetic-historical-benchmark-stage',
     'synthetic-historical-benchmark-data']) {
-    const code = readFileSync(new URL('../tools/' + name + '.mjs', import.meta.url), 'utf8');
+    const code = fs.readFileSync(new URL('../tools/' + name + '.mjs', import.meta.url), 'utf8');
     assert.doesNotMatch(code, /\b(fetch|XMLHttpRequest|WebSocket|firebase|https?|node:net|node:tls)\b/i);
     assert.ok([...code.matchAll(/from '([^']+)'/g)].every(match => /^(node:|\.\.?\/)/.test(match[1])));
   }

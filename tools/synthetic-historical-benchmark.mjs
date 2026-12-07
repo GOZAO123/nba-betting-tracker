@@ -6,6 +6,8 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { byteSize, diskBytes, rssBytes, runStage } from './synthetic-historical-benchmark-stage.mjs';
 
+import { sendTerminal, superviseWorker } from './synthetic-historical-benchmark-ipc.mjs';
+
 const file = fileURLToPath(import.meta.url);
 const MiB = 1024 ** 2;
 const prefix = 'nba-history-bench-';
@@ -31,63 +33,29 @@ function measureStorage(root) {
   }
 }
 
-function supervise(root, stage, target, seed, options, remainingMs, diagnostics, stressMappings, batchRows, onPhase) {
-  return new Promise((resolveStage, rejectStage) => {
-    const child = fork(file, ['--worker', stage, String(target), String(seed),
-      String(options.maxBytes), String(options.maxRssBytes), String(Number(diagnostics)), String(stressMappings), String(batchRows)],
-    { execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-    let outcome;
-    let reason;
-    let lastPhase = 'startup';
-    let peak = 0;
-    let settled = false;
-    function stop(why) {
-      if (reason) return;
-      reason = why;
-      child.kill('SIGKILL');
+function supervise(root, stage, target, seed, options, remainingMs, diagnostics, stressMappings, batchRows, lifecycle, onPhase) {
+  const child = fork(file, ['--worker', stage, String(target), String(seed),
+    String(options.maxBytes), String(options.maxRssBytes), String(Number(diagnostics)), String(stressMappings), String(batchRows), String(lifecycle)],
+  { execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  return superviseWorker(child, {
+    target, remainingMs, rssCeiling: threshold(options.maxRssBytes), onPhase: diagnostics ? onPhase : () => {},
+    sampleResources() {
+      const bytes = measureStorage(root);
+      const reason = bytes !== null && bytes >= threshold(options.maxBytes) ? 'storage' :
+        diskBytes(root).available < 64 * MiB ? 'free-disk' : null;
+      return { bytes, reason };
     }
-    const timer = setTimeout(() => stop('wall-time'), remainingMs);
-    const poll = setInterval(() => {
-      try {
-        const used = measureStorage(root);
-        if (used !== null) peak = Math.max(peak, used);
-        if (peak >= threshold(options.maxBytes)) stop('storage');
-        else if (diskBytes(root).available < 64 * MiB) stop('free-disk');
-      } catch {
-        stop('resource-monitor');
-      }
-    }, 500);
-    function finish(error, code) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      clearInterval(poll);
-      if (error) return rejectStage(error);
-      if (reason) return resolveStage({ status: 'stopped', target, reason, phase: lastPhase, sampledPeakBytes: peak });
-      if (outcome && (code === 0 || outcome.status === 'failed')) return resolveStage({ ...outcome, sampledPeakBytes: peak });
-      return rejectStage(new Error('Benchmark worker exited without a result'));
-    }
-    child.on('message', message => {
-      if (message.phase) lastPhase = message.phase;
-      if (message.phase && diagnostics) {
-        try { onPhase({ target, ...message }); } catch { stop('phase-log-failure'); }
-      }
-      if (message.rss >= threshold(options.maxRssBytes)) stop('rss');
-      if (message.status) outcome = message;
-    });
-    child.once('error', error => finish(error));
-    child.once('exit', code => finish(null, code));
   });
 }
 
 export async function runBenchmarks({ targets = mandatory, seed = 770067, allowLarge = false,
-  limits = {}, onStage = () => {}, onPhase = () => {}, diagnostics = false, stressMappings = 0, batchRows = 120 } = {}) {
+  limits = {}, onStage = () => {}, onPhase = () => {}, diagnostics = false, stressMappings = 0, batchRows = 120, lifecycle = 0 } = {}) {
   const options = { ...defaults, ...limits };
   const largest = allowLarge ? optional.at(-1) : mandatory.at(-1);
   if (!Array.isArray(targets) || targets.length === 0 || targets.length > 5 ||
       targets.some((target, i) => !Number.isSafeInteger(target) || target < 1 ||
         target > largest || (i > 0 && target <= targets[i - 1])) ||
-      typeof diagnostics !== 'boolean' || !Number.isInteger(stressMappings) ||
+      ![0, 1, 2, 3].includes(lifecycle) || typeof diagnostics !== 'boolean' || !Number.isInteger(stressMappings) ||
       stressMappings < 0 || stressMappings > 120 || !Number.isInteger(batchRows) ||
       batchRows < 8 || batchRows > 120 || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff ||
       Object.keys(options).some(key => !Object.hasOwn(defaults, key) ||
@@ -118,7 +86,7 @@ export async function runBenchmarks({ targets = mandatory, seed = 770067, allowL
       }
       const stage = join(root, 'stage-' + target);
       mkdirSync(stage);
-      const result = await supervise(root, stage, target, seed, options, remaining, diagnostics, stressMappings, batchRows, onPhase);
+      const result = await supervise(root, stage, target, seed, options, remaining, diagnostics, stressMappings, batchRows, lifecycle, onPhase);
       results.push(result);
       onStage(result);
       if (result.status !== 'completed') break;
@@ -134,38 +102,42 @@ export async function runBenchmarks({ targets = mandatory, seed = 770067, allowL
   return report();
 }
 
-function worker(stage, target, seed, maxBytes, maxRssBytes, diagnostics, stressMappings, batchRows) {
+async function worker(stage, target, seed, maxBytes, maxRssBytes, diagnostics, stressMappings, batchRows, lifecycle) {
   if (!isOwned(dirname(stage)) || stage !== join(dirname(stage), 'stage-' + target) ||
       realpathSync(stage) !== stage || !process.send) throw new Error('Invalid worker sandbox');
   const started = performance.now();
   let last = -Infinity;
   let previousPhase;
-  function checkpoint(phase, reserve = 0) {
+  function checkpoint(phase, reserve = 0, details) {
     const now = performance.now();
     const rss = rssBytes();
     if (rss >= threshold(maxRssBytes)) throw new ResourceStop('rss', phase);
-    if (now - last >= 200 || previousPhase !== phase || reserve > 0) {
+    if (now - last >= 200 || previousPhase !== phase || reserve > 0 || details) {
       const bytes = byteSize(stage);
       if (bytes + reserve >= threshold(maxBytes)) throw new ResourceStop('storage', phase);
       if (diskBytes(stage).available < reserve + 64 * MiB) throw new ResourceStop('free-disk', phase);
-      process.send({ phase, rss, bytes, elapsedMs: now - started });
+      process.send({ phase, rss, bytes, elapsedMs: now - started, details }, error => {
+        if (error && process.connected) process.disconnect();
+      });
       last = now;
       previousPhase = phase;
     }
   }
+  let outcome;
   try {
     checkpoint('preflight');
-    const result = runStage(stage, target, seed, checkpoint, { diagnostics: Boolean(diagnostics), stressMappings, batchRows });
-    process.send({ status: 'completed', ...result });
+    const result = runStage(stage, target, seed, checkpoint, { diagnostics: Boolean(diagnostics), stressMappings, batchRows, lifecycle });
+    outcome = { status: 'completed', ...result };
   } catch (error) {
     if (error instanceof ResourceStop) {
-      process.send({ target, status: 'stopped', reason: error.message, phase: error.phase,
-        peakRssBytes: rssBytes(), ownedBytes: byteSize(stage) });
+      outcome = { target, status: 'stopped', reason: error.message, phase: error.phase,
+        peakRssBytes: rssBytes(), ownedBytes: byteSize(stage) };
     } else {
-      process.send({ target, status: 'failed', error: error.message.replaceAll(stage, '<benchmark-stage>') });
+      outcome = { target, status: 'failed', error: error.message.replaceAll(stage, '<benchmark-stage>') };
       process.exitCode = 1;
     }
   }
+  try { await sendTerminal(outcome); } catch { process.exitCode = 1; }
 }
 class ResourceStop extends Error {
   constructor(reason, phase) {
@@ -176,7 +148,7 @@ class ResourceStop extends Error {
 
 if (process.argv[1] && resolve(process.argv[1]) === file) {
   const args = process.argv.slice(2);
-  if (args[0] === '--worker') worker(args[1], ...args.slice(2).map(Number));
+  if (args[0] === '--worker') await worker(args[1], ...args.slice(2).map(Number));
   else {
     const allowLarge = args[0] === '--allow-large';
     const targets = (allowLarge ? args.slice(1) : args).map(Number);
