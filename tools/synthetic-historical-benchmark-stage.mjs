@@ -4,6 +4,7 @@ import { cpSync, lstatSync, mkdirSync, readdirSync, statfsSync, writeFileSync } 
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
+import { denseExpectations, verifyDenseView } from './synthetic-historical-dense-expectations.mjs';
 import { artifactWork } from './synthetic-historical-benchmark-probe.mjs';
 import { openSyntheticHistoricalStore } from './synthetic-historical-store.mjs';
 import { bulkBatches, correctionBatch, cutoff, laterCutoff, expectedCounts, expectedView, project, workload } from './synthetic-historical-benchmark-data.mjs';
@@ -168,7 +169,7 @@ function readView(store, snapshot, checkpoint, maxPages = Infinity, identify = f
     mappingCount: JSON.parse(mappingJSON).length };
 }
 // Compare equivalent canonical streams while timing each variant's complete validation.
-function readComparison(store, snapshot, checkpoint) {
+export function readComparison(store, snapshot, checkpoint) {
   const started = performance.now();
   const research = typeof store.traverseVerifiedSnapshot === 'function';
   const appearances = createHash('sha256');
@@ -230,12 +231,14 @@ function readComparison(store, snapshot, checkpoint) {
   const appearanceDigest = appearances.digest('hex');
   const mappingDigest = mappings.digest('hex');
   if (research) {
-    assert.equal(receipt.kind, 'complete-verified-snapshot-traversal');
+    assert.equal(receipt?.kind, 'complete-verified-snapshot-traversal');
+    assert.equal(receipt.snapshotId, snapshot);
+    assert.equal(receipt.provider, null);
     assert.deepEqual(receipt.appearances, { count: rows, digest: appearanceDigest });
     assert.deepEqual(receipt.mappings, { count: mappingCount, digest: mappingDigest });
   }
   const ms = performance.now() - started;
-  return { rows, pages: appearancePages, mappingPages, validatedMappings, mappingCount, research,
+  return { rows, receipt, pages: appearancePages, mappingPages, validatedMappings, mappingCount, research,
     appearanceDigest, mappingDigest, digest: logical.digest('hex'),
     fullDigest: createHash('sha256').update(appearanceDigest + mappingDigest).digest('hex'),
     partialMs: research ? partialMs : null, mappingMs: research ? mappingMs : null,
@@ -255,7 +258,8 @@ function freeze(store, id, options, path, checkpoint) {
 }
 
 export function runStage(root, target, seed, checkpoint, { diagnostics = false, stressMappings = 0, batchRows = 120, lifecycle = 0 } = {}) {
-  const identityDensity = [2, 3, 5].includes(lifecycle);
+  const denseFull = lifecycle === 6;
+  const identityDensity = [2, 3, 5, 6].includes(lifecycle);
   const comparison = lifecycle >= 4;
   const fullViews = lifecycle === 1;
   const groups = workload(target, seed, stressMappings, batchRows, identityDensity);
@@ -267,6 +271,14 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
   try {
     const expected = Object.fromEntries(['initial', 'latest', 'as-of', 'late-as-of'].map(kind => [kind, expectedView(groups, kind)]));
     const counts = expectedCounts(groups);
+    const dense = denseFull ? denseExpectations(groups) : null;
+    const complete = (archive, id, label, reference) => {
+      const view = readComparison(archive, id, checkpoint);
+      verifyDenseView(id, view, expected[id], dense.views[id]);
+      if (reference) assert.deepEqual(view.receipt, reference.receipt);
+      checkpoint(label, 0, view);
+      return view;
+    };
     const parents = new Map();
     let replayInput;
     const samples = [];
@@ -304,9 +316,10 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
     }
     const initialStorage = storage(data);
     const initialSnapshot = freeze(store, 'initial', {}, data, checkpoint);
-    const frozenBefore = fullViews ? readView(store, 'initial', checkpoint) : null;
+    const frozenBefore = denseFull ? complete(store, 'initial', 'initial-before-complete') : fullViews ? readView(store, 'initial', checkpoint) : null;
     if (frozenBefore) verifyView(frozenBefore, expected.initial);
-    const firstPageBefore = JSON.stringify(store.readSnapshot('initial', { limit: 1 }));
+    const firstPageReader = denseFull ? store.readSnapshotAppearances : store.readSnapshot;
+    const firstPageBefore = JSON.stringify(firstPageReader('initial', { limit: 1 }));
     const update = timed(() => {
       for (const group of groups) {
         const item = correctionBatch(group, parents.get(group.provider));
@@ -320,7 +333,7 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
     const latestSnapshot = freeze(store, 'latest', {}, data, checkpoint);
     const asOfSnapshot = freeze(store, 'as-of', { asOf: cutoff }, data, checkpoint);
     const lateAsOfSnapshot = freeze(store, 'late-as-of', { asOf: laterCutoff }, data, checkpoint);
-    const latest = comparison ? readComparison(store, 'latest', checkpoint) :
+    const latest = denseFull ? complete(store, 'latest', 'original-latest-complete') : comparison ? readComparison(store, 'latest', checkpoint) :
       readView(store, 'latest', checkpoint, Infinity, Boolean(lifecycle));
     if (lifecycle) checkpoint('latest-read-complete', 0, latest);
     if (identityDensity && !comparison) {
@@ -342,7 +355,7 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
         const repeated = readView(store, 'latest', checkpoint);
         assert.equal(repeated.fullDigest, latest.fullDigest);
         readbackTrials = [latest, repeated];
-      } else if (comparison) {
+      } else if (comparison && !denseFull) {
         const repeated = readComparison(store, 'latest', checkpoint);
         assert.equal(repeated.fullDigest, latest.fullDigest);
         readbackTrials = [latest, repeated];
@@ -369,24 +382,25 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
           store.readSnapshot('latest', { after: '~', limit: 1 })).counts
       };
     }
-    const asOf = readView(store, 'as-of', checkpoint, fullViews ? Infinity : 1);
-    verifyView(asOf, fullViews ? expected['as-of'] : expectedView(groups, 'as-of', 120));
-    const firstPageAfter = JSON.stringify(store.readSnapshot('initial', { limit: 1 }));
+    const asOf = denseFull ? complete(store, 'as-of', 'original-as-of-complete') : readView(store, 'as-of', checkpoint, fullViews ? Infinity : 1);
+    verifyView(asOf, (fullViews || denseFull) ? expected['as-of'] : expectedView(groups, 'as-of', 120));
+    const firstPageAfter = JSON.stringify(firstPageReader('initial', { limit: 1 }));
     assert.equal(firstPageAfter, firstPageBefore);
-    const initial = readView(store, 'initial', checkpoint, fullViews ? Infinity : 1);
-    verifyView(initial, fullViews ? expected.initial : expectedView(groups, 'initial', 120));
+    const initial = denseFull ? complete(store, 'initial', 'original-initial-complete', frozenBefore) : readView(store, 'initial', checkpoint, fullViews ? Infinity : 1);
+    verifyView(initial, (fullViews || denseFull) ? expected.initial : expectedView(groups, 'initial', 120));
     if (frozenBefore) assert.equal(initial.fullDigest, frozenBefore.fullDigest);
-    const lateAsOf = lifecycle ? readView(store, 'late-as-of', checkpoint, fullViews ? Infinity : 1) : null;
-    if (lateAsOf) verifyView(lateAsOf, fullViews ? expected['late-as-of'] : expectedView(groups, 'late-as-of', 120));
+    const lateAsOf = denseFull ? complete(store, 'late-as-of', 'original-late-as-of-complete') : lifecycle ? readView(store, 'late-as-of', checkpoint, fullViews ? Infinity : 1) : null;
+    if (lateAsOf) verifyView(lateAsOf, (fullViews || denseFull) ? expected['late-as-of'] : expectedView(groups, 'late-as-of', 120));
     if (lifecycle) checkpoint('frozen-reads-complete', 0, { initial, asOf, lateAsOf });
     for (const view of [initial, latest, asOf]) assert.equal(view.mappingCount, counts.mappings);
     assert.equal(initialSnapshot.conflicts + latestSnapshot.conflicts + asOfSnapshot.conflicts + lateAsOfSnapshot.conflicts, 0);
     const mappingSamples = [];
     let mappingBytes = 0;
     for (let i = 0; i < 5; i++) {
-      const measured = timed(() => store.readSnapshot('latest', { after: '~', limit: 1 }));
-      assert.equal(measured.result.rows.length, 0);
-      assert.equal(measured.result.mappings.length, counts.mappings);
+      const measured = timed(() => denseFull ? store.readSnapshotMappings('latest', { limit: 120 }) :
+        store.readSnapshot('latest', { after: '~', limit: 1 }));
+      if (!denseFull) assert.equal(measured.result.rows.length, 0);
+      assert.equal(measured.result.mappings.length, denseFull ? 120 : counts.mappings);
       mappingBytes = Buffer.byteLength(JSON.stringify(measured.result.mappings));
       mappingSamples.push(measured.ms);
     }
@@ -420,25 +434,31 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
       cpSync(backup, restored, { recursive: true, errorOnExist: true, force: false });
       const copy = openSyntheticHistoricalStore(restored);
       try {
-        assert.equal(copy.verifyIntegrity().artifacts, counts.artifacts);
-        const view = comparison ? readComparison(copy, 'latest', checkpoint) : readView(copy, 'latest', checkpoint);
+        const restoredIntegrity = timed(() => copy.verifyIntegrity());
+        assert.equal(restoredIntegrity.result.artifacts, counts.artifacts);
+        if (denseFull) checkpoint('restored-integrity-complete', 0, { ms: restoredIntegrity.ms });
+        const view = denseFull ? complete(copy, 'latest', 'restored-latest-complete', latest) : comparison ? readComparison(copy, 'latest', checkpoint) : readView(copy, 'latest', checkpoint);
         assert.equal(view.fullDigest, latest.fullDigest);
         const restoredInspection = plansAndCounts(restored);
         assert.deepEqual(restoredInspection.counts, counts);
         assert.deepEqual(restoredInspection.snapshotRows, inspection.snapshotRows);
         const frozenDigests = { latest: view.fullDigest };
+        const views = { latest: view };
         if (lifecycle) {
           for (const [id, original] of [['initial', initial], ['as-of', asOf], ['late-as-of', lateAsOf]]) {
-            const restored = readView(copy, id, checkpoint, fullViews ? Infinity : 1);
+            const restored = denseFull ? complete(copy, id, 'restored-' + id + '-complete', original) :
+              readView(copy, id, checkpoint, fullViews ? Infinity : 1);
+            views[id] = restored;
             assert.equal(restored.fullDigest, original.fullDigest);
             frozenDigests[id] = restored.fullDigest;
           }
         }
-        return { rows: view.rows, asOfRows: restoredInspection.snapshotRows['as-of'], digest: view.fullDigest, appearanceDigest: view.appearanceDigest, mappingDigest: view.mappingDigest, frozenDigests };
+        return { rows: view.rows, asOfRows: restoredInspection.snapshotRows['as-of'], digest: view.fullDigest, appearanceDigest: view.appearanceDigest, mappingDigest: view.mappingDigest, frozenDigests,
+          ...(denseFull && { views, integrityMs: restoredIntegrity.ms }) };
       } finally { copy.close(); }
     });
     checkpoint('stage-finished', 0, lifecycle ? { restoreMs: restore.ms, ...restore.result } : undefined);
-    return { target, seed, batchRows, ...inspection, maxArtifactBytes, excludedAsOfAppearances: target - inspection.snapshotRows['as-of'],
+    return { ...(denseFull && { lifecycle: 'dense-full', dense, initialBeforeCorrections: frozenBefore }), target, seed, batchRows, ...inspection, maxArtifactBytes, excludedAsOfAppearances: target - inspection.snapshotRows['as-of'],
       quarantined: latestSnapshot.conflicts, import: { ms: bulk.ms, observationsPerSecond: target * 1000 / bulk.ms,
         batchLatency: latency(samples), storage: initialStorage }, incremental: { ms: update.ms,
         revisionCount: counts.corrections, storage: updatedStorage },
