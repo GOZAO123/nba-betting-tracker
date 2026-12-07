@@ -4,6 +4,9 @@ import { cpSync, lstatSync, mkdirSync, readdirSync, statfsSync, writeFileSync } 
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
+import { cutoffs as multiCutoffs, multiBulk, multiCorrectionBatch, multiCorrectionSubject,
+  multiLifecycle, multiSubject, multiWorkload } from './synthetic-historical-multi-data.mjs';
+import { multiExpectations } from './synthetic-historical-multi-expectations.mjs';
 import { denseExpectations, verifyDenseView } from './synthetic-historical-dense-expectations.mjs';
 import { artifactWork } from './synthetic-historical-benchmark-probe.mjs';
 import { openSyntheticHistoricalStore } from './synthetic-historical-store.mjs';
@@ -258,40 +261,54 @@ function freeze(store, id, options, path, checkpoint) {
 }
 
 export function runStage(root, target, seed, checkpoint, { diagnostics = false, stressMappings = 0, batchRows = 120, lifecycle = 0 } = {}) {
-  const denseFull = lifecycle === 6;
+  const multi = lifecycle === multiLifecycle;
+  const denseFull = lifecycle === 6 || multi;
   const identityDensity = [2, 3, 5, 6].includes(lifecycle);
   const comparison = lifecycle >= 4;
   const fullViews = lifecycle === 1;
-  const groups = workload(target, seed, stressMappings, batchRows, identityDensity);
+  const groups = multi ? multiWorkload(target, seed) : workload(target, seed, stressMappings, batchRows, identityDensity);
   const data = join(root, 'data');
   const backup = join(root, 'backup');
   const restored = join(root, 'restored');
   mkdirSync(data);
   const store = openSyntheticHistoricalStore(data);
   try {
-    const expected = Object.fromEntries(['initial', 'latest', 'as-of', 'late-as-of'].map(kind => [kind, expectedView(groups, kind)]));
-    const counts = expectedCounts(groups);
-    const dense = denseFull ? denseExpectations(groups) : null;
+    const multiExpected = multi ? multiExpectations(target, seed, () => checkpoint('independent-expectations')) : null;
+    const names = ['initial', 'latest', 'as-of', 'late-as-of'];
+    const expected = Object.fromEntries(names.map(id => {
+      if (!multi) return [id, expectedView(groups, id)];
+      const { rows, digest } = multiExpected.views[id];
+      return [id, { rows, digest }];
+    }));
+    const counts = multi ? multiExpected.counts : expectedCounts(groups);
+    const dense = multi ? multiExpected : denseFull ? denseExpectations(groups) : null;
     const complete = (archive, id, label, reference) => {
       const view = readComparison(archive, id, checkpoint);
-      verifyDenseView(id, view, expected[id], dense.views[id]);
+      const { rows, mappingCount, appearanceDigest, mappingDigest } = dense.views[id];
+      verifyDenseView(id, view, expected[id], { rows, mappingCount, appearanceDigest, mappingDigest });
+      if (multi) assert.deepEqual(view.receipt, multiExpected.views[id].receipt);
       if (reference) assert.deepEqual(view.receipt, reference.receipt);
       checkpoint(label, 0, view);
       return view;
     };
     const parents = new Map();
+    const observed = new Set();
     let replayInput;
     const samples = [];
     let imported = 0;
     let maxArtifactBytes = 0;
     const bulk = timed(() => {
       for (const group of groups) {
-        for (const item of bulkBatches(group)) {
+        for (const item of (multi ? multiBulk(group, observed) : bulkBatches(group))) {
           checkpoint('bulk-import');
           const { ms, result } = timed(() => store.importBatch(item.manifest, item.rows));
           assert.equal(result.replayed, false);
           if (lifecycle && !replayInput) replayInput = { item, revisions: result.revisions };
-          if (!parents.has(group.provider)) parents.set(group.provider, result.revisions.slice(0, 8));
+          if (multi) {
+            for (const [i, row] of item.rows.entries()) {
+              if (multiCorrectionSubject(group, row)) parents.set(multiSubject(group.provider, row), result.revisions[i]);
+            }
+          } else if (!parents.has(group.provider)) parents.set(group.provider, result.revisions.slice(0, 8));
           imported += item.rows.length;
           maxArtifactBytes = Math.max(maxArtifactBytes, item.manifest.bytes.length);
           samples.push(ms);
@@ -320,19 +337,28 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
     if (frozenBefore) verifyView(frozenBefore, expected.initial);
     const firstPageReader = denseFull ? store.readSnapshotAppearances : store.readSnapshot;
     const firstPageBefore = JSON.stringify(firstPageReader('initial', { limit: 1 }));
+    if (multi) {
+      assert.equal(parents.size, counts.corrections);
+      for (const { subject, parent } of multiExpected.correctionLineage) assert.equal(parents.get(JSON.stringify(subject)), parent);
+    }
+    let admittedCorrections = 0;
+    const expectedRevisions = new Map(multiExpected?.correctionLineage.map(row => [JSON.stringify(row.subject), row.revision]));
     const update = timed(() => {
       for (const group of groups) {
-        const item = correctionBatch(group, parents.get(group.provider));
+        const item = multi ? multiCorrectionBatch(group, parents) : correctionBatch(group, parents.get(group.provider));
         const result = store.importBatch(item.manifest, item.rows);
         assert.equal(result.replayed, false);
+        if (multi) assert.deepEqual(result.revisions, item.rows.map(row => expectedRevisions.get(multiSubject(group.provider, row))));
+        admittedCorrections += result.revisions.length;
         maxArtifactBytes = Math.max(maxArtifactBytes, item.manifest.bytes.length);
       }
     });
+    assert.equal(admittedCorrections, counts.corrections);
     if (lifecycle) checkpoint('corrections-complete', 0, { ms: update.ms, revisions: counts.corrections });
     const updatedStorage = storage(data);
     const latestSnapshot = freeze(store, 'latest', {}, data, checkpoint);
-    const asOfSnapshot = freeze(store, 'as-of', { asOf: cutoff }, data, checkpoint);
-    const lateAsOfSnapshot = freeze(store, 'late-as-of', { asOf: laterCutoff }, data, checkpoint);
+    const asOfSnapshot = freeze(store, 'as-of', { asOf: multi ? multiCutoffs['as-of'] : cutoff }, data, checkpoint);
+    const lateAsOfSnapshot = freeze(store, 'late-as-of', { asOf: multi ? multiCutoffs['late-as-of'] : laterCutoff }, data, checkpoint);
     const latest = denseFull ? complete(store, 'latest', 'original-latest-complete') : comparison ? readComparison(store, 'latest', checkpoint) :
       readView(store, 'latest', checkpoint, Infinity, Boolean(lifecycle));
     if (lifecycle) checkpoint('latest-read-complete', 0, latest);
@@ -392,7 +418,7 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
     const lateAsOf = denseFull ? complete(store, 'late-as-of', 'original-late-as-of-complete') : lifecycle ? readView(store, 'late-as-of', checkpoint, fullViews ? Infinity : 1) : null;
     if (lateAsOf) verifyView(lateAsOf, (fullViews || denseFull) ? expected['late-as-of'] : expectedView(groups, 'late-as-of', 120));
     if (lifecycle) checkpoint('frozen-reads-complete', 0, { initial, asOf, lateAsOf });
-    for (const view of [initial, latest, asOf]) assert.equal(view.mappingCount, counts.mappings);
+    if (!multi) for (const view of [initial, latest, asOf]) assert.equal(view.mappingCount, counts.mappings);
     assert.equal(initialSnapshot.conflicts + latestSnapshot.conflicts + asOfSnapshot.conflicts + lateAsOfSnapshot.conflicts, 0);
     const mappingSamples = [];
     let mappingBytes = 0;
@@ -458,7 +484,8 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
       } finally { copy.close(); }
     });
     checkpoint('stage-finished', 0, lifecycle ? { restoreMs: restore.ms, ...restore.result } : undefined);
-    return { ...(denseFull && { lifecycle: 'dense-full', dense, initialBeforeCorrections: frozenBefore }), target, seed, batchRows, ...inspection, maxArtifactBytes, excludedAsOfAppearances: target - inspection.snapshotRows['as-of'],
+    return { ...(denseFull && { lifecycle: multi ? 'multi-season-full' : 'dense-full',
+        ...(multi ? { multiCoverage: multiExpected.coverage } : { dense }), initialBeforeCorrections: frozenBefore }), target, seed, batchRows, ...inspection, maxArtifactBytes, excludedAsOfAppearances: target - inspection.snapshotRows['as-of'],
       quarantined: latestSnapshot.conflicts, import: { ms: bulk.ms, observationsPerSecond: target * 1000 / bulk.ms,
         batchLatency: latency(samples), storage: initialStorage }, incremental: { ms: update.ms,
         revisionCount: counts.corrections, storage: updatedStorage },

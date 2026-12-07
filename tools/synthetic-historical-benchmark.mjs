@@ -6,6 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { byteSize, diskBytes, rssBytes, runStage } from './synthetic-historical-benchmark-stage.mjs';
 
+import { fullTarget, multiLifecycle, multiSeed, multiTargetAllowed } from './synthetic-historical-multi-data.mjs';
 import { sendTerminal, superviseWorker } from './synthetic-historical-benchmark-ipc.mjs';
 
 const file = fileURLToPath(import.meta.url);
@@ -51,11 +52,14 @@ function supervise(root, stage, target, seed, options, remainingMs, diagnostics,
 export async function runBenchmarks({ targets = mandatory, seed = 770067, allowLarge = false,
   limits = {}, onStage = () => {}, onPhase = () => {}, diagnostics = false, stressMappings = 0, batchRows = 120, lifecycle = 0 } = {}) {
   const options = { ...defaults, ...limits };
-  const largest = allowLarge ? optional.at(-1) : mandatory.at(-1);
+  const multi = lifecycle === multiLifecycle;
+  const largest = multi ? fullTarget : allowLarge ? optional.at(-1) : mandatory.at(-1);
   if (!Array.isArray(targets) || targets.length === 0 || targets.length > 5 ||
       targets.some((target, i) => !Number.isSafeInteger(target) || target < 1 ||
         target > largest || (i > 0 && target <= targets[i - 1])) ||
-      ![0, 1, 2, 3, 4, 5, 6].includes(lifecycle) ||
+      ![0, 1, 2, 3, 4, 5, 6, multiLifecycle].includes(lifecycle) ||
+      (multi && (allowLarge || targets.length !== 1 || !multiTargetAllowed(targets[0]) ||
+        seed !== multiSeed || stressMappings !== 0 || batchRows !== 120)) ||
       (lifecycle === 6 && (allowLarge || targets.length !== 1 || targets[0] < 1440)) || typeof diagnostics !== 'boolean' || !Number.isInteger(stressMappings) ||
       stressMappings < 0 || stressMappings > 120 || !Number.isInteger(batchRows) ||
       batchRows < 8 || batchRows > 120 || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff ||
