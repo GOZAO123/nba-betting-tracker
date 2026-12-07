@@ -492,10 +492,14 @@ export function openSyntheticHistoricalStore(root, { boundary = () => {} } = {})
     });
   }
 
-  function readSnapshot(snapshotId, { after = null, limit = 50, provider = null } = {}) {
-    requireThat(id(snapshotId) && (after === null || text(after, 256)) && count(limit) &&
-      limit > 0 && limit <= maxRows && (provider === null || id(provider)), 'invalid pagination');
+  function assertSnapshot(snapshotId, provider, limit) {
+    requireThat(id(snapshotId) && count(limit) && limit > 0 && limit <= maxRows &&
+      (provider === null || id(provider)), 'invalid pagination');
     requireThat(db.prepare('SELECT 1 FROM snapshot WHERE id=?').get(snapshotId), 'unknown snapshot');
+  }
+
+  function appearancePage(snapshotId, provider, after, limit, recordsFor) {
+    requireThat(after === null || text(after, 256), 'invalid pagination');
     const filters = ['sr.snapshot_id=?'];
     const parameters = [snapshotId];
     if (after !== null) {
@@ -510,6 +514,11 @@ export function openSyntheticHistoricalStore(root, { boundary = () => {} } = {})
       FROM snapshot_revision sr JOIN revision r ON r.id=sr.revision_id JOIN batch b ON b.id=r.batch_id
       WHERE ${filters.join(' AND ')}
       ORDER BY sr.subject LIMIT ?`).all(...parameters, limit + 1);
+    const rows = page.slice(0, limit).map(row => storedRevision(row, recordsFor(row.digest)));
+    return { rows, next: page.length > limit ? page[limit - 1].subject : null };
+  }
+
+  function withSnapshotArtifacts(read) {
     const cache = new Map();
     const artifactSize = db.prepare('SELECT size FROM artifact WHERE digest=?');
     let cachedWeight = 0;
@@ -529,19 +538,119 @@ export function openSyntheticHistoricalStore(root, { boundary = () => {} } = {})
       }
       return records;
     }
-    try {
-      const rows = page.slice(0, limit).map(row => {
-        return storedRevision(row, recordsFor(row.digest));
-      });
+    try { return read(recordsFor); } finally { cache.clear(); }
+  }
+
+  function validateMappings(mappings, recordsFor) {
+    for (const { kind, native, target, locator, digest } of mappings) {
+      bindMapping({ kind, native, target, locator }, recordsFor(digest));
+    }
+  }
+
+  function readSnapshot(snapshotId, { after = null, limit = 50, provider = null } = {}) {
+    requireThat(after === null || text(after, 256), 'invalid pagination');
+    assertSnapshot(snapshotId, provider, limit);
+    return withSnapshotArtifacts(recordsFor => {
+      const { rows, next } = appearancePage(snapshotId, provider, after, limit, recordsFor);
       const mappings = db.prepare(`SELECT m.provider,m.kind,m.native_id AS native,m.target,m.locator,b.digest
         FROM snapshot_mapping sm JOIN mapping m USING(provider,kind,native_id) JOIN batch b ON b.id=m.batch_id
         WHERE sm.snapshot_id=? AND (? IS NULL OR m.provider=?) ORDER BY m.provider,m.kind,m.native_id`)
         .all(snapshotId, provider, provider);
-      for (const { kind, native, target, locator, digest } of mappings) {
-        bindMapping({ kind, native, target, locator }, recordsFor(digest));
-      }
-      return { kind: contract, rows, mappings, next: page.length > limit ? page[limit - 1].subject : null };
-    } finally { cache.clear(); }
+      validateMappings(mappings, recordsFor);
+      return { kind: contract, rows, mappings, next };
+    });
+  }
+
+  function readSnapshotAppearances(snapshotId, { after = null, limit = 50, provider = null } = {}) {
+    assertSnapshot(snapshotId, provider, limit);
+    return withSnapshotArtifacts(recordsFor => ({
+      kind: 'partial-validated-appearances', snapshotId, provider,
+      ...appearancePage(snapshotId, provider, after, limit, recordsFor)
+    }));
+  }
+
+  function mappingKey(row) {
+    return [row.provider, row.kind, row.native];
+  }
+
+  function encodeMappingCursor(snapshotId, provider, key) {
+    return Buffer.from(JSON.stringify([snapshotId, provider, ...key])).toString('base64url');
+  }
+
+  function decodeMappingCursor(after, snapshotId, provider) {
+    requireThat(typeof after === 'string' && after.length <= 512 && /^[A-Za-z0-9_-]+$/.test(after),
+      'invalid mapping cursor');
+    let decoded;
+    try { decoded = JSON.parse(Buffer.from(after, 'base64url').toString('utf8')); }
+    catch { throw new Error('invalid mapping cursor'); }
+    requireThat(Array.isArray(decoded) && decoded.length === 5, 'invalid mapping cursor');
+    const [snapshot, scope, source, kind, native] = decoded;
+    const key = [source, kind, native];
+    requireThat(snapshot === snapshotId && scope === provider && (provider === null || source === provider) &&
+      id(source) && ['game', 'team', 'athlete'].includes(kind) && id(native) &&
+      encodeMappingCursor(snapshotId, provider, key) === after, 'invalid mapping cursor or scope');
+    return key;
+  }
+
+  function readSnapshotMappings(snapshotId, { after = null, limit = 50, provider = null } = {}) {
+    assertSnapshot(snapshotId, provider, limit);
+    const filters = ['sm.snapshot_id=?'];
+    const parameters = [snapshotId];
+    if (provider !== null) {
+      filters.push('sm.provider=?');
+      parameters.push(provider);
+    }
+    if (after !== null) {
+      const key = decodeMappingCursor(after, snapshotId, provider);
+      filters.push(provider === null ? '(sm.provider,sm.kind,sm.native_id)>(?,?,?)' : '(sm.kind,sm.native_id)>(?,?)');
+      parameters.push(...(provider === null ? key : key.slice(1)));
+    }
+    const page = db.prepare(`SELECT m.provider,m.kind,m.native_id AS native,m.target,m.locator,b.digest
+      FROM snapshot_mapping sm JOIN mapping m USING(provider,kind,native_id) JOIN batch b ON b.id=m.batch_id
+      WHERE ${filters.join(' AND ')} ORDER BY sm.provider,sm.kind,sm.native_id LIMIT ?`).all(...parameters, limit + 1);
+    const mappings = page.slice(0, limit);
+    withSnapshotArtifacts(recordsFor => validateMappings(mappings, recordsFor));
+    return { kind: 'partial-validated-mappings', snapshotId, provider, mappings,
+      next: page.length > limit ? encodeMappingCursor(snapshotId, provider, mappingKey(mappings.at(-1))) : null };
+  }
+
+  function* traverseVerifiedSnapshot(snapshotId, { limit = 120, provider = null } = {}) {
+    assertSnapshot(snapshotId, provider, limit);
+    // Count frozen members, independently of the joins and cursors used to emit pages.
+    const expectedAppearances = db.prepare(`SELECT count(*) AS n FROM snapshot_revision
+      WHERE snapshot_id=? AND (? IS NULL OR json_extract(subject,'$[0]')=?)`).get(snapshotId, provider, provider).n;
+    const expectedMappings = db.prepare(`SELECT count(*) AS n FROM snapshot_mapping
+      WHERE snapshot_id=? AND (? IS NULL OR provider=?)`).get(snapshotId, provider, provider).n;
+    const appearances = yield* traversePages(readSnapshotAppearances, 'rows', row =>
+      [row.source, row.game, row.athlete], expectedAppearances);
+    const mappings = yield* traversePages(readSnapshotMappings, 'mappings', mappingKey, expectedMappings);
+    return { kind: 'complete-verified-snapshot-traversal', snapshotId, provider, appearances, mappings };
+
+    function* traversePages(read, field, keyOf, expected) {
+      const hash = createHash('sha256');
+      let after = null;
+      let previous = null;
+      let count = 0;
+      do {
+        const page = read(snapshotId, { after, provider, limit });
+        for (const record of page[field]) {
+          const key = keyOf(record);
+          requireThat(provider === null || key[0] === provider, 'unexpected snapshot provider');
+          // Identifiers use the store's ASCII alphabet, so JS and SQLite sort these keys alike.
+          const orderedKey = JSON.stringify(key);
+          requireThat(previous === null || orderedKey > previous, 'duplicate or out-of-order snapshot record');
+          previous = orderedKey;
+          hash.update(JSON.stringify(record) + '\n');
+          count++;
+        }
+        requireThat(count <= expected && (page.next === null || page[field].length === limit),
+          'unexpected snapshot record count');
+        after = page.next;
+        yield page;
+      } while (after !== null);
+      requireThat(count === expected, 'snapshot traversal count mismatch');
+      return { count, digest: hash.digest('hex') };
+    }
   }
 
   function backup(destination) {
@@ -566,6 +675,6 @@ export function openSyntheticHistoricalStore(root, { boundary = () => {} } = {})
     });
   }
 
-  return { importBatch, freezeSnapshot, readSnapshot, recover, backup,
+  return { importBatch, freezeSnapshot, readSnapshot, readSnapshotAppearances, readSnapshotMappings, traverseVerifiedSnapshot, recover, backup,
     verifyIntegrity: () => transaction(() => ({ artifacts: verify().length })), close: () => db.close() };
 }

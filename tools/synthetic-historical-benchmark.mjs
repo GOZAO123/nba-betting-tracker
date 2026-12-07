@@ -55,7 +55,7 @@ export async function runBenchmarks({ targets = mandatory, seed = 770067, allowL
   if (!Array.isArray(targets) || targets.length === 0 || targets.length > 5 ||
       targets.some((target, i) => !Number.isSafeInteger(target) || target < 1 ||
         target > largest || (i > 0 && target <= targets[i - 1])) ||
-      ![0, 1, 2, 3].includes(lifecycle) || typeof diagnostics !== 'boolean' || !Number.isInteger(stressMappings) ||
+      ![0, 1, 2, 3, 4, 5].includes(lifecycle) || typeof diagnostics !== 'boolean' || !Number.isInteger(stressMappings) ||
       stressMappings < 0 || stressMappings > 120 || !Number.isInteger(batchRows) ||
       batchRows < 8 || batchRows > 120 || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff ||
       Object.keys(options).some(key => !Object.hasOwn(defaults, key) ||

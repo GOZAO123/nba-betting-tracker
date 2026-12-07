@@ -75,16 +75,19 @@ function plansAndCounts(path, pagination = {}) {
   } finally { db.close(); }
 }
 
-function capturePageQuery(store, options) {
+function capturePageQuery(store, options, stream = 'legacy') {
   const prepare = DatabaseSync.prototype.prepare;
   let captured;
   try {
     DatabaseSync.prototype.prepare = function (sql) {
       const statement = prepare.call(this, sql);
-      if (!sql.includes('FROM snapshot_revision sr JOIN revision r')) return statement;
+      const table = stream === 'mapping' ? 'FROM snapshot_mapping sm' : 'FROM snapshot_revision sr JOIN revision r';
+      if (!sql.includes(table) || !sql.includes('LIMIT ?')) return statement;
       return { all(...args) { captured = [sql, ...args]; return statement.all(...args); } };
     };
-    store.readSnapshot('latest', options);
+    if (stream === 'mapping') store.readSnapshotMappings('latest', options);
+    else if (stream === 'appearance') store.readSnapshotAppearances('latest', options);
+    else store.readSnapshot('latest', options);
     assert.ok(captured, 'Missing snapshot pagination SQL');
     return captured;
   } finally { DatabaseSync.prototype.prepare = prepare; }
@@ -164,6 +167,83 @@ function readView(store, snapshot, checkpoint, maxPages = Infinity, identify = f
     digest: expected.digest('hex'), fullDigest: full.digest('hex'),
     mappingCount: JSON.parse(mappingJSON).length };
 }
+// Compare equivalent canonical streams while timing each variant's complete validation.
+function readComparison(store, snapshot, checkpoint) {
+  const started = performance.now();
+  const research = typeof store.traverseVerifiedSnapshot === 'function';
+  const appearances = createHash('sha256');
+  const mappings = createHash('sha256');
+  const logical = createHash('sha256');
+  const fullPages = [];
+  let mappingJSON;
+  let mappingCount = 0;
+  let appearancePages = 0;
+  let mappingPages = 0;
+  let validatedMappings = 0;
+  let rows = 0;
+  let after = null;
+  let lastCursor = null;
+  let partialMs = 0;
+  let mappingMs = 0;
+  let receipt;
+  function consume(page, ms, cursor) {
+    if (page.rows) {
+      appearancePages++;
+      if (page.rows.length === 120) fullPages.push({ after: cursor, ms, rows: 120 });
+      partialMs += ms;
+      for (const row of page.rows) {
+        rows++;
+        appearances.update(JSON.stringify(row) + '\n');
+        logical.update(JSON.stringify(project(row.source, row, row.retrievedAt, Boolean(row.correction))) + '\n');
+      }
+    }
+    if (page.mappings) {
+      mappingPages++;
+      validatedMappings += page.mappings.length;
+      if (research || mappingJSON === undefined) {
+        for (const mapping of page.mappings) mappings.update(JSON.stringify(mapping) + '\n');
+        mappingCount += page.mappings.length;
+        mappingJSON = JSON.stringify(page.mappings);
+      } else assert.equal(JSON.stringify(page.mappings), mappingJSON);
+      if (research) mappingMs += ms;
+    }
+    checkpoint('comparison-read-' + snapshot);
+  }
+  if (research) {
+    const iterator = store.traverseVerifiedSnapshot(snapshot, { limit: 120 });
+    for (;;) {
+      const measured = timed(() => iterator.next());
+      const { done, value } = measured.result;
+      if (done) { receipt = value; break; }
+      consume(value, measured.ms, after);
+      if (value.rows) { lastCursor = after; after = value.next; }
+    }
+  } else {
+    do {
+      const cursor = after;
+      const measured = timed(() => store.readSnapshot(snapshot, { after, limit: 120 }));
+      consume(measured.result, measured.ms, cursor);
+      lastCursor = after;
+      after = measured.result.next;
+    } while (after !== null);
+  }
+  const appearanceDigest = appearances.digest('hex');
+  const mappingDigest = mappings.digest('hex');
+  if (research) {
+    assert.equal(receipt.kind, 'complete-verified-snapshot-traversal');
+    assert.deepEqual(receipt.appearances, { count: rows, digest: appearanceDigest });
+    assert.deepEqual(receipt.mappings, { count: mappingCount, digest: mappingDigest });
+  }
+  const ms = performance.now() - started;
+  return { rows, pages: appearancePages, mappingPages, validatedMappings, mappingCount, research,
+    appearanceDigest, mappingDigest, digest: logical.digest('hex'),
+    fullDigest: createHash('sha256').update(appearanceDigest + mappingDigest).digest('hex'),
+    partialMs: research ? partialMs : null, mappingMs: research ? mappingMs : null,
+    ms, rowsPerSecond: rows * 1000 / ms, lastCursor, representativePages: {
+      first: fullPages[0], middle: fullPages[Math.floor(fullPages.length / 2)], deep: fullPages.at(-1)
+    } };
+}
+
 function verifyView(actual, expected) {
   assert.deepEqual({ rows: actual.rows, digest: actual.digest }, expected);
 }
@@ -175,7 +255,8 @@ function freeze(store, id, options, path, checkpoint) {
 }
 
 export function runStage(root, target, seed, checkpoint, { diagnostics = false, stressMappings = 0, batchRows = 120, lifecycle = 0 } = {}) {
-  const identityDensity = lifecycle >= 2;
+  const identityDensity = [2, 3, 5].includes(lifecycle);
+  const comparison = lifecycle >= 4;
   const fullViews = lifecycle === 1;
   const groups = workload(target, seed, stressMappings, batchRows, identityDensity);
   const data = join(root, 'data');
@@ -239,9 +320,10 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
     const latestSnapshot = freeze(store, 'latest', {}, data, checkpoint);
     const asOfSnapshot = freeze(store, 'as-of', { asOf: cutoff }, data, checkpoint);
     const lateAsOfSnapshot = freeze(store, 'late-as-of', { asOf: laterCutoff }, data, checkpoint);
-    const latest = readView(store, 'latest', checkpoint, Infinity, Boolean(lifecycle));
+    const latest = comparison ? readComparison(store, 'latest', checkpoint) :
+      readView(store, 'latest', checkpoint, Infinity, Boolean(lifecycle));
     if (lifecycle) checkpoint('latest-read-complete', 0, latest);
-    if (identityDensity) {
+    if (identityDensity && !comparison) {
       assert.equal(latest.identityCoverage.canonicalAthletes, 600);
       assert.equal(latest.identityCoverage.canonicalTeams, 30);
       for (const provider of Object.values(latest.identityCoverage.providers)) {
@@ -260,6 +342,10 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
         const repeated = readView(store, 'latest', checkpoint);
         assert.equal(repeated.fullDigest, latest.fullDigest);
         readbackTrials = [latest, repeated];
+      } else if (comparison) {
+        const repeated = readComparison(store, 'latest', checkpoint);
+        assert.equal(repeated.fullDigest, latest.fullDigest);
+        readbackTrials = [latest, repeated];
       } else readbackTrials = [latest];
       const deep = latest.representativePages?.deep.after ?? latest.lastCursor;
       paginationPlans = {
@@ -267,11 +353,20 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
         actualDeepPage: capturePageQuery(store, { after: deep, limit: 120 }),
         actualFilteredDeepPage: capturePageQuery(store, { after: deep, provider: groups[0].provider, limit: 120 })
       };
+      if (latest.research) {
+        const nextMapping = store.readSnapshotMappings('latest', { limit: 1 }).next;
+        paginationPlans.actualMappingSeek = capturePageQuery(store, { after: nextMapping, limit: 120 }, 'mapping');
+        const nextProviderMapping = store.readSnapshotMappings('latest', { limit: 1, provider: groups[0].provider }).next;
+        paginationPlans.actualFilteredMappingSeek = capturePageQuery(store,
+          { after: nextProviderMapping, limit: 120, provider: groups[0].provider }, 'mapping');
+      }
+      const pageReader = latest.research ? store.readSnapshotAppearances : store.readSnapshot;
       artifactCounts = {
-        first: artifactWork(() => store.readSnapshot('latest', { limit: 120 })).counts,
-        middle: artifactWork(() => store.readSnapshot('latest', { after: latest.representativePages?.middle.after ?? null, limit: 120 })).counts,
-        deep: artifactWork(() => store.readSnapshot('latest', { after: deep, limit: 120 })).counts,
-        mappings: artifactWork(() => store.readSnapshot('latest', { after: '~', limit: 1 })).counts
+        first: artifactWork(() => pageReader('latest', { limit: 120 })).counts,
+        middle: artifactWork(() => pageReader('latest', { after: latest.representativePages?.middle.after ?? null, limit: 120 })).counts,
+        deep: artifactWork(() => pageReader('latest', { after: deep, limit: 120 })).counts,
+        mappings: artifactWork(() => latest.research ? store.readSnapshotMappings('latest', { limit: 120 }) :
+          store.readSnapshot('latest', { after: '~', limit: 1 })).counts
       };
     }
     const asOf = readView(store, 'as-of', checkpoint, fullViews ? Infinity : 1);
@@ -326,7 +421,7 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
       const copy = openSyntheticHistoricalStore(restored);
       try {
         assert.equal(copy.verifyIntegrity().artifacts, counts.artifacts);
-        const view = readView(copy, 'latest', checkpoint);
+        const view = comparison ? readComparison(copy, 'latest', checkpoint) : readView(copy, 'latest', checkpoint);
         assert.equal(view.fullDigest, latest.fullDigest);
         const restoredInspection = plansAndCounts(restored);
         assert.deepEqual(restoredInspection.counts, counts);
@@ -339,7 +434,7 @@ export function runStage(root, target, seed, checkpoint, { diagnostics = false, 
             frozenDigests[id] = restored.fullDigest;
           }
         }
-        return { rows: view.rows, asOfRows: restoredInspection.snapshotRows['as-of'], digest: view.fullDigest, frozenDigests };
+        return { rows: view.rows, asOfRows: restoredInspection.snapshotRows['as-of'], digest: view.fullDigest, appearanceDigest: view.appearanceDigest, mappingDigest: view.mappingDigest, frozenDigests };
       } finally { copy.close(); }
     });
     checkpoint('stage-finished', 0, lifecycle ? { restoreMs: restore.ms, ...restore.result } : undefined);
