@@ -55,7 +55,7 @@ PRA | -0.045 [-0.056, -0.033] | -0.055 [-0.069, -0.042] | -0.088 [-0.105, -0.071
    Threes now improve too (before, every correction made them worse).
 
 ## Not changed
-- The live app and  still use the old weights. The new model exists only in these studies.
+- The live app and `player-projection.mjs` still use the old weights. The new model exists only in these studies.
 - Wiring it into the app is a separate step, together with the two-button workflow (M5), and needs the owner's OK.
 
 ## Next
