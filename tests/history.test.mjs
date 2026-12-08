@@ -90,7 +90,7 @@ test('imports once, re-imports as unchanged and keeps corrections with the previ
     const runs = store.db.prepare('SELECT raw_sha256, rows_received FROM import_run ORDER BY id').all();
     assert.equal(runs[0].raw_sha256, sha256(bytes(original)));
     assert.equal(runs[2].raw_sha256, sha256(bytes(corrected)));
-    assert.deepEqual(store.summary().map(row => [row.season, row.games, row.players, row.playerGames]), [[2099, 3, 2, 6]]);
+    assert.deepEqual(store.summary().map(row => [row.season, row.games, row.players, row.playerGames]), [['2099-00', 3, 2, 6]]);
     assert.deepEqual(store.incompleteGames(), []);
     store.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -180,4 +180,58 @@ test('the command fetches one season, keeps the raw file and re-imports it witho
 
 test('the command rejects malformed season labels before any request', async () => {
   await assert.rejects(run(['--season', '2024', '--db', ':memory:'], { fetchImpl: async () => assert.fail() }), /2024-25/);
+});
+
+test('neutral-site games (both teams listed as away) are stored as neutral with no home team', () => {
+  const dir = tempDir();
+  try {
+    const lines = [
+      line({ game: '0029900001', date: '2099-11-01', team: 'AAA', opponent: 'BBB', home: false, player: AAA_PLAYER }),
+      line({ game: '0029900001', date: '2099-11-01', team: 'BBB', opponent: 'AAA', home: false, player: 1990200001 }),
+      line({ game: '0029900002', date: '2099-11-03', team: 'AAA', opponent: 'BBB', home: true, player: AAA_PLAYER }),
+      line({ game: '0029900002', date: '2099-11-03', team: 'BBB', opponent: 'AAA', home: false, player: 1990200001 })
+    ];
+    const parsed = parseLeagueGameLog(payload(lines));
+    assert.deepEqual(parsed.rows.map(row => row.venue), ['neutral', 'neutral', 'home', 'away']);
+    const store = openBoxScoreStore(join(dir, 'h.sqlite'));
+    const data = payload(lines);
+    const result = store.importGameLog({ parsed, raw: bytes(data), source: 'test', fetchedAt: '2100-01-01T00:00:00Z' });
+    assert.equal(result.inserted, 4);
+    const games = store.db.prepare('SELECT game_id, home_team_id, away_team_id FROM game ORDER BY game_id').all();
+    assert.deepEqual(games.map(game => [game.home_team_id, game.away_team_id]),
+      [[null, null], [TEAMS.AAA.id, TEAMS.BBB.id]]);
+    const history = playerHistory(store, AAA_PLAYER);
+    assert.deepEqual(history.appearances.map(row => row.venue), ['neutral', 'home']);
+    store.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a version 1 store is upgraded in place and keeps its rows', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const dir = tempDir();
+  const path = join(dir, 'h.sqlite');
+  try {
+    const store = openBoxScoreStore(path);
+    const data = payload(season({ games: 2 }));
+    store.importGameLog({ parsed: parseLeagueGameLog(data), raw: bytes(data), source: 'test', fetchedAt: '2100-01-01T00:00:00Z' });
+    store.close();
+    // Recreate the version 1 table (no 'neutral' allowed) with the same rows.
+    const db = new DatabaseSync(path);
+    const createV2 = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'player_game'").get().sql;
+    db.exec(`PRAGMA foreign_keys = OFF; ALTER TABLE player_game RENAME TO old;
+      ${createV2.replace("'home','away','neutral'", "'home','away'")};
+      INSERT INTO player_game SELECT * FROM old; DROP TABLE old; PRAGMA user_version = 1;`);
+    db.close();
+
+    const upgraded = openBoxScoreStore(path);
+    assert.equal(upgraded.db.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(upgraded.db.prepare('SELECT COUNT(*) AS n FROM player_game').get().n, 4);
+    const neutral = payload([
+      line({ game: '0029900009', date: '2099-12-01', team: 'AAA', opponent: 'BBB', home: false, player: AAA_PLAYER }),
+      line({ game: '0029900009', date: '2099-12-01', team: 'BBB', opponent: 'AAA', home: false, player: 1990200001 })
+    ]);
+    assert.equal(upgraded.importGameLog({ parsed: parseLeagueGameLog(neutral), raw: bytes(neutral), source: 'test',
+      fetchedAt: '2100-01-02T00:00:00Z' }).inserted, 2);
+    upgraded.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
