@@ -5,6 +5,9 @@ on:
     paths:
       - "*.mjs"
       - "history/**"
+      - "odds/**"
+      - "functions/betano-*.js*"
+      - "functions/espn-injuries.js"
       - "tests/**"
       - ".github/workflows/research-checks.yml"
   push:
@@ -12,6 +15,9 @@ on:
     paths:
       - "*.mjs"
       - "history/**"
+      - "odds/**"
+      - "functions/betano-*.js*"
+      - "functions/espn-injuries.js"
       - "tests/**"
       - ".github/workflows/research-checks.yml"
 
