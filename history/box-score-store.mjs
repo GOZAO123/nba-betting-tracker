@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const STAT_COLUMNS = ['minutes', 'fgm', 'fga', 'fg3m', 'fg3a', 'ftm', 'fta', 'oreb', 'dreb',
   'reb', 'ast', 'stl', 'blk', 'tov', 'pf', 'pts', 'plus_minus'];
 const ROW_TO_COLUMN = { plusMinus: 'plus_minus' };
@@ -41,7 +41,7 @@ const SCHEMA = `
     season_start_year INTEGER NOT NULL,
     season_type TEXT NOT NULL,
     game_date TEXT NOT NULL,
-    home_team_id INTEGER REFERENCES team,
+    home_team_id INTEGER REFERENCES team,  -- both NULL for a neutral-site game
     away_team_id INTEGER REFERENCES team
   );
   CREATE TABLE IF NOT EXISTS player_game(
@@ -49,7 +49,7 @@ const SCHEMA = `
     player_id INTEGER NOT NULL REFERENCES player,
     team_id INTEGER NOT NULL REFERENCES team,
     opponent_team_id INTEGER NOT NULL REFERENCES team,
-    venue TEXT NOT NULL CHECK (venue IN ('home','away')),
+    venue TEXT NOT NULL CHECK (venue IN ('home','away','neutral')),
     ${STAT_COLUMNS.map(name => `${name} ${name === 'minutes' || name === 'plus_minus' ? 'REAL' : 'INTEGER'}`).join(',\n    ')},
     import_run_id INTEGER NOT NULL REFERENCES import_run,
     PRIMARY KEY(game_id, player_id)
@@ -75,11 +75,34 @@ export function openBoxScoreStore(path) {
   const version = db.prepare('PRAGMA user_version').get().user_version;
   if (version === 0) {
     db.exec(SCHEMA + `PRAGMA user_version = ${SCHEMA_VERSION};`);
+  } else if (version === 1) {
+    migrateFromVersion1(db);
   } else if (version !== SCHEMA_VERSION) {
     db.close();
     throw new Error(`Unsupported store schema version ${version}.`);
   }
   return new BoxScoreStore(db);
+}
+
+// Version 2 allows venue 'neutral'. SQLite can't change a CHECK constraint in place,
+// so the player_game table is rebuilt with its rows copied unchanged.
+function migrateFromVersion1(db) {
+  db.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE');
+  try {
+    const before = db.prepare('SELECT COUNT(*) AS n FROM player_game').get().n;
+    db.exec(`ALTER TABLE player_game RENAME TO player_game_v1;
+      DROP INDEX IF EXISTS player_game_player;`);
+    db.exec(SCHEMA);
+    db.exec(`INSERT INTO player_game SELECT * FROM player_game_v1; DROP TABLE player_game_v1;`);
+    const after = db.prepare('SELECT COUNT(*) AS n FROM player_game').get().n;
+    if (after !== before) throw new Error('Migration changed the number of box scores.');
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}; COMMIT`);
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
 }
 
 class BoxScoreStore {
@@ -121,8 +144,6 @@ class BoxScoreStore {
       const findGame = db.prepare('SELECT * FROM game WHERE game_id = ?');
       const insertGame = db.prepare(`INSERT INTO game(game_id, season_start_year, season_type, game_date,
         home_team_id, away_team_id) VALUES (?, ?, ?, ?, ?, ?)`);
-      const setGameTeams = db.prepare(`UPDATE game SET home_team_id = COALESCE(home_team_id, ?),
-        away_team_id = COALESCE(away_team_id, ?) WHERE game_id = ?`);
       const findRow = db.prepare('SELECT * FROM player_game WHERE game_id = ? AND player_id = ?');
       const columns = ['game_id', 'player_id', 'team_id', 'opponent_team_id', 'venue', ...STAT_COLUMNS, 'import_run_id'];
       const insertRow = db.prepare(`INSERT INTO player_game(${columns.join(', ')})
@@ -136,15 +157,14 @@ class BoxScoreStore {
         upsertTeam.run(row.teamId, row.teamAbbreviation);
         upsertTeam.run(row.opponentTeamId, row.opponentAbbreviation);
         upsertPlayer.run(row.playerId, row.playerName);
-        const home = row.venue === 'home' ? row.teamId : row.opponentTeamId;
-        const away = row.venue === 'home' ? row.opponentTeamId : row.teamId;
+        const neutral = row.venue === 'neutral';
+        const home = neutral ? null : row.venue === 'home' ? row.teamId : row.opponentTeamId;
+        const away = neutral ? null : row.venue === 'home' ? row.opponentTeamId : row.teamId;
         const game = findGame.get(row.gameId);
         if (!game) {
           insertGame.run(row.gameId, row.seasonStartYear, row.seasonType, row.gameDate, home, away);
         } else if (game.game_date !== row.gameDate || game.home_team_id !== home || game.away_team_id !== away) {
           throw new Error(`Game ${row.gameId} conflicts with stored date or teams.`);
-        } else {
-          setGameTeams.run(home, away, row.gameId);
         }
         const values = [row.teamId, row.opponentTeamId, row.venue,
           ...STAT_COLUMNS.map(name => row[Object.keys(ROW_TO_COLUMN).find(key => ROW_TO_COLUMN[key] === name) ?? name] ?? null)];
@@ -176,7 +196,7 @@ class BoxScoreStore {
 
   // A short data-quality summary per season and season type.
   summary() {
-    return this.db.prepare(`SELECT g.season_start_year AS season, g.season_type AS seasonType,
+    return this.db.prepare(`SELECT g.season_start_year || '-' || substr(g.season_start_year + 1, 3, 2) AS season, g.season_type AS seasonType,
         COUNT(DISTINCT g.game_id) AS games, COUNT(DISTINCT pg.player_id) AS players,
         COUNT(*) AS playerGames, SUM(pg.minutes IS NULL) AS missingMinutes,
         SUM(pg.minutes = 0) AS zeroMinutes, MIN(g.game_date) AS firstDate, MAX(g.game_date) AS lastDate

@@ -42,6 +42,12 @@ Re-importing the same data changes nothing. Columns are read by name, and a miss
 - `playerHistory(store, playerId)` returns the appearances and, for each game, the cutoff to forecast it.
 - Timing rule (retrospective only): a game on US date D counts as completed at D+1 09:00 UTC. The cutoff for a game on date D is D 16:00 UTC. So the previous night's game is used and same-day games aren't. Prospective forecasts keep their strict timestamps.
 
+Neutral-site games are stored with venue `neutral` and no home team. These are international games and NBA Cup knockout games, which NBA.com lists with both teams as away. 2025-26 had 5 of them.
+
+## First real import (8 Dec 2026)
+
+2025-26 regular season: 1,230 games, 582 players, 26,651 box scores, 0 rejected rows, 0 incomplete games, 5 neutral-site games, 83 zero-minute rows (treated as did-not-play). One request.
+
 ## Known limits
 
 - The game log lists only players who appeared. A DNP doesn't show up as a row. A 0-minute row is treated as did-not-play.

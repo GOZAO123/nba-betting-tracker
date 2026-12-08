@@ -126,6 +126,7 @@ export function parseLeagueGameLog(payload) {
   });
 
   resolveOpponents(rows, rejected);
+  markNeutralSites(rows);
   return {
     parameters: {
       season: typeof parameters.Season === 'string' ? parameters.Season : null,
@@ -135,6 +136,21 @@ export function parseLeagueGameLog(payload) {
     rows: rows.filter(row => row.opponentTeamId !== undefined),
     rejected
   };
+}
+
+// Neutral-site games (international games, NBA Cup knockout rounds) list both teams
+// as away ("DET @ DAL" and "DAL @ DET"). When both teams of a game report the same
+// venue, neither is the home team.
+function markNeutralSites(rows) {
+  const venues = new Map();
+  for (const row of rows) {
+    if (!venues.has(row.gameId)) venues.set(row.gameId, new Map());
+    venues.get(row.gameId).set(row.teamId, row.venue);
+  }
+  for (const row of rows) {
+    const teams = [...venues.get(row.gameId).values()];
+    if (teams.length === 2 && teams[0] === teams[1]) row.venue = 'neutral';
+  }
 }
 
 // The opponent's team ID comes from the other team's rows in the same game.
