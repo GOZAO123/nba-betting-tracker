@@ -11,6 +11,7 @@
 
 const zlib = require("node:zlib");
 const { BOOKMAKER, NBA_TOURNAMENT, readBetanoLines } = require("./betano-lines");
+const { fetchEspnInjuries } = require("./espn-injuries");
 
 const MORNING_HOUR = 11;
 const CLOSING_MINUTES_BEFORE = 40;
@@ -121,6 +122,13 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
     return { slateDay: day, ran: true, kind, error: reason };
   }
 
+  // The ESPN injury report as it stands now (free, no key). A failure here never blocks the
+  // Betano snapshot: it is recorded as missing.
+  const espn = await fetchEspnInjuries({ fetchImpl });
+  const injuries = espn.ok
+    ? espn.injuries.map(i => ({ n: i.name, t: i.team, s: i.status, e: i.espnAthleteId, d: i.date }))
+    : null;
+
   const payload = JSON.parse(fetched.text);
   const { lines, unknownMarketIds } = readBetanoLines(payload, catalogue);
   const fixtures = slateFixtures(lines, day);
@@ -133,14 +141,15 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
     catalogueFetchedAt: catalogue.fetchedAt ?? null, responseBytes: Buffer.byteLength(fetched.text, "utf8"),
     fixtures, lineCount: lines.length, openLineCount: lines.filter(line => line.active && line.marketActive && line.twoSided).length,
     unknownMarketIds: unknownMarketIds.slice(0, 200), unknownMarketCount: unknownMarketIds.length,
-    lines: lines.map(compactLine), rawStored
+    lines: lines.map(compactLine), rawStored,
+    injuries, injuriesError: espn.ok ? null : (espn.status ? `HTTP ${espn.status}` : espn.reason)
   });
   if (rawStored) batch.set(db.collection("betanoSnapshotsRaw").doc(id), { gzip: raw, takenAt });
   const update = { [`${kind}At`]: takenAt, [`${kind}Lines`]: lines.length, lastError: null };
   if (kind === "morning") update.firstTipoff = fixtures[0]?.startTime ?? null;
   batch.set(dayRef, update, { merge: true });
   await batch.commit();
-  return { slateDay: day, ran: true, kind, fixtures: fixtures.length, lines: lines.length, unknownMarkets: unknownMarketIds.length, rawStored };
+  return { slateDay: day, ran: true, kind, fixtures: fixtures.length, lines: lines.length, unknownMarkets: unknownMarketIds.length, rawStored, injuries: injuries ? injuries.length : null };
 }
 
 module.exports = {

@@ -7,7 +7,9 @@
 // For each open, two-sided line: the model's median forecast, P(over), the fair price, Betano's
 // prices and the expected value of each side (probability x decimal price - 1). Lines whose
 // better side has expected value of at least --min-value are highlighted. The model doesn't
-// know tonight's injuries yet, so it uses the model variant fitted without absence information.
+// When an ESPN injury report is given (--injuries, or the newest one with --latest), players
+// listed out are not scored and their teammates are forecast with the model variant that
+// knows who is missing. Without a report, the variant fitted without absences is used.
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -17,6 +19,10 @@ import { openBoxScoreStore } from '../history/box-score-store.mjs';
 import { seasonEndingYear } from '../history/nba-stats-gamelog.mjs';
 import { compactCatalogue, readBetanoLines, normaliseName } from './betano-lines.mjs';
 import { fitBestModel, forecastUpcoming, MODEL_VERSION } from './best-model.mjs';
+import espn from '../functions/espn-injuries.js';
+
+// Statuses that make the player's own minutes too uncertain to highlight.
+const UNCERTAIN = new Set(['doubtful', 'questionable', 'day-to-day']);
 
 // US calendar date of a tip-off: NBA games start between 16:00 and 04:00 UTC, so 12 hours
 // earlier always lands on the US date.
@@ -44,8 +50,16 @@ export function playerIndex(store) {
 // model beats the closing line, the board meets the market halfway.
 export const MODEL_WEIGHT = 0.5;
 
-export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight = MODEL_WEIGHT } = {}) {
+export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight = MODEL_WEIGHT, injuries = null } = {}) {
   const players = playerIndex(store);
+  // Injury report: NBA.com player id -> status. Names that don't match are listed, never guessed.
+  const injuryStatus = new Map();
+  const injuriesUnmatched = [];
+  for (const injury of injuries ?? []) {
+    const id = players.find(injury.name);
+    if (id) injuryStatus.set(id, injury.status); else injuriesUnmatched.push(injury.name);
+  }
+  const absentPlayerIds = injuries ? [...injuryStatus].filter(([, status]) => status === 'out').map(([id]) => id) : null;
   const open = lines.filter(line => line.active && line.marketActive && line.twoSided);
   const matched = new Map();
   for (const line of open) {
@@ -69,12 +83,17 @@ export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight =
   for (const line of open) {
     const m = matched.get(line.playerName);
     if (!m) { unmatched.add(line.playerName); continue; }
+    const status = injuryStatus.get(m.playerId) ?? null;
+    if (status === 'out') {
+      rows.push({ ...line, playerId: m.playerId, injuryStatus: status, forecast: null, note: 'listed out' });
+      continue;
+    }
     const teams = [...(fixtureTeams.get(line.fixtureId) ?? new Map()).entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
     const opponentId = teams.slice(0, 2).find(id => id !== m.teamId) ?? null;
     const gameDate = usGameDate(line.startTime);
     const key = `${m.playerId}|${line.fixtureId}`;
     if (!forecasts.has(key)) {
-      forecasts.set(key, forecastUpcoming(store, model, { playerId: m.playerId, teamId: m.teamId, opponentId, gameDate }));
+      forecasts.set(key, forecastUpcoming(store, model, { playerId: m.playerId, teamId: m.teamId, opponentId, gameDate, absentPlayerIds }));
     }
     const f = forecasts.get(key);
     const market = f.markets[line.market];
@@ -92,6 +111,7 @@ export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight =
       ...line, playerId: m.playerId, teamId: m.teamId, opponentId, gameDate,
       forecast: market.forecast, modelPOver, marketPOver, pOver, fairOver: 1 / pOver, fairUnder: 1 / (1 - pOver),
       evOver, evUnder, bestSide: best.side, bestValue: best.value,
+      injuryStatus: status, absentTeammates: f.absentTeammates, variant: f.variant,
       roleChange: f.roleChange, minutesRecent: f.minutesRecent, minutesPreceding: f.minutesPreceding,
       modelWeight, highlight: false, lastGame: f.lastGame, opponentGames: f.opponentGames
     });
@@ -101,7 +121,7 @@ export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight =
   // for a role change, and only from the expected-value threshold up.
   const taken = new Set();
   for (const row of rows) {
-    if (row.forecast === null || row.roleChange || row.bestValue < minValue) continue;
+    if (row.forecast === null || row.roleChange || UNCERTAIN.has(row.injuryStatus) || row.bestValue < minValue) continue;
     const key = `${row.playerId}|${row.fixtureId}|${row.market}`;
     if (taken.has(key)) continue;
     taken.add(key);
@@ -113,8 +133,14 @@ export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight =
     linesSeen: lines.length, openLines: open.length, players: matched.size,
     unmatchedPlayers: [...unmatched].sort(), highlighted: rows.filter(r => r.highlight).length,
     roleChangePlayers: [...new Set(rows.filter(r => r.roleChange).map(r => r.playerName))].sort(),
+    injuryReport: injuries ? { entries: injuries.length, matched: injuryStatus.size, out: absentPlayerIds.length,
+      unmatched: injuriesUnmatched.sort(), takenAt: injuries.takenAt ?? null } : null,
+    listedOut: [...new Set(rows.filter(r => r.injuryStatus === 'out').map(r => r.playerName))].sort(),
+    uncertainPlayers: [...new Set(rows.filter(r => UNCERTAIN.has(r.injuryStatus)).map(r => `${r.playerName} (${r.injuryStatus})`))].sort(),
     averageMargin: open.reduce((s, l) => s + l.margin, 0) / (open.length || 1),
-    assumptions: ['Tonight\'s injury report is not used yet: forecasts use the model variant fitted without absence information.',
+    assumptions: [injuries
+        ? `ESPN injury report used${injuries.takenAt ? ` (fetched ${injuries.takenAt})` : ''}: players listed out are not scored; teammates are forecast knowing who is out. Late changes after the report are not known.`
+        : 'No injury report given: forecasts use the model variant fitted without absence information.',
       `Probabilities are ${Math.round(100 * modelWeight)}% model and ${Math.round(100 * (1 - modelWeight))}% Betano's margin-free price, until tracked results show how far the model can be trusted.`,
       'Model probabilities are calibrated on past seasons to about 1 percentage point; expected value has the same uncertainty.'],
     rows
@@ -135,6 +161,9 @@ export function formatBoard(board, { limit = 40 } = {}) {
     '', ...board.assumptions.map(a => `- ${a}`),
     board.unmatchedPlayers.length ? `- Not matched to NBA.com data (skipped): ${board.unmatchedPlayers.join(', ')}` : '',
     board.roleChangePlayers.length ? `- Role change, model not trusted, never highlighted: ${board.roleChangePlayers.join(', ')}` : '',
+    board.listedOut?.length ? `- Listed out by ESPN (Betano may void these lines): ${board.listedOut.join(', ')}` : '',
+    board.uncertainPlayers?.length ? `- Uncertain status, never highlighted: ${board.uncertainPlayers.join(', ')}` : '',
+    board.injuryReport?.unmatched.length ? `- Injury report names not matched to NBA.com data (ignored): ${board.injuryReport.unmatched.join(', ')}` : '',
     '',
     'Tip-off | Player | Market | Line | Forecast | P(over) | Betano over / under | Fair over / under | Best side | Value',
     '--- | --- | --- | ---: | ---: | ---: | --- | --- | --- | ---:'
@@ -153,6 +182,7 @@ export function run(argv, { log = console.log } = {}) {
   const { values } = parseArgs({ args: argv, options: {
     odds: { type: 'string' }, catalogue: { type: 'string' },
     latest: { type: 'boolean', default: false },
+    injuries: { type: 'string' },
     'raw-dir': { type: 'string', default: 'data/raw/odds' },
     db: { type: 'string', default: 'data/history.sqlite' },
     'fit-season': { type: 'string', default: '2025-26' },
@@ -166,6 +196,9 @@ export function run(argv, { log = console.log } = {}) {
     const files = readdirSync(values['raw-dir']).sort();
     const pick = prefix => files.filter(name => name.startsWith(prefix)).at(-1);
     const odds = pick('odds-by-tournaments-132-betano.pt-');
+    const injuryDir = join(dirname(values['raw-dir']), 'injuries');
+    const injuryFile = existsSync(injuryDir) ? readdirSync(injuryDir).filter(n => n.startsWith('espn-injuries-')).sort().at(-1) : null;
+    if (injuryFile) values.injuries ??= join(injuryDir, injuryFile);
     const catalogue = pick('markets-catalogue-');
     if (!odds || !catalogue) throw new Error(`No odds snapshot or catalogue in ${values['raw-dir']}.`);
     values.odds ??= join(values['raw-dir'], odds);
@@ -188,7 +221,16 @@ export function run(argv, { log = console.log } = {}) {
     }
     const compact = compactCatalogue(JSON.parse(readFileSync(values.catalogue, 'utf8')));
     const { lines } = readBetanoLines(JSON.parse(readFileSync(values.odds, 'utf8')), compact);
-    const board = buildBoard(store, model, lines, { minValue: Number(values['min-value']), modelWeight: Number(values['model-weight']) });
+    let injuries = null;
+    if (values.injuries) {
+      injuries = espn.parseEspnInjuries(JSON.parse(readFileSync(values.injuries, 'utf8')));
+      // File names carry the fetch time: espn-injuries-2026-12-08T20-30-00Z.json
+      const stamp = values.injuries.match(/espn-injuries-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z/);
+      injuries.takenAt = stamp ? `${stamp[1]}T${stamp[2]}:${stamp[3]}:${stamp[4]}Z` : null;
+      const ageHours = injuries.takenAt ? (Date.now() - Date.parse(injuries.takenAt)) / 3600000 : null;
+      if (ageHours !== null && ageHours > 12) log(`Warning: the injury report is ${ageHours.toFixed(0)} hours old.`);
+    }
+    const board = buildBoard(store, model, lines, { minValue: Number(values['min-value']), modelWeight: Number(values['model-weight']), injuries });
     mkdirSync(values.out, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const file = join(values.out, `board-${stamp}`);

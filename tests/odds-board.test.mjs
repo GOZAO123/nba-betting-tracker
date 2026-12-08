@@ -97,8 +97,18 @@ test('the board fits the model once, forecasts matched players and highlights at
     s2: {
       const s2 = openBoxScoreStore(join(dir, 'h.sqlite'));
       const marketOnly = buildBoard(s2, model, lines.map(l => ({ ...l, startTime: '2100-01-06T00:30:00.000Z' })), { modelWeight: 0 });
-      s2.close();
       assert.equal(marketOnly.highlighted, 0);       // Betano's own price never shows value after its margin
+      const shifted = lines.map(l => ({ ...l, startTime: '2100-01-06T00:30:00.000Z' }));
+      const out = buildBoard(s2, model, shifted, { injuries: [{ name: 'Alpha Tester', status: 'out' }, { name: 'Nobody Known', status: 'out' }] });
+      assert.equal(out.rows[0].note, 'listed out');
+      assert.equal(out.rows[0].forecast, null);
+      assert.deepEqual(out.listedOut, ['Alpha Tester']);
+      assert.deepEqual(out.injuryReport.unmatched, ['Nobody Known']);
+      const gtd = buildBoard(s2, model, shifted, { minValue: -1, injuries: [{ name: 'Alpha Tester', status: 'day-to-day' }] });
+      assert.equal(gtd.rows[0].variant, 'withAbsences');
+      assert.equal(gtd.highlighted, 0);            // uncertain status: never highlighted
+      assert.deepEqual(gtd.uncertainPlayers, ['Alpha Tester (day-to-day)']);
+      s2.close();
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
