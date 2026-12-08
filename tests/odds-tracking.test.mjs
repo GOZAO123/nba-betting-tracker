@@ -32,6 +32,7 @@ test('closing line value, wins, losses, voids and pending games', () => {
   const fairUnder = 1 - (1 / 2.1) / (1 / 2.1 + 1 / 1.7);
   assert.ok(Math.abs(s.clv - (2.0 * fairUnder - 1)) < 1e-12);
   assert.ok(s.clv > 0);                       // the under shortened: we beat the close
+  assert.ok(Math.abs(s.priceMove - (2.0 / 1.7 - 1)) < 1e-12);
   assert.deepEqual([s.result, s.actual, s.profit], ['win', 18, 1]);
   assert.equal(settleLine(store, { ...base, side: 'over' }, closing).result, 'loss');
   assert.equal(settleLine(store, { ...base, market: 'PRA' }, null).actual, 26);
@@ -55,4 +56,5 @@ test('summary groups, win rate vs expectation, and an honest report', () => {
   assert.ok(Math.abs(s.all.expectedWinRate - (0.6 + 0.4) / 2) < 1e-12);
   assert.equal(s.all.pending, 1);
   assert.match(formatReport({ days: ['2026-12-09'], summary: s }), /nothing here is proof/);
+  assert.equal(s.all.beatClose, 0);
 });
