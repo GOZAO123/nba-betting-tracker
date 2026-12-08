@@ -50,10 +50,10 @@ export function leastSquares(X, y, ridge = 1e-6) {
   return A.map((row, i) => row[k] / row[i]);
 }
 
-const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+export const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
 const BIAS_TERMS = [0, 5]; // intercept and forecast
 
-function samples(rows, context, market, season) {
+export function samples(rows, context, market, season) {
   const out = [];
   for (const row of rows) {
     if (row.target.season !== season) continue;
@@ -69,11 +69,11 @@ function samples(rows, context, market, season) {
   return out;
 }
 
-function mae(list, value) {
+export function mae(list, value) {
   return list.reduce((sum, item) => sum + Math.abs(value(item) - item.actual), 0) / list.length;
 }
 
-function compare(list, market, model, base) {
+export function compare(list, market, model, base) {
   return pairedWithUncertainty(list.map(item => ({
     target: item.row.target,
     actuals: { [market]: { status: 'eligible', value: item.actual } },
