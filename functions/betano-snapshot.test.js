@@ -71,7 +71,12 @@ const ODDS = [{
     555: { outcomes: {} } } } }
 }];
 
-function harness({ status = 200, key = "SYNTHETIC-KEY", budget = 6 } = {}) {
+const ESPN = { injuries: [{ id: "1", injuries: [{ status: "Out", date: "2026-12-08T09:00Z",
+  details: { fantasyStatus: { abbreviation: "OUT" } },
+  athlete: { displayName: "Gamma Tester", links: [{ href: "https://www.espn.com/nba/player/_/id/123/gamma-tester" }],
+    team: { abbreviation: "GS" } } }] }] };
+
+function harness({ status = 200, key = "SYNTHETIC-KEY", budget = 6, espnFails = false } = {}) {
   const calls = [];
   let reserved = 0;
   return {
@@ -82,6 +87,10 @@ function harness({ status = 200, key = "SYNTHETIC-KEY", budget = 6 } = {}) {
     getApiKey: () => key,
     reserve: async n => { if (reserved + n > budget) throw new Error("budget"); reserved += n; },
     fetchImpl: async url => {
+      if (String(url).includes("espn.com")) {
+        if (espnFails) return { ok: false, status: 503 };
+        return { ok: true, status: 200, json: async () => ESPN };
+      }
       calls.push(url);
       return { ok: status === 200, status, text: async () => JSON.stringify(ODDS) };
     }
@@ -91,7 +100,7 @@ function harness({ status = 200, key = "SYNTHETIC-KEY", budget = 6 } = {}) {
 test("a morning tick sends exactly one request with the right parameters and stores lines and raw data", async () => {
   const h = harness();
   const result = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:00:00Z") });
-  assert.deepEqual(result, { slateDay: "2026-12-08", ran: true, kind: "morning", fixtures: 1, lines: 1, unknownMarkets: 1, rawStored: true });
+  assert.deepEqual(result, { slateDay: "2026-12-08", ran: true, kind: "morning", fixtures: 1, lines: 1, unknownMarkets: 1, rawStored: true, injuries: 1 });
   assert.equal(h.calls.length, 1);
   const url = h.calls[0];
   assert.equal(url.origin + url.pathname, "https://api.oddspapi.io/v4/odds-by-tournaments");
@@ -100,6 +109,8 @@ test("a morning tick sends exactly one request with the right parameters and sto
   const snap = h.db.docs.get("betanoSnapshots/2026-12-08-morning");
   assert.deepEqual(snap.lines, [{ f: "fx1", p: "777", n: "Alpha Tester", m: "PTS", l: 24.5, o: 1.8, u: 1.95, a: true, c: "2026-12-08T10:00:00Z" }]);
   assert.equal(snap.openLineCount, 1);
+  assert.deepEqual(snap.injuries, [{ n: "Gamma Tester", t: "GSW", s: "out", e: "123", d: "2026-12-08T09:00Z" }]);
+  assert.equal(snap.injuriesError, null);
   assert.deepEqual(JSON.parse(zlib.gunzipSync(h.db.docs.get("betanoSnapshotsRaw/2026-12-08-morning").gzip)), ODDS);
   const day = h.db.docs.get("betanoSnapshotDays/2026-12-08");
   assert.equal(day.firstTipoff, "2026-12-09T00:00:00.000Z");
@@ -137,4 +148,25 @@ test("no request is sent without a key or when the shared daily budget is used u
 test("errors never contain the request URL or key", async () => {
   const result = await fetchBetanoOdds({ apiKey: "SYNTHETIC-KEY", fetchImpl: async () => { throw new Error("boom https://x?apiKey=SYNTHETIC-KEY"); } });
   assert.deepEqual(result, { ok: false, status: null, reason: "network" });
+});
+
+test("an ESPN failure is recorded but never blocks the Betano snapshot", async () => {
+  const h = harness({ espnFails: true });
+  const result = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:00:00Z") });
+  assert.equal(result.lines, 1);
+  assert.equal(result.injuries, null);
+  assert.equal(h.db.docs.get("betanoSnapshots/2026-12-08-morning").injuriesError, "HTTP 503");
+});
+
+test("injury statuses and team abbreviations are normalised", () => {
+  const { parseEspnInjuries, normaliseStatus } = require("./espn-injuries");
+  assert.equal(normaliseStatus({ status: "Out" }), "out");
+  assert.equal(normaliseStatus({ status: "Day-To-Day", details: { fantasyStatus: { abbreviation: "GTD" } } }), "day-to-day");
+  assert.equal(normaliseStatus({ status: "Questionable" }), "questionable");
+  assert.equal(normaliseStatus({ status: "Doubtful" }), "doubtful");
+  assert.equal(normaliseStatus({ status: "Active", details: { fantasyStatus: { abbreviation: "OFS" } } }), "out");
+  assert.equal(normaliseStatus({}), "unknown");
+  const rows = parseEspnInjuries(ESPN);
+  assert.equal(rows[0].team, "GSW");
+  assert.throws(() => parseEspnInjuries({}), /Unexpected/);
 });

@@ -22,6 +22,7 @@ Owner-approved on 8 December 2026: two automatic OddsPapi snapshots of all Betan
 Firestore, server-only (browser rules deny everything outside the checklist and the ledger):
 
 - `betanoSnapshots/{slateDay}-{kind}`: fixtures, decoded lines (player, market, line, over/under prices, open flag), counts, and market IDs the catalogue doesn't know.
+- Each snapshot also keeps the ESPN injury report as it was at that moment (`injuries`: name, team, status), so later evaluation only uses what was known before tip-off. An ESPN failure is recorded and never blocks the snapshot.
 - `betanoSnapshotsRaw/{slateDay}-{kind}`: the full OddsPapi response, gzipped, when it fits in one document (about 50 KB for a 2-game night).
 - `betanoSnapshotDays/{slateDay}`: when each snapshot was taken, attempts, first tip-off and the last error (HTTP status only).
 
