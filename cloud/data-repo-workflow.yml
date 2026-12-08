@@ -1,0 +1,42 @@
+# Copy of .github/workflows/daily.yml in the PRIVATE repo GOZAO123/nba-betting-data (NBA-26).
+# Kept here for review; the private repo runs it.
+name: Daily NBA run
+
+on:
+  schedule:
+    - cron: "20 11 * * *"           # after the 11:00 Lisbon Betano snapshot (UTC; Lisbon is UTC in winter, UTC+1 in summer)
+    - cron: "50 17-23 * * *"        # evenings: picks up the closing snapshot when it appears
+    - cron: "50 0-3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: daily-run
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: GOZAO123/nba-betting-tracker
+          ref: main
+          path: code
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Daily run (ESPN results, Betano snapshots, tracking, board)
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node --no-warnings code/cloud/daily-run.mjs --data . --work /tmp/nba-run
+      - name: Save new data and frozen decisions
+        run: |
+          git config user.name "nba-daily-run"
+          git config user.email "nba-daily-run@users.noreply.github.com"
+          git add raw tracking state.json 2>/dev/null || true
+          if git diff --cached --quiet; then echo "Nothing new."; else git commit -q -m "Daily run $(date -u +%FT%TZ)" && git push -q; fi

@@ -22,6 +22,14 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // Daily research boards and results tracking (NBA-26), written only by the
+    // daily run's service account. The owner may read them; nobody may write
+    // from a browser.
+    match /users/{userId}/researchBoards/{docId} {
+      allow read: if isOwner(userId);
+      allow create, update, delete: if false;
+    }
+
     // Everything else is denied by default.
     // Do NOT re-add a permissive recursive /users/{userId}/{document=**}
     // write rule: Firestore ORs overlapping allow permissions.

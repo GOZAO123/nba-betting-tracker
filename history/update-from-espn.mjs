@@ -51,7 +51,7 @@ export function compareWithStore(store, gameDate, rows) {
   return result;
 }
 
-export async function updateFromEspn({ store, dates, compare = false, fetchImpl = fetch, rawDir = null, log = console.log }) {
+export async function updateFromEspn({ store, dates, compare = false, fetchImpl = fetch, rawDir = null, saveRaw = null, log = console.log }) {
   const summary = { games: 0, imported: 0, skipped: 0, rows: 0, rejected: 0, newPlayers: [], comparisons: [] };
   for (const date of dates) {
     const { json: board } = await getJson(fetchImpl, `${BASE}/scoreboard?dates=${date.replace(/-/g, '')}`);
@@ -70,8 +70,8 @@ export async function updateFromEspn({ store, dates, compare = false, fetchImpl 
         summary.comparisons.push({ eventId: parsedGame.eventId, ...compareWithStore(store, parsedGame.gameDate, parsed.rows) });
         continue;
       }
-      let rawPath = null;
-      if (rawDir) {
+      let rawPath = saveRaw ? saveRaw(parsedGame, text) : null;
+      if (!saveRaw && rawDir) {
         mkdirSync(rawDir, { recursive: true });
         rawPath = join(rawDir, `espn-summary-${parsedGame.eventId}.json`);
         writeFileSync(rawPath, text);

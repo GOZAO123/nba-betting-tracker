@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// The automatic daily run (NBA-26), for GitHub Actions in the private data repo.
+//
+//   node code/cloud/daily-run.mjs --data . --work /tmp/nba-run
+//
+// The private repo keeps only compressed inputs and frozen decisions:
+//   raw/nba/leaguegamelog-*.json.gz       NBA.com seasons, seeded once from the PC
+//   raw/espn/<US date>/espn-summary-<id>.json.gz   ESPN box scores added by this run
+//   tracking/decisions-<slate day>.json   frozen boards (never rewritten), results.md
+//   state.json                            what the last run saw
+// Each run:
+//   1. rebuilds the box-score store from those files (a few seconds);
+//   2. adds finished games from ESPN (NBA.com doesn't answer cloud servers);
+//   3. copies the last 3 days of Betano snapshots and their injury reports from Firestore;
+//   4. updates results tracking;
+//   5. builds the board from the newest snapshot and writes it, with the tracking summary,
+//      to Firestore under the owner's account (read-only for the app).
+// Steps 4 and 5 are skipped when there is no new snapshot and no new game.
+// No OddsPapi request is made here. The service-account key comes from the
+// FIREBASE_SERVICE_ACCOUNT environment variable and is never written or printed.
+
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { openBoxScoreStore } from '../history/box-score-store.mjs';
+import { parseLeagueGameLog } from '../history/nba-stats-gamelog.mjs';
+import { parseEspnSummary, storeIdentity } from '../history/espn-boxscore.mjs';
+import { updateFromEspn, datesBetween } from '../history/update-from-espn.mjs';
+import { pullSnapshots } from '../odds/pull-snapshots.mjs';
+import { run as trackResults } from '../odds/track-results.mjs';
+import { buildBoard } from '../odds/daily-board.mjs';
+import { readBetanoLines } from '../odds/betano-lines.mjs';
+import { fitBestModel, MODEL_VERSION } from '../odds/best-model.mjs';
+import { seasonEndingYear } from '../history/nba-stats-gamelog.mjs';
+import catalogue from '../functions/betano-catalogue.json' with { type: 'json' };
+import { accessToken } from './google-auth.mjs';
+import { firestore } from './firestore-rest.mjs';
+
+const FIT_SEASON = '2025-26';
+const usDate = ms => new Date(ms - 12 * 3600000).toISOString().slice(0, 10);
+const walk = dir => existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+  e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]) : [];
+
+// 1. The store, from the repo's compressed inputs: NBA.com seasons first, then ESPN games.
+export function rebuildStore(dataDir, dbPath) {
+  rmSync(dbPath, { force: true });
+  const store = openBoxScoreStore(dbPath);
+  const nba = walk(join(dataDir, 'raw', 'nba')).filter(f => f.endsWith('.json.gz')).sort();
+  for (const file of nba) {
+    const raw = gunzipSync(readFileSync(file));
+    store.importGameLog({ parsed: parseLeagueGameLog(JSON.parse(raw.toString('utf8'))), raw, source: 'nba.com leaguegamelog', fetchedAt: '2026-12-08T00:00:00Z', rawPath: file });
+  }
+  const espn = walk(join(dataDir, 'raw', 'espn')).filter(f => f.endsWith('.json.gz')).sort();
+  for (const file of espn) {
+    const raw = gunzipSync(readFileSync(file));
+    const game = parseEspnSummary(JSON.parse(raw.toString('utf8')), storeIdentity(store));
+    if (game.skipped) continue;
+    store.importGameLog({ parsed: game.parsed, raw, source: 'espn summary', fetchedAt: '2026-12-08T00:00:00Z', rawPath: file });
+  }
+  if (!nba.length) throw new Error('No NBA.com seasons in raw/nba: seed the data repo first.');
+  return { store, nbaFiles: nba.length, espnFiles: espn.length };
+}
+
+function loadModel(store, modelsDir, fitSeason) {
+  const file = join(modelsDir, `${MODEL_VERSION}-${fitSeason}.json`);
+  if (existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
+  const model = fitBestModel(store, { fitSeason: seasonEndingYear(fitSeason) });
+  mkdirSync(modelsDir, { recursive: true });
+  writeFileSync(file, JSON.stringify(model));
+  return model;
+}
+
+// What the app needs from a board, small enough for one Firestore document.
+export function boardDocument(board, snapshot) {
+  return {
+    schemaVersion: 1, snapshotTakenAt: snapshot.takenAt, createdAt: board.createdAt, modelVersion: board.modelVersion,
+    modelWeight: board.modelWeight, minValue: board.minValue, openLines: board.openLines, players: board.players,
+    highlighted: board.highlighted, averageMargin: board.averageMargin, assumptions: board.assumptions,
+    roleChangePlayers: board.roleChangePlayers, listedOut: board.listedOut ?? [], uncertainPlayers: board.uncertainPlayers ?? [],
+    unmatchedPlayers: board.unmatchedPlayers,
+    rows: board.rows.map(r => ({
+      startTime: r.startTime, player: r.playerName, market: r.market, line: r.line, over: r.over, under: r.under,
+      forecast: r.forecast ?? null, pOver: r.pOver ?? null, modelPOver: r.modelPOver ?? null, side: r.bestSide ?? null,
+      value: r.bestValue ?? null, highlight: r.highlight === true, injuryStatus: r.injuryStatus ?? null,
+      roleChange: r.roleChange === true, note: r.note ?? null
+    }))
+  };
+}
+
+export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.now(), fetchImpl = fetch, log = console.log, fitSeason = FIT_SEASON }) {
+  const token = await accessToken(serviceAccount, { fetchImpl });
+  const db = firestore(token, { fetchImpl });
+  mkdirSync(workDir, { recursive: true });
+  const statePath = join(dataDir, 'state.json');
+  const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
+
+  // 1–2. Store, then new ESPN games (from the day before the newest stored game to today).
+  const dbPath = join(workDir, 'history.sqlite');
+  const { store, nbaFiles, espnFiles } = rebuildStore(dataDir, dbPath);
+  try {
+    log(`Store rebuilt from ${nbaFiles} NBA.com seasons and ${espnFiles} ESPN games.`);
+    const newest = store.db.prepare('SELECT MAX(game_date) d FROM game').get().d;
+    const from = new Date(Date.parse(newest + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
+    const dates = datesBetween(from, usDate(nowMs)).slice(-31);
+    const espn = await updateFromEspn({ store, dates, fetchImpl, log, saveRaw: (game, text) => {
+      const dir = join(dataDir, 'raw', 'espn', game.gameDate);
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `espn-summary-${game.eventId}.json.gz`);
+      writeFileSync(file, gzipSync(Buffer.from(text, 'utf8')));
+      return file;
+    } });
+    log(`ESPN: ${espn.imported} new games, ${espn.skipped} already stored.`);
+
+    // 3. Snapshots and their injury reports.
+    const oddsDir = join(workDir, 'raw', 'odds');
+    await pullSnapshots({ days: 3, rawDir: oddsDir, nowMs, fetchImpl, token: () => token, log });
+    const snapshots = (existsSync(oddsDir) ? readdirSync(oddsDir) : []).filter(n => n.startsWith('odds-by-tournaments-')).sort();
+    const latest = snapshots.at(-1) ?? null;
+    if (latest === state.lastSnapshot && espn.imported === 0) {
+      log('No new snapshot and no new game: nothing else to do.');
+      return { skipped: true };
+    }
+
+    // 4. Results tracking.
+    store.close();
+    const tracking = trackResults(['--db', dbPath, '--raw-dir', oddsDir, '--tracking', join(dataDir, 'tracking'), '--models', join(workDir, 'models'), '--fit-season', fitSeason]);
+    const reopened = openBoxScoreStore(dbPath);
+    try {
+      // 5. Board from the newest snapshot, with the injury report saved with it.
+      const uids = await db.listIds('users');
+      if (uids.length !== 1) throw new Error(`Expected exactly one app user, found ${uids.length}. Nothing written.`);
+      const owner = `users/${uids[0]}/researchBoards`;
+      if (latest) {
+        const stamp = latest.match(/(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/)[1];
+        const takenAt = stamp.replace(/T(\d{2})-(\d{2})-(\d{2})Z/, 'T$1:$2:$3Z');
+        const injuryFile = join(workDir, 'raw', 'injuries', `snapshot-injuries-${stamp}.json`);
+        const injuries = existsSync(injuryFile) ? JSON.parse(readFileSync(injuryFile, 'utf8')) : null;
+        const lines = readBetanoLines(JSON.parse(readFileSync(join(oddsDir, latest), 'utf8')), catalogue).lines;
+        const board = buildBoard(reopened, loadModel(reopened, join(workDir, 'models'), fitSeason), lines, { injuries });
+        const slateDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' })
+          .format(new Date(Date.parse(takenAt) - 6 * 3600000));
+        await db.set(`${owner}/${slateDay}`, boardDocument(board, { takenAt }));
+        log(`Board for ${slateDay} written: ${board.openLines} open lines, ${board.highlighted} highlighted.`);
+      }
+      await db.set(`${owner}/tracking`, { schemaVersion: 1, updatedAt: new Date(nowMs).toISOString(), days: tracking.days, summary: tracking.summary });
+    } finally {
+      reopened.close();
+    }
+    writeFileSync(statePath, JSON.stringify({ lastSnapshot: latest, lastRunAt: new Date(nowMs).toISOString() }, null, 2) + '\n');
+    return { skipped: false, latest };
+  } finally {
+    try { store.close(); } catch { /* already closed */ }
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const { values } = parseArgs({ options: { data: { type: 'string', default: '.' }, work: { type: 'string', default: '/tmp/nba-run' } } });
+  const key = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (!key) { console.error('FIREBASE_SERVICE_ACCOUNT is not set.'); process.exit(1); }
+  dailyRun({ dataDir: values.data, workDir: values.work, serviceAccount: JSON.parse(key) })
+    .catch(error => { console.error(error.message); process.exitCode = 1; });
+}
