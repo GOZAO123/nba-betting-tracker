@@ -1,0 +1,140 @@
+"use strict";
+// SYNTHETIC data only: no real OddsPapi request, key or Firestore is used.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const zlib = require("node:zlib");
+const { slateDay, dueSnapshot, slateFixtures, runSnapshotTick, fetchBetanoOdds } = require("./betano-snapshot");
+
+const at = iso => Date.parse(iso);
+
+test("slate days run 06:00 to 06:00 Lisbon, in winter and summer time", () => {
+  assert.equal(slateDay(at("2026-12-08T05:59:00Z")), "2026-12-07");
+  assert.equal(slateDay(at("2026-12-08T06:00:00Z")), "2026-12-08");
+  assert.equal(slateDay(at("2026-12-09T02:30:00Z")), "2026-12-08");
+  assert.equal(slateDay(at("2027-04-10T04:59:00Z")), "2027-04-09");   // 05:59 Lisbon (UTC+1)
+  assert.equal(slateDay(at("2027-04-10T05:00:00Z")), "2027-04-10");   // 06:00 Lisbon
+});
+
+test("morning from 11:00 Lisbon, closing 40 minutes before the first tip-off, at most 2 attempts each", () => {
+  assert.equal(dueSnapshot(null, at("2026-12-08T10:59:00Z")), null);
+  assert.equal(dueSnapshot(null, at("2026-12-08T11:00:00Z")), "morning");
+  assert.equal(dueSnapshot({ attempts: { morning: 2 } }, at("2026-12-08T15:00:00Z")), null);
+  const day = { morningAt: "2026-12-08T11:00:00Z", firstTipoff: "2026-12-09T00:00:00.000Z" };
+  assert.equal(dueSnapshot(day, at("2026-12-08T23:19:00Z")), null);
+  assert.equal(dueSnapshot(day, at("2026-12-08T23:20:00Z")), "closing");
+  assert.equal(dueSnapshot(day, at("2026-12-09T00:00:00Z")), null);   // started: too late
+  assert.equal(dueSnapshot({ ...day, attempts: { closing: 2 } }, at("2026-12-08T23:30:00Z")), null);
+  assert.equal(dueSnapshot({ ...day, closingAt: "2026-12-08T23:20:00Z" }, at("2026-12-08T23:35:00Z")), null);
+  assert.equal(dueSnapshot({ morningAt: "x", firstTipoff: null }, at("2026-12-08T23:35:00Z")), null);   // no games
+});
+
+test("slate fixtures exclude games of the next slate day", () => {
+  const lines = [
+    { fixtureId: "b", startTime: "2026-12-09T02:30:00.000Z", participants: [3, 4] },
+    { fixtureId: "a", startTime: "2026-12-09T00:00:00.000Z", participants: [1, 2] },
+    { fixtureId: "a", startTime: "2026-12-09T00:00:00.000Z", participants: [1, 2] },
+    { fixtureId: "c", startTime: "2026-12-10T00:00:00.000Z", participants: [5, 6] }
+  ];
+  assert.deepEqual(slateFixtures(lines, "2026-12-08").map(f => f.fixtureId), ["a", "b"]);
+});
+
+// A minimal in-memory Firestore with the calls the tick uses.
+function fakeDb() {
+  const docs = new Map();
+  const ref = (collection, id) => ({
+    path: `${collection}/${id}`,
+    async set(data, options) { write(this.path, data, options); }
+  });
+  const write = (path, data, options) => docs.set(path, options?.merge ? { ...(docs.get(path) ?? {}), ...data } : { ...data });
+  return {
+    docs,
+    collection: name => ({ doc: id => ref(name, id) }),
+    async runTransaction(fn) {
+      return fn({
+        get: async r => ({ exists: docs.has(r.path), data: () => docs.get(r.path) }),
+        set: (r, data, options) => write(r.path, data, options)
+      });
+    },
+    batch() {
+      const ops = [];
+      return { set: (r, data, options) => ops.push([r.path, data, options]), commit: async () => ops.forEach(op => write(...op)) };
+    }
+  };
+}
+
+const CATALOGUE = { fetchedAt: "2026-12-08T18:18:27Z", markets: {
+  "900100": { market: "PTS", line: 24.5, sides: { 900100: "over", 900101: "under" } } } };
+const player = price => ({ 777: { playerName: "Tester, Alpha", price, active: true, changedAt: "2026-12-08T10:00:00Z" } });
+const ODDS = [{
+  fixtureId: "fx1", statusId: 0, startTime: "2026-12-09T00:00:00.000Z", participant1Id: 1, participant2Id: 2,
+  bookmakerOdds: { "betano.pt": { markets: { 900100: { outcomes: { 900100: { players: player(1.8) }, 900101: { players: player(1.95) } } },
+    555: { outcomes: {} } } } }
+}];
+
+function harness({ status = 200, key = "SYNTHETIC-KEY", budget = 6 } = {}) {
+  const calls = [];
+  let reserved = 0;
+  return {
+    calls,
+    db: fakeDb(),
+    catalogue: CATALOGUE,
+    serverTimestamp: () => "SERVER_TIME",
+    getApiKey: () => key,
+    reserve: async n => { if (reserved + n > budget) throw new Error("budget"); reserved += n; },
+    fetchImpl: async url => {
+      calls.push(url);
+      return { ok: status === 200, status, text: async () => JSON.stringify(ODDS) };
+    }
+  };
+}
+
+test("a morning tick sends exactly one request with the right parameters and stores lines and raw data", async () => {
+  const h = harness();
+  const result = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:00:00Z") });
+  assert.deepEqual(result, { slateDay: "2026-12-08", ran: true, kind: "morning", fixtures: 1, lines: 1, unknownMarkets: 1, rawStored: true });
+  assert.equal(h.calls.length, 1);
+  const url = h.calls[0];
+  assert.equal(url.origin + url.pathname, "https://api.oddspapi.io/v4/odds-by-tournaments");
+  assert.equal(url.searchParams.get("tournamentIds"), "132");
+  assert.equal(url.searchParams.get("bookmaker"), "betano.pt");
+  const snap = h.db.docs.get("betanoSnapshots/2026-12-08-morning");
+  assert.deepEqual(snap.lines, [{ f: "fx1", p: "777", n: "Alpha Tester", m: "PTS", l: 24.5, o: 1.8, u: 1.95, a: true, c: "2026-12-08T10:00:00Z" }]);
+  assert.equal(snap.openLineCount, 1);
+  assert.deepEqual(JSON.parse(zlib.gunzipSync(h.db.docs.get("betanoSnapshotsRaw/2026-12-08-morning").gzip)), ODDS);
+  const day = h.db.docs.get("betanoSnapshotDays/2026-12-08");
+  assert.equal(day.firstTipoff, "2026-12-09T00:00:00.000Z");
+  assert.equal(day.morningAt, "2026-12-08T11:00:00.000Z");
+
+  // Later ticks do nothing until the closing window, then take the closing snapshot once.
+  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:15:00Z") })).ran, false);
+  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T23:15:00Z") })).ran, false);
+  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T23:30:00Z") })).kind, "closing");
+  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T23:45:00Z") })).ran, false);
+  assert.equal(h.calls.length, 2);
+  assert.ok(h.db.docs.has("betanoSnapshots/2026-12-08-closing"));
+});
+
+test("a failed request is retried once, then that snapshot is given up for the day", async () => {
+  const h = harness({ status: 401 });
+  const first = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:00:00Z") });
+  assert.equal(first.error, "HTTP 401");
+  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:15:00Z") })).error, "HTTP 401");
+  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:30:00Z") })).ran, false);
+  assert.equal(h.calls.length, 2);
+  assert.ok(!h.db.docs.has("betanoSnapshots/2026-12-08-morning"));
+  assert.equal(h.db.docs.get("betanoSnapshotDays/2026-12-08").lastError.reason, "HTTP 401");
+});
+
+test("no request is sent without a key or when the shared daily budget is used up", async () => {
+  const noKey = harness({ key: "" });
+  assert.equal((await runSnapshotTick({ ...noKey, nowMs: at("2026-12-08T11:00:00Z") })).error, "missing key");
+  assert.equal(noKey.calls.length, 0);
+  const spent = harness({ budget: 0 });
+  await assert.rejects(runSnapshotTick({ ...spent, nowMs: at("2026-12-08T11:00:00Z") }), /budget/);
+  assert.equal(spent.calls.length, 0);
+});
+
+test("errors never contain the request URL or key", async () => {
+  const result = await fetchBetanoOdds({ apiKey: "SYNTHETIC-KEY", fetchImpl: async () => { throw new Error("boom https://x?apiKey=SYNTHETIC-KEY"); } });
+  assert.deepEqual(result, { ok: false, status: null, reason: "network" });
+});
