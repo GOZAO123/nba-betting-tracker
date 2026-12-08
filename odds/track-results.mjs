@@ -88,9 +88,11 @@ export function settleLine(store, line, closingByKey) {
   const price = line.side === 'over' ? line.over : line.under;
   const closing = closingByKey?.get(line.key) ?? null;
   let clv = null;
+  let priceMove = null;
   if (closing && closing.over && closing.under) {
     const fair = line.side === 'over' ? noVigOver(closing) : 1 - noVigOver(closing);
-    clv = price * fair - 1;
+    clv = price * fair - 1;                                        // value at the margin-free closing odds
+    priceMove = price / (line.side === 'over' ? closing.over : closing.under) - 1;   // > 0: we got a better price than the close
   }
   const teamPlayed = store.db.prepare(`SELECT 1 FROM player_game pg JOIN game g USING(game_id)
     WHERE pg.team_id = ? AND g.game_date = ? LIMIT 1`).get(line.teamId, line.gameDate);
@@ -106,7 +108,7 @@ export function settleLine(store, line, closingByKey) {
       result = (line.side === 'over') === over ? 'win' : 'loss';
     }
   }
-  return { price, closingOver: closing?.over ?? null, closingUnder: closing?.under ?? null, clv, actual, result,
+  return { price, closingOver: closing?.over ?? null, closingUnder: closing?.under ?? null, clv, priceMove, actual, result,
     profit: result === 'win' ? price - 1 : result === 'loss' ? -1 : result === 'void' ? 0 : null };
 }
 
@@ -140,6 +142,9 @@ export function summarise(settled) {
       lines: list.length,
       withClosing: list.filter(l => l.clv !== null).length,
       clv: clusteredMean(list, l => l.clv),
+      priceMove: clusteredMean(list, l => l.priceMove ?? null),
+      beatClose: list.filter(l => l.priceMove > 0).length,
+      sameAsClose: list.filter(l => l.priceMove === 0).length,
       settled: decided.length, wins: decided.filter(l => l.result === 'win').length,
       voids: list.filter(l => l.result === 'void').length, pending: list.filter(l => l.result === 'pending').length,
       roi: clusteredMean(decided, l => l.profit),
@@ -160,13 +165,15 @@ export function formatReport({ days, summary }) {
     const s = summary[key];
     out.push(`## ${label}`, '',
       `- Lines: ${s.lines} (${s.withClosing} with a closing price)`,
-      `- Closing line value: ${interval(s.clv)}`,
+      `- Price vs Betano's closing price (same side): ${interval(s.priceMove)}; better ${s.beatClose}, same ${s.sameAsClose}, worse ${s.withClosing - s.beatClose - s.sameAsClose}`,
+      `- Value at the closing odds with Betano's margin removed: ${interval(s.clv)}`,
       `- Settled: ${s.settled} (${s.wins} won), void ${s.voids}, pending ${s.pending}`,
       `- Win rate: ${s.winRate === null ? '–' : (100 * s.winRate).toFixed(1) + '%'} vs ${s.expectedWinRate === null ? '–' : (100 * s.expectedWinRate).toFixed(1) + '%'} expected by the board`,
       `- Return per 1 € staked: ${interval(s.roi)}`, '');
   }
-  out.push('Closing line value is the first number to watch: it needs far fewer lines than return to show an edge. ' +
-    'With a few nights of data every interval is wide; nothing here is proof until the intervals clear zero.');
+  out.push('How to read this: "value at the closing odds" is the earliest honest test of an edge. It starts around -7% to -13% ' +
+    'because Betano\'s margin is in our price; it only turns positive when our side moves our way by more than the margin. ' +
+    'With a few nights of data every interval is wide; nothing here is proof until an interval clears zero.');
   return out.join('\n');
 }
 
