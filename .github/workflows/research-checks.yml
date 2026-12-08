@@ -1,0 +1,32 @@
+name: Research and history tests
+
+on:
+  pull_request:
+    paths:
+      - "*.mjs"
+      - "history/**"
+      - "tests/**"
+      - ".github/workflows/research-checks.yml"
+  push:
+    branches: [main]
+    paths:
+      - "*.mjs"
+      - "history/**"
+      - "tests/**"
+      - ".github/workflows/research-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  node22:
+    name: Node 22 research and history tests (offline, synthetic data only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Research and history tests
+        run: node --experimental-vm-modules --test tests/*.test.mjs
