@@ -1163,6 +1163,34 @@ exports.oddsPapiCollectOneQuote = onCall(
   })
 );
 
+// NBA-19 — two automatic Betano snapshots a day, owner-approved on 8 Dec 2026
+// (morning from 11:00 Lisbon, closing about 40 minutes before the first tip-off).
+// The tick runs every 15 minutes but only calls OddsPapi when a snapshot is due: at most
+// 2 attempts per snapshot, so at most 4 requests a day, always through the shared
+// 6-a-day guard above. Deploying it is a separate, owner-approved step.
+const { runSnapshotTick } = require("./betano-snapshot");
+const betanoCatalogue = require("./betano-catalogue.json");
+exports.betanoSnapshotTick = onSchedule(
+  {
+    schedule: "*/15 * * * *", timeZone: "Europe/Lisbon",
+    region: "europe-west1", secrets: [oddsPapiKey], maxInstances: 1, concurrency: 1,
+    timeoutSeconds: 120, memory: "256MiB", retryCount: 0
+  },
+  async () => {
+    try {
+      const result = await runSnapshotTick({
+        db: getFirestore(), nowMs: Date.now(), catalogue: betanoCatalogue,
+        reserve: reserveDiagnosticRequests, getApiKey: () => oddsPapiKey.value(),
+        fetchImpl: (...args) => fetch(...args), serverTimestamp: () => FieldValue.serverTimestamp()
+      });
+      // Counts only: no key, URL, player names or prices in the logs.
+      if (result.ran || result.error) console.info("Betano snapshot", result);
+    } catch (error) {
+      console.warn("Betano snapshot skipped", { reason: error instanceof HttpsError ? error.code : "error" });
+    }
+  }
+);
+
 // Update 35.2C — owner-clicked one-off reviewed official-NBA no-action exception.
 // The fixed official NBA sources were reviewed BEFORE deploying this source;
 // the callable does NOT claim to fetch or parse them live. It verifies ESPN
@@ -1193,3 +1221,4 @@ exports.ledgerReconcileReviewedInactive = onCall(
     }
   }
 );
+
