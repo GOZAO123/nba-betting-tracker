@@ -69,13 +69,23 @@ function protocolFor(seasons, targets) {
   };
 }
 
-// Keep what the metrics need; drop per-target training copies.
+// Keep what the metrics need; drop per-target training copies. `m3Inputs` keeps the
+// recent and preceding minutes and per-minute rates M3 blends, so its weights can be
+// re-tuned without re-running the whole pipeline (see tuning-study.mjs).
 const slim = row => ({
   target: row.target,
   actuals: row.actuals,
   forecasts: Object.fromEntries(MARKETS.map(market => [market, Object.fromEntries(MODELS.map(model => [
     model, { value: row.forecasts[market][model].value, reasons: row.forecasts[market][model].reasons }
-  ]))]))
+  ]))])),
+  m3Inputs: {
+    minutesRecent: row.challenger.minutes.recent.value,
+    minutesPreceding: row.challenger.minutes.preceding.value,
+    rates: Object.fromEntries(MARKETS.map(market => [market, {
+      recent: row.challenger.markets[market].recentProductionPerMinute.value,
+      preceding: row.challenger.markets[market].precedingProductionPerMinute.value
+    }]))
+  }
 });
 
 function stripPairs(summary) {
