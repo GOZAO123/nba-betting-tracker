@@ -224,7 +224,8 @@ export function run(argv, { log = console.log } = {}) {
     db: { type: 'string', default: 'data/history.sqlite' },
     fit: { type: 'string', default: '2023-24' },
     test: { type: 'string', default: '2024-25' },
-    out: { type: 'string', default: 'data/backtests' }
+    out: { type: 'string', default: 'data/backtests' },
+    'final-test': { type: 'boolean', default: false }
   } });
   const fitSeason = seasonEndingYear(values.fit);
   const testSeason = seasonEndingYear(values.test);
@@ -232,10 +233,13 @@ export function run(argv, { log = console.log } = {}) {
   const store = openBoxScoreStore(values.db);
   try {
     const latest = store.db.prepare(`SELECT MAX(season_start_year) + 1 AS s FROM game WHERE season_type = 'Regular Season'`).get().s;
-    if (testSeason >= latest) throw new Error('The newest stored season is the holdout and is not used here.');
+    if (testSeason > latest) throw new Error('The test season is not in the store.');
+    if (testSeason === latest && !values['final-test']) {
+      throw new Error('The newest stored season is the holdout. Use --final-test only for the one final check (docs/final-holdout-protocol.md).');
+    }
     const study = probabilityStudy(store, { fitSeason, testSeason });
     mkdirSync(values.out, { recursive: true });
-    const file = join(values.out, `probability-study-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    const file = join(values.out, `probability-study-${values['final-test'] ? 'FINAL-' : ''}${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
     writeFileSync(file, JSON.stringify(study, null, 2));
     const table = formatProbabilityStudy(study);
     writeFileSync(file.replace(/\.json$/, '.md'), table + '\n');
