@@ -41,6 +41,17 @@ Highlights are research candidates, not proven bets. Betano's margin on props is
 
 `odds/pull-snapshots.mjs` copies the last 3 days of snapshots from Firestore (read-only, through the Google Cloud SDK's own sign-in) into `data/raw/odds/`, with the same file names and content as a manual request. `8-todays-board.bat` runs it first, so the board uses the newest snapshot: the closing one once it exists, otherwise the morning one.
 
+## Results tracking (NBA-20)
+
+`odds/track-results.mjs` checks the board against Betano's closing line and the real results:
+
+- **Decisions are frozen once.** For each slate day, the board is built from the morning snapshot and the injury report saved with it, and written to `data/tracking/decisions-<day>.json`. That file is never rewritten, so later model changes can't improve past results.
+- **Closing line value (CLV)** of the board's side = morning price × Betano's margin-free closing probability − 1. Positive CLV over many lines is the earliest honest sign of an edge.
+- **Results** come from the NBA.com box scores: win, loss, void (player didn't play) or pending.
+- The report (`data/tracking/results.md`) shows highlighted lines, lines rated positive and all lines, with 95% intervals clustered by player and game (lines of one player in one game are correlated).
+
+`8-todays-board.bat` runs it every time, after downloading the season so far.
+
 ## Running it
 
 ```

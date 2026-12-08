@@ -13,12 +13,15 @@ test('slate days and file names', () => {
 });
 
 test('snapshots are copied once, read-only, with the same content as a manual request (SYNTHETIC)', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pull-'));
+  const root = mkdtempSync(join(tmpdir(), 'pull-'));
+  const dir = join(root, 'odds');
   try {
     const payload = JSON.stringify([{ fixtureId: 'x' }]);
     const requests = [];
     const fetchImpl = async (url, options) => {
       requests.push({ url, method: options?.method ?? 'GET', auth: options.headers.Authorization });
+      if (url.endsWith('/betanoSnapshots/2026-12-09-morning')) return { status: 200, ok: true, json: async () => ({ fields: { injuries: { arrayValue: { values: [
+        { mapValue: { fields: { n: { stringValue: 'Gamma Tester' }, t: { stringValue: 'GSW' }, s: { stringValue: 'out' } } } }] } } } }) };
       if (!url.endsWith('/betanoSnapshotsRaw/2026-12-09-morning')) return { status: 404, ok: false };
       return { status: 200, ok: true, json: async () => ({ fields: {
         takenAt: { stringValue: '2026-12-09T11:00:05.123Z' }, gzip: { bytesValue: gzipSync(payload).toString('base64') } } }) };
@@ -29,7 +32,9 @@ test('snapshots are copied once, read-only, with the same content as a manual re
     assert.deepEqual(readdirSync(dir), ['odds-by-tournaments-132-betano.pt-2026-12-09T11-00-05Z.json']);
     assert.equal(readFileSync(join(dir, readdirSync(dir)[0]), 'utf8'), payload);
     assert.ok(requests.every(r => r.method === 'GET' && r.auth === 'Bearer SYNTHETIC'));
+    assert.deepEqual(JSON.parse(readFileSync(join(root, 'injuries', 'snapshot-injuries-2026-12-09T11-00-05Z.json'), 'utf8')),
+      [{ name: 'Gamma Tester', team: 'GSW', status: 'out' }]);
     const second = await pullSnapshots(args);
     assert.deepEqual(second.skipped, ['2026-12-09-morning']);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
