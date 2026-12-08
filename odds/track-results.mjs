@@ -1,0 +1,233 @@
+#!/usr/bin/env node
+// Results tracking (NBA-20): does the board beat Betano's closing line, and how do its lines settle?
+//
+//   node odds/track-results.mjs [--db data/history.sqlite] [--raw-dir data/raw/odds]
+//        [--tracking data/tracking] [--models data/models] [--fit-season 2025-26]
+//
+// 1. Decisions (frozen once). For each slate day with a morning snapshot, the board is built
+//    from that snapshot and the injury report saved with it, and written to
+//    data/tracking/decisions-<slate day>.json. An existing decisions file is never rewritten,
+//    so later model changes can't improve past results.
+// 2. Closing line. The same game, player, market and line in that day's closing snapshot.
+//    Closing line value (CLV) of the board's side = morning price / Betano's margin-free
+//    closing price - 1. Positive CLV over many lines is the earliest honest sign of an edge.
+// 3. Result. From the NBA.com box scores: win, loss, or void when the player didn't play.
+//    Lines whose game isn't in the store yet stay pending.
+//
+// The report covers three groups: highlighted lines, every line the board rated positive, and
+// all lines (the board's side on each), with 95% intervals. Lines of one player and game are
+// correlated, so intervals are clustered by player and game.
+
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
+import { openBoxScoreStore } from '../history/box-score-store.mjs';
+import { seasonEndingYear } from '../history/nba-stats-gamelog.mjs';
+import { readBetanoLines } from './betano-lines.mjs';
+import { fitBestModel, MODEL_VERSION } from './best-model.mjs';
+import { buildBoard } from './daily-board.mjs';
+import catalogueFile from '../functions/betano-catalogue.json' with { type: 'json' };
+
+const MARKET_STAT = {
+  PTS: g => g.pts, REB: g => g.reb, AST: g => g.ast, '3PT': g => g.fg3m,
+  PR: g => g.pts + g.reb, PA: g => g.pts + g.ast, RA: g => g.reb + g.ast, PRA: g => g.pts + g.reb + g.ast
+};
+const lineKey = l => `${l.fixtureId}|${l.oddspapiPlayerId}|${l.market}|${l.line}`;
+const noVigOver = l => (1 / l.over) / (1 / l.over + 1 / l.under);
+
+// Slate day (06:00–06:00 Lisbon) of a UTC file stamp.
+function slateDayOf(iso) {
+  const ms = Date.parse(iso);
+  const fmt = t => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t));
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Lisbon', hour: '2-digit', hourCycle: 'h23' }).format(new Date(ms)));
+  return hour >= 6 ? fmt(ms) : fmt(ms - 7 * 3600000);
+}
+
+// Odds files by slate day: the first one taken from 10:00 Lisbon is the decision snapshot,
+// the last one is the closing snapshot (when it is a different file).
+export function snapshotsBySlate(files) {
+  const days = new Map();
+  for (const name of files) {
+    const m = name.match(/^odds-by-tournaments-132-betano\.pt-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z\.json$/);
+    if (!m) continue;
+    const takenAt = `${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`;
+    const day = slateDayOf(takenAt);
+    const list = days.get(day) ?? [];
+    list.push({ name, takenAt });
+    days.set(day, list);
+  }
+  const out = [];
+  for (const [day, list] of days) {
+    list.sort((a, b) => a.takenAt.localeCompare(b.takenAt));
+    const lisbonHour = t => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Lisbon', hour: '2-digit', hourCycle: 'h23' }).format(new Date(t)));
+    const decision = list.find(s => lisbonHour(s.takenAt) >= 10 || lisbonHour(s.takenAt) < 6) ?? null;
+    const closing = list.at(-1);
+    out.push({ day, decision, closing: closing && decision && closing.name !== decision.name ? closing : null });
+  }
+  return out.sort((a, b) => a.day.localeCompare(b.day));
+}
+
+// Freeze the board's view of every scored line.
+export function decisionRecord(board, snapshot) {
+  return {
+    schemaVersion: 1, slateDay: snapshot.day, snapshotTakenAt: snapshot.decision.takenAt, createdAt: board.createdAt,
+    modelVersion: board.modelVersion, fitSeason: board.fitSeason, modelWeight: board.modelWeight, minValue: board.minValue,
+    injuryReport: board.injuryReport ? { entries: board.injuryReport.entries, out: board.injuryReport.out } : null,
+    lines: board.rows.filter(r => r.forecast !== null && r.forecast !== undefined).map(r => ({
+      key: lineKey(r), fixtureId: r.fixtureId, startTime: r.startTime, gameDate: r.gameDate,
+      playerId: r.playerId, teamId: r.teamId, playerName: r.playerName, market: r.market, line: r.line,
+      over: r.over, under: r.under, forecast: r.forecast, modelPOver: r.modelPOver, pOver: r.pOver,
+      side: r.bestSide, value: r.bestValue, highlight: r.highlight, injuryStatus: r.injuryStatus ?? null, roleChange: r.roleChange
+    }))
+  };
+}
+
+// Closing price and result for one frozen line.
+export function settleLine(store, line, closingByKey) {
+  const price = line.side === 'over' ? line.over : line.under;
+  const closing = closingByKey?.get(line.key) ?? null;
+  let clv = null;
+  if (closing && closing.over && closing.under) {
+    const fair = line.side === 'over' ? noVigOver(closing) : 1 - noVigOver(closing);
+    clv = price * fair - 1;
+  }
+  const teamPlayed = store.db.prepare(`SELECT 1 FROM player_game pg JOIN game g USING(game_id)
+    WHERE pg.team_id = ? AND g.game_date = ? LIMIT 1`).get(line.teamId, line.gameDate);
+  let result = 'pending';
+  let actual = null;
+  if (teamPlayed) {
+    const row = store.db.prepare(`SELECT pg.* FROM player_game pg JOIN game g USING(game_id)
+      WHERE pg.player_id = ? AND g.game_date = ?`).get(line.playerId, line.gameDate);
+    if (!row || !(row.minutes > 0)) result = 'void';
+    else {
+      actual = MARKET_STAT[line.market](row);
+      const over = actual > line.line;
+      result = (line.side === 'over') === over ? 'win' : 'loss';
+    }
+  }
+  return { price, closingOver: closing?.over ?? null, closingUnder: closing?.under ?? null, clv, actual, result,
+    profit: result === 'win' ? price - 1 : result === 'loss' ? -1 : result === 'void' ? 0 : null };
+}
+
+// Mean with a 95% interval clustered by player and game.
+function clusteredMean(items, value) {
+  const usable = items.filter(i => value(i) !== null && Number.isFinite(value(i)));
+  const n = usable.length;
+  if (!n) return { n: 0, mean: null, low: null, high: null };
+  const mean = usable.reduce((s, i) => s + value(i), 0) / n;
+  const clusters = new Map();
+  for (const i of usable) {
+    const k = `${i.playerId}|${i.fixtureId}`;
+    clusters.set(k, (clusters.get(k) ?? 0) + (value(i) - mean));
+  }
+  const g = clusters.size;
+  const variance = g > 1 ? (g / (g - 1)) * [...clusters.values()].reduce((s, e) => s + e * e, 0) / (n * n) : null;
+  const se = variance === null ? null : Math.sqrt(variance);
+  return { n, clusters: g, mean, low: se === null ? null : mean - 1.96 * se, high: se === null ? null : mean + 1.96 * se };
+}
+
+export function summarise(settled) {
+  const groups = {
+    highlighted: settled.filter(l => l.highlight),
+    positiveValue: settled.filter(l => l.value > 0),
+    all: settled
+  };
+  const out = {};
+  for (const [name, list] of Object.entries(groups)) {
+    const decided = list.filter(l => l.result === 'win' || l.result === 'loss');
+    out[name] = {
+      lines: list.length,
+      withClosing: list.filter(l => l.clv !== null).length,
+      clv: clusteredMean(list, l => l.clv),
+      settled: decided.length, wins: decided.filter(l => l.result === 'win').length,
+      voids: list.filter(l => l.result === 'void').length, pending: list.filter(l => l.result === 'pending').length,
+      roi: clusteredMean(decided, l => l.profit),
+      // Calibration: the board's chance for its side vs how often that side won.
+      expectedWinRate: decided.length ? decided.reduce((s, l) => s + (l.side === 'over' ? l.pOver : 1 - l.pOver), 0) / decided.length : null,
+      winRate: decided.length ? decided.filter(l => l.result === 'win').length / decided.length : null
+    };
+  }
+  return out;
+}
+
+const pct = v => v === null ? '–' : (v >= 0 ? '+' : '') + (100 * v).toFixed(1) + '%';
+const interval = s => s.n ? `${pct(s.mean)} (95%: ${pct(s.low)} to ${pct(s.high)}; ${s.n} lines, ${s.clusters} player-games)` : '–';
+export function formatReport({ days, summary }) {
+  const out = ['# Board results tracking', '', `Slate days tracked: ${days.length ? days.join(', ') : 'none yet'}.`, ''];
+  const names = { highlighted: 'Highlighted lines', positiveValue: 'Lines the board rated positive', all: "All lines (the board's side)" };
+  for (const [key, label] of Object.entries(names)) {
+    const s = summary[key];
+    out.push(`## ${label}`, '',
+      `- Lines: ${s.lines} (${s.withClosing} with a closing price)`,
+      `- Closing line value: ${interval(s.clv)}`,
+      `- Settled: ${s.settled} (${s.wins} won), void ${s.voids}, pending ${s.pending}`,
+      `- Win rate: ${s.winRate === null ? '–' : (100 * s.winRate).toFixed(1) + '%'} vs ${s.expectedWinRate === null ? '–' : (100 * s.expectedWinRate).toFixed(1) + '%'} expected by the board`,
+      `- Return per 1 € staked: ${interval(s.roi)}`, '');
+  }
+  out.push('Closing line value is the first number to watch: it needs far fewer lines than return to show an edge. ' +
+    'With a few nights of data every interval is wide; nothing here is proof until the intervals clear zero.');
+  return out.join('\n');
+}
+
+function log(...args) { console.log(...args); }
+
+export function run(argv) {
+  const { values } = parseArgs({ args: argv, options: {
+    db: { type: 'string', default: 'data/history.sqlite' },
+    'raw-dir': { type: 'string', default: 'data/raw/odds' },
+    tracking: { type: 'string', default: 'data/tracking' },
+    models: { type: 'string', default: 'data/models' },
+    'fit-season': { type: 'string', default: '2025-26' }
+  } });
+  const rawDir = values['raw-dir'];
+  const injuryDir = join(rawDir, '..', 'injuries');
+  mkdirSync(values.tracking, { recursive: true });
+  const store = openBoxScoreStore(values.db);
+  try {
+    const modelFile = join(values.models, `${MODEL_VERSION}-${values['fit-season']}.json`);
+    let model = null;
+    const loadModel = () => {
+      if (model) return model;
+      if (existsSync(modelFile)) model = JSON.parse(readFileSync(modelFile, 'utf8'));
+      else {
+        log(`Fitting the model on ${values['fit-season']} (about a minute, once)...`);
+        model = fitBestModel(store, { fitSeason: seasonEndingYear(values['fit-season']) });
+        mkdirSync(values.models, { recursive: true });
+        writeFileSync(modelFile, JSON.stringify(model));
+      }
+      return model;
+    };
+    const readLines = name => readBetanoLines(JSON.parse(readFileSync(join(rawDir, name), 'utf8')), catalogueFile).lines;
+    const settled = [];
+    const days = [];
+    for (const snap of snapshotsBySlate(existsSync(rawDir) ? readdirSync(rawDir) : [])) {
+      if (!snap.decision) continue;
+      const file = join(values.tracking, `decisions-${snap.day}.json`);
+      if (!existsSync(file)) {
+        const stamp = snap.decision.name.match(/(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/)[1];
+        const injuryFile = join(injuryDir, `snapshot-injuries-${stamp}.json`);
+        const injuries = existsSync(injuryFile) ? JSON.parse(readFileSync(injuryFile, 'utf8')) : null;
+        const board = buildBoard(store, loadModel(), readLines(snap.decision.name), { injuries });
+        writeFileSync(file, JSON.stringify(decisionRecord(board, snap), null, 2));
+        log(`Froze ${board.rows.length} lines for ${snap.day} (decision snapshot ${snap.decision.takenAt}).`);
+      }
+      const decisions = JSON.parse(readFileSync(file, 'utf8'));
+      const closingByKey = snap.closing ? new Map(readLines(snap.closing.name).map(l => [lineKey(l), l])) : null;
+      for (const line of decisions.lines) settled.push({ ...line, ...settleLine(store, line, closingByKey) });
+      days.push(snap.day);
+    }
+    const summary = summarise(settled);
+    const report = formatReport({ days, summary });
+    writeFileSync(join(values.tracking, 'results.md'), report + '\n');
+    writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary, lines: settled }, null, 2));
+    log(report);
+    return { days, summary, settled };
+  } finally {
+    store.close();
+  }
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  try { run(process.argv.slice(2)); } catch (error) { console.error(error.message); process.exitCode = 1; }
+}

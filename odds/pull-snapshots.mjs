@@ -21,6 +21,7 @@ import { pathToFileURL } from 'node:url';
 const PROJECT = 'nba-betting-tracker-3979d';
 const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
 const KINDS = ['morning', 'closing'];
+const injuryDir = rawDir => join(rawDir, '..', 'injuries');
 
 // Slate days (06:00–06:00 Lisbon) from today back, newest first.
 export function recentSlateDays(nowMs, days) {
@@ -60,6 +61,17 @@ export async function pullSnapshots({ days = 3, rawDir = 'data/raw/odds', nowMs 
       if (existsSync(file)) { result.skipped.push(id); continue; }
       const text = gunzipSync(Buffer.from(gzip, 'base64')).toString('utf8');
       JSON.parse(text);   // a corrupt copy is never written
+      // The ESPN injury report saved with the snapshot, as it was at that moment.
+      const meta = await fetchImpl(`${BASE}/betanoSnapshots/${id}`, { headers });
+      if (meta.ok) {
+        const values = (await meta.json()).fields?.injuries?.arrayValue?.values;
+        if (Array.isArray(values)) {
+          const injuries = values.map(v => v.mapValue?.fields ?? {}).map(f => ({
+            name: f.n?.stringValue ?? '', team: f.t?.stringValue ?? null, status: f.s?.stringValue ?? 'unknown' }));
+          mkdirSync(injuryDir(rawDir), { recursive: true });
+          writeFileSync(join(injuryDir(rawDir), `snapshot-injuries-${fileStamp(takenAt)}.json`), JSON.stringify(injuries));
+        }
+      }
       writeFileSync(file, text);
       result.saved.push(id);
       log(`Saved ${id} (taken ${takenAt}) -> ${file}`);
