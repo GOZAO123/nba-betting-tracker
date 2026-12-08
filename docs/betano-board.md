@@ -37,6 +37,10 @@ Highlights are research candidates, not proven bets. Betano's margin on props is
 
 `8-todays-board.bat` on the PC fetches ESPN's report (free, no key) into `data/raw/injuries/` and then builds the board. Out-of-sample check on 2026-27 games from 20 November, with the actual absences as the report: predicted over-probabilities match observed rates within about 1–4 percentage points, the same as without absences. A real report is less complete than actual absences (late scratches), so expect a little less.
 
+## Getting the automatic snapshots to the PC
+
+`odds/pull-snapshots.mjs` copies the last 3 days of snapshots from Firestore (read-only, through the Google Cloud SDK's own sign-in) into `data/raw/odds/`, with the same file names and content as a manual request. `8-todays-board.bat` runs it first, so the board uses the newest snapshot: the closing one once it exists, otherwise the morning one.
+
 ## Running it
 
 ```
