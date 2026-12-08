@@ -75,12 +75,12 @@ export function leastAbsoluteDeviations(X, y, { iterations = 40, floor = 0.05 } 
   return beta;
 }
 
-const correctionVector = (item, market, forecast) => [
+export const correctionVector = (item, market, forecast) => [
   ...featureVector(item.ctx, market, forecast),
   ...GROUPS.opponent.terms(item.game, market, forecast)
 ];
 
-function itemsFor(rows, teamContext, gameContext, market, season) {
+export function itemsFor(rows, teamContext, gameContext, market, season) {
   const out = [];
   for (const row of rows) {
     if (row.target.season !== season) continue;
