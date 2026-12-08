@@ -1,0 +1,2 @@
+# Local historical data (raw NBA.com responses and the SQLite store) stays out of Git.
+data/
