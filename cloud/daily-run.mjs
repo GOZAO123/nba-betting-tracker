@@ -111,6 +111,10 @@ export function boardDocument(board, snapshot) {
   };
 }
 
+// Bump when the run writes new or differently shaped tracking files or app documents:
+// the next run then does a full pass even without a new snapshot or game.
+export const RUN_FORMAT = 2;
+
 export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.now(), fetchImpl = fetch, log = console.log, fitSeason = FIT_SEASON }) {
   const token = await accessToken(serviceAccount, { fetchImpl });
   const db = firestore(token, { fetchImpl });
@@ -140,7 +144,7 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
     await pullSnapshots({ days: 3, rawDir: oddsDir, nowMs, fetchImpl, token: () => token, log });
     const snapshots = (existsSync(oddsDir) ? readdirSync(oddsDir) : []).filter(n => n.startsWith('odds-by-tournaments-')).sort();
     const latest = snapshots.at(-1) ?? null;
-    if (latest === state.lastSnapshot && espn.imported === 0) {
+    if (latest === state.lastSnapshot && espn.imported === 0 && state.format === RUN_FORMAT) {
       log('No new snapshot and no new game: nothing else to do.');
       return { skipped: true };
     }
@@ -166,7 +170,7 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
     } finally {
       reopened.close();
     }
-    writeFileSync(statePath, JSON.stringify({ lastSnapshot: latest, lastRunAt: new Date(nowMs).toISOString() }, null, 2) + '\n');
+    writeFileSync(statePath, JSON.stringify({ format: RUN_FORMAT, lastSnapshot: latest, lastRunAt: new Date(nowMs).toISOString() }, null, 2) + '\n');
     return { skipped: false, latest };
   } finally {
     try { store.close(); } catch { /* already closed */ }
