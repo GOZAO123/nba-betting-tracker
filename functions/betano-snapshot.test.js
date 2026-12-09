@@ -158,6 +158,31 @@ test("an ESPN failure is recorded but never blocks the Betano snapshot", async (
   assert.equal(h.db.docs.get("betanoSnapshots/2026-12-08-morning").injuriesError, "HTTP 503");
 });
 
+test("the daily run is started only after a saved snapshot, and a failed start never undoes it", async () => {
+  const h = harness();
+  const started = [];
+  const afterSnapshot = async info => { started.push(info); return { ok: true, status: 204 }; };
+  const morning = await runSnapshotTick({ ...h, afterSnapshot, nowMs: at("2026-12-08T11:00:00Z") });
+  assert.equal(morning.dailyRun, "started");
+  assert.deepEqual(started, [{ slateDay: "2026-12-08", kind: "morning" }]);
+  assert.equal(h.db.docs.get("betanoSnapshotDays/2026-12-08").morningDailyRun.ok, true);
+  await runSnapshotTick({ ...h, afterSnapshot, nowMs: at("2026-12-08T11:15:00Z") });   // nothing due
+  assert.equal(started.length, 1);
+
+  const failing = harness({ status: 500 });
+  const failed = await runSnapshotTick({ ...failing, afterSnapshot, nowMs: at("2026-12-08T11:00:00Z") });
+  assert.equal(failed.error, "HTTP 500");
+  assert.equal(started.length, 1);                                                     // no snapshot, no run
+
+  const throwing = harness();
+  const result = await runSnapshotTick({ ...throwing, afterSnapshot: async () => { throw new Error("x"); }, nowMs: at("2026-12-08T11:00:00Z") });
+  assert.equal(result.dailyRun, "error");
+  assert.ok(throwing.db.docs.has("betanoSnapshots/2026-12-08-morning"));
+  const refused = harness();
+  const r403 = await runSnapshotTick({ ...refused, afterSnapshot: async () => ({ ok: false, status: 403 }), nowMs: at("2026-12-08T11:00:00Z") });
+  assert.equal(r403.dailyRun, "HTTP 403");
+});
+
 test("injury statuses and team abbreviations are normalised", () => {
   const { parseEspnInjuries, normaliseStatus } = require("./espn-injuries");
   assert.equal(normaliseStatus({ status: "Out" }), "out");

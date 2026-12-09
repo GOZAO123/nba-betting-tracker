@@ -92,7 +92,7 @@ async function fetchBetanoOdds({ fetchImpl, apiKey, timeoutMs = 25000 }) {
 }
 
 // One scheduled tick. Everything outside this file is passed in, so tests need no cloud.
-async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetchImpl, serverTimestamp }) {
+async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetchImpl, serverTimestamp, afterSnapshot = null }) {
   const day = slateDay(nowMs);
   const dayRef = db.collection("betanoSnapshotDays").doc(day);
   // Claim the attempt in a transaction, so two overlapping ticks can't both call OddsPapi.
@@ -149,7 +149,17 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
   if (kind === "morning") update.firstTipoff = fixtures[0]?.startTime ?? null;
   batch.set(dayRef, update, { merge: true });
   await batch.commit();
-  return { slateDay: day, ran: true, kind, fixtures: fixtures.length, lines: lines.length, unknownMarkets: unknownMarketIds.length, rawStored, injuries: injuries ? injuries.length : null };
+  const result = { slateDay: day, ran: true, kind, fixtures: fixtures.length, lines: lines.length, unknownMarkets: unknownMarketIds.length, rawStored, injuries: injuries ? injuries.length : null };
+  // Only after the snapshot is safely saved: start the daily run (NBA-31). A failure here never
+  // undoes the snapshot; the result is recorded on the day so it can be checked.
+  if (afterSnapshot) {
+    let started;
+    try { started = await afterSnapshot({ slateDay: day, kind }); } catch { started = { ok: false, reason: "error" }; }
+    const dailyRun = { ok: started?.ok === true, status: started?.status ?? null, reason: started?.reason ?? null, at: new Date(nowMs).toISOString() };
+    await dayRef.set({ [`${kind}DailyRun`]: dailyRun }, { merge: true });
+    result.dailyRun = dailyRun.ok ? "started" : (dailyRun.status ? `HTTP ${dailyRun.status}` : dailyRun.reason);
+  }
+  return result;
 }
 
 module.exports = {
