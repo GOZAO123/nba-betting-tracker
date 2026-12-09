@@ -105,6 +105,13 @@ test('a full run: store rebuilt, snapshot pulled, decisions frozen, board and tr
     assert.ok([...cloud.calls].filter(([m]) => m === 'PATCH').every(([, url]) => url.includes('/users/OWNER/researchBoards/')));
     const again = await dailyRun({ dataDir, workDir, serviceAccount: SA, nowMs, fetchImpl, log: () => {}, fitSeason: '2098-99' });
     assert.equal(again.skipped, true);
+    // New code (an older or missing format in state.json) always gets one full pass.
+    const statePath = join(dataDir, 'state.json');
+    const saved = JSON.parse(readFileSync(statePath, 'utf8'));
+    writeFileSync(statePath, JSON.stringify({ lastSnapshot: saved.lastSnapshot, lastRunAt: saved.lastRunAt }));
+    const afterCodeChange = await dailyRun({ dataDir, workDir, serviceAccount: SA, nowMs, fetchImpl, log: () => {}, fitSeason: '2098-99' });
+    assert.equal(afterCodeChange.skipped, false);
+    assert.equal((await dailyRun({ dataDir, workDir, serviceAccount: SA, nowMs, fetchImpl, log: () => {}, fitSeason: '2098-99' })).skipped, true);
     // The closing snapshot arrives: the day's document now shows the closing board; the morning
     // decision stays frozen, and its closing prices are kept for later runs.
     cloud.addClosing();
