@@ -1,57 +1,71 @@
-# Codex and contributor guidance — NBA Betting Tracker
+# Guidance for AI assistants and contributors: NBA Betting Tracker
 
-This repository is an **existing, working application**, not a greenfield project. Make incremental, testable changes. Never restart, rewrite, or reorganize it without a demonstrated need and approval.
+A personal NBA player-prop **research assistant**. It forecasts player stats, scores Betano Portugal's lines, tracks results honestly, and can always recommend nothing. Bets are placed only by the owner, by hand. Nothing here promises profit.
 
-## Before changing anything
+This is an **existing, working application**. Make small, testable changes. Never restart, rewrite or reorganise it without a demonstrated need and the owner's approval.
 
-1. Inspect the latest `main` branch, relevant source files, recent commits, and [development issue #1](https://github.com/GOZAO123/nba-betting-tracker/issues/1). That issue records verified milestones and outstanding tests; some older checklist entries are superseded by later updates.
-2. Identify one narrowly scoped feature or bug and explain its impact and risks.
-3. Prefer a feature branch and a reviewable pull request for implementation work. Do not merge significant changes into `main` without review.
-4. Review the diff, run relevant tests, and report exact checks and limitations. Never claim a test passed if it was not run.
-5. Update issue #1 with meaningful milestones and remaining problems. Wait for the owner's live-device test results before the next substantial feature.
+## Where things are tracked
+- **Planning:** Linear, team NBA, project **Research Assistant v2** (milestones M1–M7). Each piece of work has an `NBA-<n>` issue. Read the relevant issue and its comments before starting, and leave a short comment when a step is done. GitHub issue #1 is historical only.
+- **Owner's notes:** an Obsidian vault on the owner's PC (`F:\Documents\NBA Betting Tracker\Notes`), with pages such as Rules, Roadmap, Folder map, Cloud daily run and Results tracking. Keep it up to date when the way things work changes.
+- **Write-ups in this repo:** `docs/` (for example `betano-board.md`, `betano-snapshots.md`, `daily-cloud-run.md`, `history-store.md`, `final-holdout-protocol.md`).
 
-## Architecture and invariants
+## Repositories and services
+| What | Where |
+| --- | --- |
+| Code, web app, functions | `GOZAO123/nba-betting-tracker` (public). The app is `index.html` on GitHub Pages from `main`. |
+| Cloud data and daily run | `GOZAO123/nba-betting-data` (private). `raw/nba` (NBA.com seasons, gzipped), `raw/espn` (ESPN box scores), `tracking/` (frozen boards, closing prices, decisions), `state.json`, `.github/workflows/daily.yml` |
+| Backend | Firebase project `nba-betting-tracker-3979d`, Cloud Functions **Node.js 22**, region `europe-west1`, Firestore. The project ID is **not** permission to touch production. |
+| Owner's PC | Clone at `F:\Documents\GitHub\nba-betting-tracker`. Its `data\` folder (SQLite store, models, local boards) is **not in Git**. One-click launchers in `F:\Documents\NBA Betting Tracker\Scripts`, each writing a `.log` next to itself. |
 
-- Frontend: `index.html` (HTML/CSS/JavaScript), GitHub Pages, Firebase Authentication (Google sign-in), Firestore checklist sync, ESPN schedules/rosters/game logs/box scores.
-- Backend: `functions/index.js`, Firebase Cloud Functions **Node.js 22**, region `europe-west1`, Firebase Admin SDK, manually triggered OddsPapi diagnostics.
-- Firebase project: `nba-betting-tracker-3979d`. This identifier is **not permission** to access or deploy production.
-- Preserve desktop and Android behavior, existing viewport/zoom rules, Google sign-in, cloud synchronization, ESPN identity checks, and functional paths unrelated to the task.
-- Display dates and times in **Europe/Lisbon**, 24-hour **HH:mm**. The NBA checklist day rolls over at **06:00 Lisbon time**, not midnight.
-- Avoid unnecessary ESPN/Firestore requests; cache and bound operations appropriately.
+## How the system works today (Dec 2026)
+- **Snapshots:** the scheduled function `betanoSnapshotTick` takes 2 Betano snapshots a day through OddsPapi: morning from 11:00 Lisbon, and closing about 40 minutes before the first tip-off, with at most 2 attempts each. It saves the lines, the gzipped raw response and ESPN's injury report to Firestore (`betanoSnapshots`, `betanoSnapshotsRaw`, `betanoSnapshotDays`).
+- **Daily run:** right after each saved snapshot, the function starts `daily.yml` in `nba-betting-data` (`workflow_dispatch`, fine-grained token in the secret `GITHUB_DISPATCH_TOKEN`). The GitHub schedule stays as a fallback. The run (`cloud/daily-run.mjs`):
+  1. rebuilds the store and adds new games from **ESPN** (NBA.com blocks cloud servers);
+  2. copies the snapshots;
+  3. freezes and settles boards (`odds/track-results.mjs`);
+  4. writes `users/{uid}/researchBoards` for the app.
 
-## Security and API cost controls
+  Bump `RUN_FORMAT` in `cloud/daily-run.mjs` when a run should do one full pass after a code change.
+- **Board:** every open Betano PT player line in PTS, REB, AST, 3PT, PR, PA, RA and PRA is scored by the tuned model (best-v2, fitted on 2025-26). Probability = 50% model + 50% Betano's margin-free price. Highlights need value of at least +3%, one per player and market, and never for role changes or uncertain or out injury status. The app's **🎯 Board** tab (first and default) shows boards per day, results and tracking. It is read-only.
 
-- **Never** expose, log, commit, or ask for Firebase credentials, private keys, API secrets, or the owner's UID.
-- **Never** perform production Firebase deployments, destructive changes, or live Firestore writes without the owner's explicit approval. Use mocks, synthetic fixtures, emulator tests, and read-only inspection for development.
-- Firestore browser rules allow owner access to `users/{uid}/data/checklist` and **read-only** access to `users/{uid}/propResearchLedger/{recordId}`. Preserve the denial of browser ledger creates, updates, and deletes. Do not add a broad overlapping Firestore allow rule.
-- The trusted backend callables `ledgerCaptureProspective` and `ledgerSettleProspective` are the only supported research capture/settlement paths. Preserve server timestamps, pre-tip-off guards, owner authentication/authorization, exact ESPN event/team/athlete checks, transactions, and frozen original fields.
-- Never introduce automatic OddsPapi polling beyond the owner-approved exception: `betanoSnapshotTick` (NBA-19, approved 8 Dec 2026) takes 2 Betano snapshots a day (morning and pre-tip-off closing), at most 2 attempts each, through the shared daily guard. Any other automatic collection needs new approval. The server-enforced **six upstream OddsPapi requests per UTC day** diagnostic budget must remain intact. Do not initiate paid upstream requests or schedule bookmaker data collection without explicit authorization.
-- Do not treat Codex GitHub access as access to the user's Windows computer, Firebase console, production credentials, or actual bookmaker account.
+## Working method
+1. Read the Linear issue, the relevant code and recent commits on `main`.
+2. Work on a short-lived branch `claude/<issue>-<topic>` (other agents: their own prefix). One focused change per pull request; no review ZIPs or patch files.
+3. Run the checks below and report exactly what ran. Never claim a test passed if it was not run.
+4. Open a pull request with a plain summary, risks and checks.
+5. **Merging:** since 9 Dec 2026, the owner allows Claude to merge its own pull requests once checks pass. Other agents leave the merge to the owner. Merging never deploys Firebase.
+6. **Deploys** (functions, Firestore rules, secrets, scheduled jobs) happen only when the owner runs a launcher Claude has prepared. Running it is the approval. Read its `.log` afterwards.
+7. Comment on the Linear issue and update the owner's notes when something changes how things work.
 
-## Research and statistical integrity
+## App invariants
+- Times in **Europe/Lisbon**, 24-hour **HH:mm**. The slate and checklist day rolls over at **06:00 Lisbon**, not midnight.
+- Preserve desktop and Android behaviour, viewport and zoom rules, Google sign-in, cloud sync, ESPN identity checks, and any path unrelated to the task.
+- **When `index.html` or any app shell file changes, update its SHA-256 digest in `SHELL_ASSETS` and bump `APP_CACHE` in `sw.js`.** Otherwise installed apps keep serving the old page.
+- Avoid unnecessary ESPN and Firestore requests; cache and bound operations.
 
-- Supported markets: `PTS`, `REB`, `AST`, `3PT`, `PR`, `PA`, `RA`, `PRA`.
-- Prospective offers are manually observed Betano quotes; they are **not independently bookmaker-verified**. Frozen model estimates are experimental and **not calibrated against verified historical Betano odds**.
-- Never fabricate odds, sportsbook availability, player statistics, NBA outcomes, model accuracy, proven betting edges, expected value, or ROI.
-- Keep original odds, market/line/side, player identity, frozen estimate, capture receipt and settlement provenance intact. Report legacy vs trusted-backend records separately when relevant.
-- Settlement must safely handle DNP, missing or contradictory ESPN stats, postponed/rescheduled games, missing minutes, non-Final status, and ID mismatches. Fail closed rather than turning missing information into a loss.
-- Model validation must be chronological and out of sample; display sample sizes, selection bias, correlation across markets, uncertainty and calibration limitations. Brier score alone is not audited profitability.
+## Security
+- **Never** ask for, show, log or commit API keys, tokens, Firebase credentials, service-account keys, or the owner's Firebase UID. Secrets live only in Google Secret Manager (`ODDSPAPI_API_KEY`, `GITHUB_DISPATCH_TOKEN`), GitHub Secrets (`FIREBASE_SERVICE_ACCOUNT` in `nba-betting-data`), or hidden prompts on the owner's PC.
+- **Never** perform production Firebase deploys, destructive changes or live Firestore writes outside the approved paths without the owner's explicit OK. Develop with mocks, synthetic fixtures and read-only inspection. The approved automatic writes are `betanoSnapshotTick` and the daily run.
+- Firestore rules: the owner has read/write on `users/{uid}/data/checklist`, and **read-only** access to `users/{uid}/propResearchLedger/{recordId}` and `users/{uid}/researchBoards/{doc}`. Browser creates, updates and deletes on research data stay denied. Do not add broad overlapping allow rules.
+- The trusted backend callables `ledgerCaptureProspective` and `ledgerSettleProspective` are the only supported ledger capture and settlement paths. Preserve their server timestamps, pre-tip-off guards, owner checks, exact ESPN event/team/athlete checks, transactions and frozen original fields.
 
-## Validation before proposing integration
+## Cost and quota
+- **Budget is €0.** Anything that could cost money is raised with the owner first.
+- **OddsPapi:** free plan, 250 requests a month, server-enforced at most **6 upstream requests per UTC day**. The only automatic use is the approved 2 snapshots a day (NBA-19, approved 8 Dec 2026). Any other automatic or scheduled bookmaker collection needs new approval. Never use real OddsPapi requests as tests.
+- GitHub Actions, Pages, Firebase free allowances, ESPN and NBA.com are the free services in use. Keep within them.
 
-- For backend edits: run `npm run lint --prefix functions` (currently `node --check index.js`), and targeted deterministic tests for parsing, identity validation, authorization, idempotency, and transaction invariants.
-- For frontend edits: syntax-check **all inline JavaScript scripts** (including module scripts), check startup initialization order, DOM selectors, sign-in and checklist paths, and review mobile/desktop layout behavior. A previous initialization-order regression caused a blank application screen.
-- Never use real OddsPapi requests, production writes, or a Firebase deployment as an automated test.
-- Clearly distinguish tests actually executed from steps still requiring a browser, Firebase emulator, or owner-run live verification.
-- Use minimal, security-preserving diffs. Do not change unrelated code or regenerate large files merely for formatting.
+## Research integrity
+- Never fabricate odds, availability, stats, results, model accuracy, edges, expected value or ROI. Say clearly that any edge is **unproven until tracking shows it**.
+- **Prospective (point-in-time):** boards and forecasts are frozen before tip-off, with strict timestamps, and never changed afterwards. A snapshot without player lines is never frozen as the day's decision.
+- **Retrospective backtests:** completed games may be replayed, but each forecast may use only games from earlier dates. Reports say which kind they are.
+- **Holdout:** a season reserved as holdout is used once, at the end (see `docs/final-holdout-protocol.md`). No model is promoted on one good result: gains need intervals and enough games.
+- **Settlement fails closed:** a DNP, missing or contradictory ESPN stats, a postponed game, missing minutes, non-Final status or an ID mismatch is **void or pending, never a loss or a win**.
+- Betano offers are observed through OddsPapi, not bookmaker-verified. Show sample sizes, intervals, correlation across markets and calibration limits. Raising the model's weight above 50% needs tracking evidence first.
+- Synthetic test data stays separate from real data.
 
-## Development state and next steps
-
-As of **11 November 2026**, the user verified two saved prospective records visibly `SETTLED` in the app: Jalen Brunson (PTS Over 26.5, ESPN final 23, loss) and Ajay Mitchell (PTS Over 20.5, ESPN final 14, loss). The UI displayed two completed comparisons with an exploratory Brier score of 0.1976. These are **two observations only**, not evidence of forecasting quality. See issue #1 for subsequent changes.
-
-Planned incremental milestones (verify against issue #1 before implementation):
-1. **34.6:** secure, bounded, low-cost ESPN-only automatic settlement of pending records; idempotent, failure-safe, and no OddsPapi calls.
-2. **34.7:** research dashboard with honest sample-size/calibration diagnostics.
-3. **35.0:** scalable prospective research collection only after provider cost, authorization, and provenance controls are agreed.
-
-When working with Codex, supply acceptance criteria, test requirements, and a summary of files changed, risks, and manual test instructions. Production deployment is always a separate, explicit owner-approved action.
+## Checks before a pull request
+- **Research and cloud code:** `node --experimental-vm-modules --test tests/*.test.mjs`
+- **Functions:** `npm run lint --prefix functions` and `npm test --prefix functions`. New files go into both scripts in `functions/package.json`.
+- **Frontend:** `node --test tests/research-dashboard.test.cjs`, plus `node --check` on **every inline script** in `index.html` (module scripts included). Check the startup order: an initialisation-order bug has blanked the app before. Render at phone width when the layout changes.
+- CI runs the same three groups (`.github/workflows/*-checks.yml`).
+- Say plainly what still needs a browser, the emulator or the owner's live check.
