@@ -42,6 +42,7 @@ function dataRepo() {
 
 function fakeCloud({ snapshotStart = '2100-01-06T00:30:00.000Z' } = {}) {
   const writes = new Map();
+  let withClosing = false;
   const calls = [];
   const odds = [{ fixtureId: 'fx', statusId: 0, startTime: snapshotStart, participant1Id: 1, participant2Id: 2,
     bookmakerOdds: { 'betano.pt': { markets: { 101: { outcomes: {
@@ -53,9 +54,12 @@ function fakeCloud({ snapshotStart = '2100-01-06T00:30:00.000Z' } = {}) {
     if (url.startsWith('https://oauth2.googleapis.com/token')) return json({ access_token: 'SYNTHETIC-TOKEN' });
     assert.ok(url.includes('espn.com') || options.headers?.Authorization === 'Bearer SYNTHETIC-TOKEN');
     if (url.includes('/scoreboard')) return json({ events: [] });
-    if (url.includes('/betanoSnapshotsRaw/2100-01-05-morning')) return json({ fields: {
-      takenAt: { stringValue: '2100-01-05T11:00:00.000Z' }, gzip: { bytesValue: gzipSync(JSON.stringify(odds)).toString('base64') } } });
-    if (url.includes('/betanoSnapshots/2100-01-05-morning')) return json({ fields: { injuries: { arrayValue: { values: [] } } } });
+    for (const [kind, takenAt] of [['morning', '2100-01-05T11:00:00.000Z'], ['closing', '2100-01-05T23:50:00.000Z']]) {
+      if (kind === 'closing' && !withClosing) continue;
+      if (url.includes(`/betanoSnapshotsRaw/2100-01-05-${kind}`)) return json({ fields: {
+        takenAt: { stringValue: takenAt }, gzip: { bytesValue: gzipSync(JSON.stringify(odds)).toString('base64') } } });
+      if (url.includes(`/betanoSnapshots/2100-01-05-${kind}`)) return json({ fields: { injuries: { arrayValue: { values: [] } } } });
+    }
     if (url.includes('/documents/users?')) return json({ documents: [{ name: 'projects/p/databases/(default)/documents/users/OWNER' }] });
     if (options.method === 'PATCH') {
       writes.set(url.split('/documents/')[1], decode({ mapValue: { fields: JSON.parse(options.body).fields } }));
@@ -63,7 +67,7 @@ function fakeCloud({ snapshotStart = '2100-01-06T00:30:00.000Z' } = {}) {
     }
     return { ok: false, status: 404, json: async () => ({}) };
   };
-  return { fetchImpl, writes, calls };
+  return { fetchImpl, writes, calls, addClosing: () => { withClosing = true; } };
 }
 
 test('a full run: store rebuilt, snapshot pulled, decisions frozen, board and tracking written; a repeat run does nothing', async () => {
@@ -92,13 +96,25 @@ test('a full run: store rebuilt, snapshot pulled, decisions frozen, board and tr
     const board = cloud.writes.get('users/OWNER/researchBoards/2100-01-05');
     assert.ok(board, 'board written under the owner');
     assert.equal(board.openLines, 1);
-    assert.equal(board.rows[0].player, 'Alpha Tester');
+    assert.equal(board.rows[0].p, 'Alpha Tester');
+    assert.equal(board.rows[0].res, 'pending');                    // the game isn't in the store
+    assert.deepEqual(cloud.writes.get('users/OWNER/researchBoards/days').days.map(d => d.day), ['2100-01-05']);
     assert.ok(cloud.writes.has('users/OWNER/researchBoards/tracking'));
     assert.ok(existsSync(join(dataDir, 'tracking', 'decisions-2100-01-05.json')));
     assert.ok(cloud.calls.every(([method, url]) => !url.includes('oddspapi')));          // never OddsPapi
     assert.ok([...cloud.calls].filter(([m]) => m === 'PATCH').every(([, url]) => url.includes('/users/OWNER/researchBoards/')));
     const again = await dailyRun({ dataDir, workDir, serviceAccount: SA, nowMs, fetchImpl, log: () => {}, fitSeason: '2098-99' });
     assert.equal(again.skipped, true);
+    // The closing snapshot arrives: the day's document now shows the closing board; the morning
+    // decision stays frozen, and its closing prices are kept for later runs.
+    cloud.addClosing();
+    const third = await dailyRun({ dataDir, workDir, serviceAccount: SA, nowMs: nowMs + 12 * 3600000, fetchImpl, log: () => {}, fitSeason: '2098-99' });
+    assert.equal(third.skipped, false);
+    const day = cloud.writes.get('users/OWNER/researchBoards/2100-01-05');
+    assert.equal(day.snapshotTakenAt, '2100-01-05T23:50:00Z');
+    assert.equal(day.morningTakenAt, '2100-01-05T11:00:00Z');
+    assert.ok(existsSync(join(dataDir, 'tracking', 'closing-2100-01-05.json')));
+    assert.equal(readdirSync(join(dataDir, 'tracking', 'boards')).length, 2);
   } finally {
     rmSync(dataDir, { recursive: true, force: true }); rmSync(workDir, { recursive: true, force: true });
   }

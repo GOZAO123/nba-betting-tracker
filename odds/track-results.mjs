@@ -63,7 +63,8 @@ export function snapshotsBySlate(files) {
     const lisbonHour = t => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Lisbon', hour: '2-digit', hourCycle: 'h23' }).format(new Date(t)));
     const decision = list.find(s => lisbonHour(s.takenAt) >= 10 || lisbonHour(s.takenAt) < 6) ?? null;
     const closing = list.at(-1);
-    out.push({ day, decision, closing: closing && decision && closing.name !== decision.name ? closing : null });
+    out.push({ day, decision, closing: closing && decision && closing.name !== decision.name ? closing : null,
+      all: list.filter(s => lisbonHour(s.takenAt) >= 10 || lisbonHour(s.takenAt) < 6) });
   }
   return out.sort((a, b) => a.day.localeCompare(b.day));
 }
@@ -74,6 +75,9 @@ export function decisionRecord(board, snapshot) {
     schemaVersion: 1, slateDay: snapshot.day, snapshotTakenAt: snapshot.decision.takenAt, createdAt: board.createdAt,
     modelVersion: board.modelVersion, fitSeason: board.fitSeason, modelWeight: board.modelWeight, minValue: board.minValue,
     injuryReport: board.injuryReport ? { entries: board.injuryReport.entries, out: board.injuryReport.out } : null,
+    openLines: board.openLines, players: board.players, highlighted: board.highlighted, averageMargin: board.averageMargin,
+    assumptions: board.assumptions, listedOut: board.listedOut ?? [], uncertainPlayers: board.uncertainPlayers ?? [],
+    roleChangePlayers: board.roleChangePlayers ?? [], unmatchedPlayers: board.unmatchedPlayers ?? [],
     lines: board.rows.filter(r => r.forecast !== null && r.forecast !== undefined).map(r => ({
       key: lineKey(r), fixtureId: r.fixtureId, startTime: r.startTime, gameDate: r.gameDate,
       playerId: r.playerId, teamId: r.teamId, playerName: r.playerName, market: r.market, line: r.line,
@@ -130,10 +134,13 @@ function clusteredMean(items, value) {
 }
 
 export function summarise(settled) {
+  const morning = settled.filter(l => !l.closingOnly);
+  const closingHighlights = settled.filter(l => l.closingOnly);
   const groups = {
-    highlighted: settled.filter(l => l.highlight),
-    positiveValue: settled.filter(l => l.value > 0),
-    all: settled
+    highlighted: morning.filter(l => l.highlight),
+    closingHighlighted: closingHighlights,
+    positiveValue: morning.filter(l => l.value > 0),
+    all: morning
   };
   const out = {};
   for (const [name, list] of Object.entries(groups)) {
@@ -160,7 +167,8 @@ const pct = v => v === null ? '–' : (v >= 0 ? '+' : '') + (100 * v).toFixed(1)
 const interval = s => s.n ? `${pct(s.mean)} (95%: ${pct(s.low)} to ${pct(s.high)}; ${s.n} lines, ${s.clusters} player-games)` : '–';
 export function formatReport({ days, summary }) {
   const out = ['# Board results tracking', '', `Slate days tracked: ${days.length ? days.join(', ') : 'none yet'}.`, ''];
-  const names = { highlighted: 'Highlighted lines', positiveValue: 'Lines the board rated positive', all: "All lines (the board's side)" };
+  const names = { highlighted: 'Morning board: highlighted lines', closingHighlighted: 'Closing board: highlighted lines (results only)',
+    positiveValue: 'Morning board: lines rated positive', all: "Morning board: all lines (the board's side)" };
   for (const [key, label] of Object.entries(names)) {
     const s = summary[key];
     out.push(`## ${label}`, '',
@@ -208,28 +216,68 @@ export function run(argv) {
     const readLines = name => readBetanoLines(JSON.parse(readFileSync(join(rawDir, name), 'utf8')), catalogueFile).lines;
     const settled = [];
     const days = [];
-    for (const snap of snapshotsBySlate(existsSync(rawDir) ? readdirSync(rawDir) : [])) {
-      if (!snap.decision) continue;
-      const file = join(values.tracking, `decisions-${snap.day}.json`);
+    const boards = [];
+    const boardsDir = join(values.tracking, 'boards');
+    mkdirSync(boardsDir, { recursive: true });
+    // Every snapshot's board is frozen once, from that snapshot and the injury report saved with it.
+    const frozenBoard = (snap, entry) => {
+      const stamp = entry.name.match(/(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/)[1];
+      const file = join(boardsDir, `board-${stamp}.json`);
       if (!existsSync(file)) {
-        const stamp = snap.decision.name.match(/(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/)[1];
         const injuryFile = join(injuryDir, `snapshot-injuries-${stamp}.json`);
         const injuries = existsSync(injuryFile) ? JSON.parse(readFileSync(injuryFile, 'utf8')) : null;
-        const board = buildBoard(store, loadModel(), readLines(snap.decision.name), { injuries });
-        writeFileSync(file, JSON.stringify(decisionRecord(board, snap), null, 2));
-        log(`Froze ${board.rows.length} lines for ${snap.day} (decision snapshot ${snap.decision.takenAt}).`);
+        const board = buildBoard(store, loadModel(), readLines(entry.name), { injuries });
+        writeFileSync(file, JSON.stringify(decisionRecord(board, { day: snap.day, decision: entry }), null, 2));
+        log(`Froze the ${snap.day} board from ${entry.takenAt}: ${board.openLines} open lines, ${board.highlighted} highlighted.`);
+      }
+      return JSON.parse(readFileSync(file, 'utf8'));
+    };
+    // 1. Freeze every snapshot on this machine (once each), and keep each day's closing prices.
+    for (const snap of snapshotsBySlate(existsSync(rawDir) ? readdirSync(rawDir) : [])) {
+      const withLines = snap.all.map(entry => ({ entry, board: frozenBoard(snap, entry) })).filter(b => b.board.lines.length > 0);
+      if (withLines.length > 1) {
+        const last = withLines.at(-1).entry;
+        const prices = Object.fromEntries(readLines(last.name).map(l => [lineKey(l), { over: l.over, under: l.under }]));
+        writeFileSync(join(values.tracking, `closing-${snap.day}.json`), JSON.stringify({ takenAt: last.takenAt, prices }));
+      }
+    }
+    // 2. Settle every day from the frozen files, so days whose snapshots are no longer on this
+    //    machine keep counting.
+    const byDay = new Map();
+    for (const name of readdirSync(boardsDir).filter(n => /^board-.*\.json$/.test(n)).sort()) {
+      const board = JSON.parse(readFileSync(join(boardsDir, name), 'utf8'));
+      if (!board.lines.length) continue;                    // no games, or lines not posted yet
+      const list = byDay.get(board.slateDay) ?? [];
+      list.push(board);
+      byDay.set(board.slateDay, list);
+    }
+    for (const [day, list] of [...byDay].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const first = list[0];
+      const last = list.at(-1);
+      const file = join(values.tracking, `decisions-${day}.json`);
+      if (!existsSync(file) || JSON.parse(readFileSync(file, 'utf8')).lines.length === 0) {
+        writeFileSync(file, JSON.stringify(first, null, 2));
       }
       const decisions = JSON.parse(readFileSync(file, 'utf8'));
-      const closingByKey = snap.closing ? new Map(readLines(snap.closing.name).map(l => [lineKey(l), l])) : null;
-      for (const line of decisions.lines) settled.push({ ...line, ...settleLine(store, line, closingByKey) });
-      days.push(snap.day);
+      const closingFile = join(values.tracking, `closing-${day}.json`);
+      const closing = existsSync(closingFile) ? JSON.parse(readFileSync(closingFile, 'utf8')) : null;
+      const closingByKey = closing ? new Map(Object.entries(closing.prices)) : null;
+      for (const line of decisions.lines) settled.push({ ...line, board: 'morning', ...settleLine(store, line, closingByKey) });
+      // The last board of the day (what the app shows at night): results only.
+      const separate = last.snapshotTakenAt !== decisions.snapshotTakenAt;
+      const closingSettled = last.lines.map(line => ({ ...line, board: 'closing', ...settleLine(store, line, null) }));
+      if (separate) settled.push(...closingSettled.filter(l => l.highlight).map(l => ({ ...l, closingOnly: true })));
+      boards.push({ day, board: last, takenAt: last.snapshotTakenAt, lines: closingSettled,
+        morning: { takenAt: decisions.snapshotTakenAt, highlighted: decisions.lines.filter(l => l.highlight)
+          .map(l => settled.find(x => x.board === 'morning' && x.key === l.key && x.gameDate === l.gameDate)) } });
+      days.push(day);
     }
     const summary = summarise(settled);
     const report = formatReport({ days, summary });
     writeFileSync(join(values.tracking, 'results.md'), report + '\n');
     writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary, lines: settled }, null, 2));
     log(report);
-    return { days, summary, settled };
+    return { days, summary, settled, boards };
   } finally {
     store.close();
   }
