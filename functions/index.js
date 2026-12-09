@@ -1168,12 +1168,16 @@ exports.oddsPapiCollectOneQuote = onCall(
 // The tick runs every 15 minutes but only calls OddsPapi when a snapshot is due: at most
 // 2 attempts per snapshot, so at most 4 requests a day, always through the shared
 // 6-a-day guard above. Deploying it is a separate, owner-approved step.
+// NBA-31: right after a saved snapshot, start the GitHub daily run (GitHub's own schedule
+// drops runs). Fine-grained token, Actions: write on nba-betting-data only; never logged.
 const { runSnapshotTick } = require("./betano-snapshot");
+const { startDailyRun } = require("./github-dispatch");
+const githubDispatchToken = defineSecret("GITHUB_DISPATCH_TOKEN");
 const betanoCatalogue = require("./betano-catalogue.json");
 exports.betanoSnapshotTick = onSchedule(
   {
     schedule: "*/15 * * * *", timeZone: "Europe/Lisbon",
-    region: "europe-west1", secrets: [oddsPapiKey], maxInstances: 1, concurrency: 1,
+    region: "europe-west1", secrets: [oddsPapiKey, githubDispatchToken], maxInstances: 1, concurrency: 1,
     timeoutSeconds: 120, memory: "256MiB", retryCount: 0
   },
   async () => {
@@ -1181,7 +1185,8 @@ exports.betanoSnapshotTick = onSchedule(
       const result = await runSnapshotTick({
         db: getFirestore(), nowMs: Date.now(), catalogue: betanoCatalogue,
         reserve: reserveDiagnosticRequests, getApiKey: () => oddsPapiKey.value(),
-        fetchImpl: (...args) => fetch(...args), serverTimestamp: () => FieldValue.serverTimestamp()
+        fetchImpl: (...args) => fetch(...args), serverTimestamp: () => FieldValue.serverTimestamp(),
+        afterSnapshot: () => startDailyRun({ fetchImpl: (...args) => fetch(...args), token: githubDispatchToken.value() })
       });
       // Counts only: no key, URL, player names or prices in the logs.
       if (result.ran || result.error) console.info("Betano snapshot", result);
