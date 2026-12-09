@@ -72,6 +72,28 @@ function loadModel(store, modelsDir, fitSeason) {
   return model;
 }
 
+const resultCounts = lines => ({
+  won: lines.filter(l => l.result === 'win').length, lost: lines.filter(l => l.result === 'loss').length,
+  void: lines.filter(l => l.result === 'void').length, pending: lines.filter(l => l.result === 'pending').length
+});
+
+// A slate day for the app, with short keys so a 15-game night still fits in one document.
+export function dayDocument({ day, board, takenAt, lines, morning }) {
+  return {
+    schemaVersion: 2, day, snapshotTakenAt: takenAt, morningTakenAt: morning?.takenAt ?? null,
+    modelVersion: board.modelVersion, modelWeight: board.modelWeight, minValue: board.minValue,
+    openLines: board.openLines ?? lines.length, players: board.players ?? null, highlighted: lines.filter(l => l.highlight).length,
+    averageMargin: board.averageMargin ?? null, assumptions: board.assumptions ?? [], listedOut: board.listedOut ?? [],
+    uncertainPlayers: board.uncertainPlayers ?? [], roleChangePlayers: board.roleChangePlayers ?? [],
+    highlightResults: resultCounts(lines.filter(l => l.highlight)),
+    rows: lines.map(l => ({ t: l.startTime, p: l.playerName, m: l.market, l: l.line, o: l.over, u: l.under,
+      f: l.forecast, po: l.pOver, mp: l.modelPOver, s: l.side, v: l.value, h: l.highlight === true,
+      i: l.injuryStatus ?? null, r: l.roleChange === true, a: l.actual ?? null, res: l.result })),
+    morningHighlights: (morning?.highlighted ?? []).filter(Boolean).map(l => ({ p: l.playerName, m: l.market, l: l.line, s: l.side,
+      price: l.price, a: l.actual ?? null, res: l.result, clv: l.clv ?? null }))
+  };
+}
+
 // What the app needs from a board, small enough for one Firestore document.
 export function boardDocument(board, snapshot) {
   return {
@@ -132,18 +154,14 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
       const uids = await db.listIds('users');
       if (uids.length !== 1) throw new Error(`Expected exactly one app user, found ${uids.length}. Nothing written.`);
       const owner = `users/${uids[0]}/researchBoards`;
-      if (latest) {
-        const stamp = latest.match(/(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)/)[1];
-        const takenAt = stamp.replace(/T(\d{2})-(\d{2})-(\d{2})Z/, 'T$1:$2:$3Z');
-        const injuryFile = join(workDir, 'raw', 'injuries', `snapshot-injuries-${stamp}.json`);
-        const injuries = existsSync(injuryFile) ? JSON.parse(readFileSync(injuryFile, 'utf8')) : null;
-        const lines = readBetanoLines(JSON.parse(readFileSync(join(oddsDir, latest), 'utf8')), catalogue).lines;
-        const board = buildBoard(reopened, loadModel(reopened, join(workDir, 'models'), fitSeason), lines, { injuries });
-        const slateDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' })
-          .format(new Date(Date.parse(takenAt) - 6 * 3600000));
-        await db.set(`${owner}/${slateDay}`, boardDocument(board, { takenAt }));
-        log(`Board for ${slateDay} written: ${board.openLines} open lines, ${board.highlighted} highlighted.`);
-      }
+      // One document per slate day: the last board of the day (what the app shows at night)
+      // with each line's result, plus how the morning board's highlights did. Last 21 days.
+      const recent = tracking.boards.slice(-21);
+      for (const day of recent) await db.set(`${owner}/${day.day}`, dayDocument(day));
+      const index = tracking.boards.slice(-60).map(day => ({ day: day.day, ...resultCounts(day.lines.filter(l => l.highlight)),
+        openLines: day.board.openLines ?? day.lines.length, highlighted: day.lines.filter(l => l.highlight).length }));
+      await db.set(`${owner}/days`, { schemaVersion: 2, updatedAt: new Date(nowMs).toISOString(), days: index.reverse() });
+      log(`Boards written for ${recent.map(d => d.day).join(', ') || 'no day'}.`);
       await db.set(`${owner}/tracking`, { schemaVersion: 1, updatedAt: new Date(nowMs).toISOString(), days: tracking.days, summary: tracking.summary });
     } finally {
       reopened.close();
