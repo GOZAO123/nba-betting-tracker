@@ -44,6 +44,20 @@ export function firestore(token, { fetchImpl = fetch } = {}) {
     async set(path, data) {
       return call(`${ROOT}/${path}`, { method: 'PATCH', body: JSON.stringify({ fields: encode(data).mapValue.fields }) });
     },
+    // Every document of a collection, with its ID and decoded data (read-only).
+    async list(path) {
+      const docs = [];
+      let pageToken = '';
+      do {
+        const page = await call(`${ROOT}/${path}?pageSize=100${pageToken ? `&pageToken=${pageToken}` : ''}`);
+        for (const doc of page?.documents ?? []) {
+          docs.push({ id: doc.name.split('/').at(-1), createTime: doc.createTime ?? null, updateTime: doc.updateTime ?? null,
+            data: decode({ mapValue: { fields: doc.fields ?? {} } }) });
+        }
+        pageToken = page?.nextPageToken ?? '';
+      } while (pageToken);
+      return docs;
+    },
     // Document IDs of a collection, including "missing" parents that only hold subcollections.
     async listIds(path) {
       const ids = [];
