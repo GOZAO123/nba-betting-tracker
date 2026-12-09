@@ -13,16 +13,19 @@ const demo = createSyntheticResearchDemo;
 const all = report => report.groups.flatMap(group => group.observations);
 const file = source => ({ size: Buffer.byteLength(source), text: async () => source });
 
-test('same app shell retains Scanner default, five linked sections, viewport preferences and unique IDs', () => {
+test('same app shell opens on the Board, six linked sections, viewport preferences and unique IDs', () => {
   const html = read('index.html');
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(ids).size, ids.length);
-  for (const tab of ['scanner', 'games', 'analyzer', 'checklist', 'research']) {
+  for (const tab of ['board', 'scanner', 'games', 'analyzer', 'checklist', 'research']) {
     assert.match(html, new RegExp('id="tab-' + tab + '" role="tab" data-tab="' + tab +
-      '" aria-controls="' + tab + 'Tab" aria-selected="' + (tab === 'scanner') + '"'));
+      '" aria-controls="' + tab + 'Tab" aria-selected="' + (tab === 'board') + '"'));
     assert.match(html, new RegExp('id="' + tab + 'Tab"[^>]*role="tabpanel" aria-labelledby="tab-' + tab + '"'));
   }
   assert.match(html, /id="researchTab"[^>]* hidden>/);
+  // Only the selected tab shows at start.
+  assert.match(html, /id="scannerTab"[^>]* hidden>/);
+  assert.match(html, /id="checklistTab"[^>]* hidden>/);
   assert.match(html, /No report loaded/);
   assert.match(html, /Loading Research Center/);
   assert.match(html, /data-rc="import" disabled/);

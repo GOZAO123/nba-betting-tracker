@@ -1,10 +1,10 @@
-/* Update 76.1C.4
+/* Update 77 (Board tab). Previously 76.1C.4
    Each worker serves only its verified release snapshot. Keep the cache version and
    the byte digests in sync whenever the HTML, worker, or a listed asset changes. */
-const APP_CACHE = 'nba-tracker-shell-v76-1c4';
-const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b'];
+const APP_CACHE = 'nba-tracker-shell-v77-board';
+const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4'];
 const SHELL_ASSETS = {
-  'index.html': '11f6fb3d0644c94c2381fdaaa0ad8e1ef52cdb91bc36f6e50345536be96f2a03',
+  'index.html': '79f8d8ca5e459bb25355b7478141e0ce2fed876775f4324279f1a2dcf5199a9b',
   'manifest.webmanifest': 'dfb69b7aa5ac76618bce020360a3a90fae7b6b03a12756c51165eaff160047bb',
   'icon.svg': '7e9f601c59e9d6a1461dc24713054dbf948dc841d427bd0ebcb3164c5f784cab',
   'research-center.mjs': '5f4489ba51d876b6a9dfb02976f2405c5262e7bfe4ad2987d82ad97e97aeb240',
