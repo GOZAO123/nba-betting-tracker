@@ -100,7 +100,8 @@ export function parseEspnSummary(summary, identity) {
           if (values[KEYS[key]] === null && key !== 'plusMinus') problems.push(key);
         }
       });
-      if (!(values.minutes > 0)) continue;                            // a 0-minute line is not an appearance
+      // Not marked "did not play" but 0 minutes: on court for seconds. Kept, as NBA.com does, because
+      // Betano.pt lets a player bet stand when the player took the court at all (owner, 10 Dec 2026).
       if (values.reb !== values.oreb + values.dreb) problems.push('REB!=OREB+DREB');
       let playerId = identity.playerId(name, teamId);
       let isNew = false;

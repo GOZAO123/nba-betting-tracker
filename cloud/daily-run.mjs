@@ -35,6 +35,7 @@ import { readBetanoLines } from '../odds/betano-lines.mjs';
 import { fitBestModel, MODEL_VERSION } from '../odds/best-model.mjs';
 import { seasonEndingYear } from '../history/nba-stats-gamelog.mjs';
 import catalogue from '../functions/betano-catalogue.json' with { type: 'json' };
+import { qualityReport, formatQuality } from '../history/data-quality.mjs';
 import { accessToken } from './google-auth.mjs';
 import { firestore } from './firestore-rest.mjs';
 
@@ -131,7 +132,7 @@ export function boardDocument(board, snapshot) {
 
 // Bump when the run writes new or differently shaped tracking files or app documents:
 // the next run then does a full pass even without a new snapshot or game.
-export const RUN_FORMAT = 3;   // 3: rows carry game, teams and morning price (board redesign)
+export const RUN_FORMAT = 4;   // 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
 
 export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.now(), fetchImpl = fetch, log = console.log, fitSeason = FIT_SEASON }) {
   const token = await accessToken(serviceAccount, { fetchImpl });
@@ -166,6 +167,12 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
       log('No new snapshot and no new game: nothing else to do.');
       return { skipped: true };
     }
+
+    // NBA-13: data-quality report after every import, saved with the tracking files.
+    const quality = qualityReport(store.db);
+    mkdirSync(join(dataDir, 'tracking'), { recursive: true });
+    writeFileSync(join(dataDir, 'tracking', 'data-quality.md'), formatQuality(quality) + '\n');
+    log(`Data quality: ${quality.problems === 0 ? 'no hard problems' : `${quality.problems} hard problems (see tracking/data-quality.md)`}.`);
 
     // 4. Results tracking.
     store.close();

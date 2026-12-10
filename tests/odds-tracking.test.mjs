@@ -36,8 +36,10 @@ test('closing line value, wins, losses, voids and pending games', () => {
   assert.deepEqual([s.result, s.actual, s.profit], ['win', 18, 1]);
   assert.equal(settleLine(store, { ...base, side: 'over' }, closing).result, 'loss');
   assert.equal(settleLine(store, { ...base, market: 'PRA' }, null).actual, 26);
-  assert.equal(settleLine(store, { ...base, playerId: 2 }, null).result, 'void');     // DNP
-  assert.equal(settleLine(store, { ...base, playerId: 3 }, null).result, 'void');     // no row, team played
+  // On court for seconds (0 minutes after rounding): the bet stands, as on Betano.pt.
+  assert.deepEqual([settleLine(store, { ...base, playerId: 2 }, null).result, settleLine(store, { ...base, playerId: 2 }, null).actual], ['win', 0]);
+  assert.equal(settleLine(store, { ...base, playerId: 2, side: 'over' }, null).result, 'loss');
+  assert.equal(settleLine(store, { ...base, playerId: 3 }, null).result, 'void');     // didn't play: no row, team played
   assert.equal(settleLine(store, { ...base, gameDate: '2026-12-10' }, null).result, 'pending');
   assert.equal(settleLine(store, base, null).clv, null);
 });
