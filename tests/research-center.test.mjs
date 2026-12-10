@@ -13,12 +13,12 @@ const demo = createSyntheticResearchDemo;
 const all = report => report.groups.flatMap(group => group.observations);
 const file = source => ({ size: Buffer.byteLength(source), text: async () => source });
 
-test('app shell opens on the Board, two linked tabs, viewport preferences and unique IDs (NBA-33)', () => {
+test('app shell opens on the Board, three linked tabs, viewport preferences and unique IDs (NBA-33)', () => {
   const html = read('index.html');
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(ids).size, ids.length);
   const tabs = [...html.matchAll(/data-tab="([a-z]+)"/g)].map(match => match[1]);
-  assert.deepEqual(tabs, ['board', 'games']);
+  assert.deepEqual(tabs, ['board', 'results', 'games']);
   assert.match(html, /id="tab-board" role="tab" data-tab="board" aria-controls="boardTab" aria-selected="true"/);
   assert.match(html, /id="tab-games" role="tab" data-tab="games" aria-controls="gamesTab" aria-selected="false"/);
   assert.match(html, /id="boardTab" role="tabpanel" aria-labelledby="tab-board"/);

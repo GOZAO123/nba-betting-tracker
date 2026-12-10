@@ -113,6 +113,47 @@ export function dayDocument({ day, board, takenAt, lines, morning }, { teamAbbr 
   };
 }
 
+// Results tab (10 Dec 2026): every finished highlight, in one document per month, plus an index
+// with the months and, per day, calibration counts for ALL morning lines (too many to store one
+// by one). Bins: the board's chance for its side, in 10% steps: [lines, sum of chances, wins].
+export function resultsDocuments(settled, { teamAbbr = new Map(), nowMs = Date.now() } = {}) {
+  const abbr = id => (id !== null && id !== undefined ? teamAbbr.get(id) ?? teamAbbr.get(Number(id)) ?? null : null);
+  const fixtureTeams = new Map();
+  for (const l of settled) {
+    if (!l.fixtureId || !l.teamId) continue;
+    const set = fixtureTeams.get(l.fixtureId) ?? new Set();
+    set.add(l.teamId);
+    fixtureTeams.set(l.fixtureId, set);
+  }
+  const sideChance = l => (l.side === 'over' ? l.pOver : 1 - l.pOver);
+  const round = (x, d = 4) => (Number.isFinite(x) ? Number(x.toFixed(d)) : null);
+  const finished = l => l.result === 'win' || l.result === 'loss' || l.result === 'void';
+  const months = new Map();
+  for (const l of settled) {
+    if (!l.highlight || !finished(l) || !l.day) continue;
+    const opponent = [...(fixtureTeams.get(l.fixtureId) ?? [])].find(id => id !== l.teamId) ?? null;
+    const row = { d: l.day, b: l.closingOnly ? 'c' : 'm', t: l.startTime ?? null, p: l.playerName, tm: abbr(l.teamId), op: abbr(opponent),
+      m: l.market, l: l.line, s: l.side, pr: l.price, pp: round(sideChance(l)), v: round(l.value), f: round(l.forecast, 1),
+      a: l.actual ?? null, res: l.result, pf: round(l.profit), clv: round(l.clv) };
+    const month = l.day.slice(0, 7);
+    if (!months.has(month)) months.set(month, []);
+    months.get(month).push(row);
+  }
+  const days = new Map();
+  for (const l of settled) {
+    if (l.closingOnly || !(l.result === 'win' || l.result === 'loss') || !l.day || !Number.isFinite(l.pOver)) continue;
+    if (!days.has(l.day)) days.set(l.day, Array.from({ length: 10 }, () => [0, 0, 0]));
+    const p = sideChance(l), bin = days.get(l.day)[Math.min(9, Math.max(0, Math.floor(p * 10)))];
+    bin[0] += 1; bin[1] = round(bin[1] + p); bin[2] += l.result === 'win' ? 1 : 0;
+  }
+  const sortRows = rows => rows.sort((a, b) => a.d.localeCompare(b.d) || String(a.t).localeCompare(String(b.t)) || a.p.localeCompare(b.p));
+  return {
+    index: { schemaVersion: 1, updatedAt: new Date(nowMs).toISOString(), months: [...months.keys()].sort(),
+      days: [...days].sort((a, b) => a[0].localeCompare(b[0])).map(([d, calib]) => ({ d, calib })) },
+    months: Object.fromEntries([...months].sort((a, b) => a[0].localeCompare(b[0])).map(([m, rows]) => [m, { schemaVersion: 1, month: m, rows: sortRows(rows) }]))
+  };
+}
+
 // What the app needs from a board, small enough for one Firestore document.
 export function boardDocument(board, snapshot) {
   return {
@@ -132,7 +173,7 @@ export function boardDocument(board, snapshot) {
 
 // Bump when the run writes new or differently shaped tracking files or app documents:
 // the next run then does a full pass even without a new snapshot or game.
-export const RUN_FORMAT = 4;   // 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
+export const RUN_FORMAT = 5;   // 5: Results tab documents; 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
 
 export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.now(), fetchImpl = fetch, log = console.log, fitSeason = FIT_SEASON }) {
   const token = await accessToken(serviceAccount, { fetchImpl });
@@ -193,6 +234,11 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
       await db.set(`${owner}/days`, { schemaVersion: 2, updatedAt: new Date(nowMs).toISOString(), days: index.reverse() });
       log(`Boards written for ${recent.map(d => d.day).join(', ') || 'no day'}.`);
       await db.set(`${owner}/tracking`, { schemaVersion: 1, updatedAt: new Date(nowMs).toISOString(), days: tracking.days, summary: tracking.summary });
+      // Results tab: finished highlights per month, and the index (months + calibration counts).
+      const results = resultsDocuments(tracking.settled, { teamAbbr, nowMs });
+      for (const [month, monthDoc] of Object.entries(results.months)) await db.set(`${owner}/results-${month}`, monthDoc);
+      await db.set(`${owner}/results`, results.index);
+      log(`Results: ${Object.values(results.months).reduce((n, m) => n + m.rows.length, 0)} finished highlights in ${results.index.months.length} month(s).`);
     } finally {
       reopened.close();
     }

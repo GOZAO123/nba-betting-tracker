@@ -26,7 +26,7 @@ This is an **existing, working application**. Make small, testable changes. Neve
   4. writes `users/{uid}/researchBoards` for the app.
 
   Bump `RUN_FORMAT` in `cloud/daily-run.mjs` when a run should do one full pass after a code change.
-- **App:** two tabs only, 🎯 Board and 🏀 NBA Games (NBA-33). The backend is one function, `betanoSnapshotTick`.
+- **App:** three tabs: 🎯 Board, 📈 Results (finished highlights, profit/value/calibration charts; daily run writes `researchBoards/results` and `results-YYYY-MM`) and 🏀 NBA Games. The backend is one function, `betanoSnapshotTick`.
 - **Board:** every open Betano PT player line in PTS, REB, AST, 3PT, PR, PA, RA and PRA is scored by the tuned model (best-v2, fitted on 2025-26). Probability = 50% model + 50% Betano's margin-free price. Highlights need value of at least +3%, one per player and market, and never for role changes or uncertain or out injury status. The app's **🎯 Board** tab (first and default) shows boards per day, results and tracking. It is read-only.
 
 ## Working method

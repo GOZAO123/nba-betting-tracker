@@ -25,7 +25,17 @@ const boardDoc = { schemaVersion: 2, day: DAY, snapshotTakenAt: '2026-12-10T23:2
   rows: fixture.rows, morningHighlights: [] };
 const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ day: DAY, won: 0, lost: 0, openLines: 5, highlighted: 4 }] },
   [`users/U1/researchBoards/${DAY}`]: boardDoc,
-  [`users/U1/researchBoards/tracking`]: { schemaVersion: 1, updatedAt: '2026-12-10T23:21:00Z', days: [DAY], summary: {} } };
+  [`users/U1/researchBoards/tracking`]: { schemaVersion: 1, updatedAt: '2026-12-10T23:21:00Z', days: [DAY], summary: {} },
+  // Results tab: 3 nights x 2 boards x 6 finished highlights, plus calibration counts.
+  [`users/U1/researchBoards/results`]: { schemaVersion: 1, updatedAt: '2026-12-10T08:00:00Z', months: ['2026-12'],
+    days: ['2026-12-07', '2026-12-08', '2026-12-09'].map(d => ({ d, calib: Array.from({ length: 10 }, (_, i) => (i >= 4 && i <= 6 ? [20, 20 * (i / 10 + 0.05), 10 + i] : [0, 0, 0])) })) },
+  [`users/U1/researchBoards/results-2026-12`]: { schemaVersion: 1, month: '2026-12', rows: ['2026-12-07', '2026-12-08', '2026-12-09'].flatMap((d, di) =>
+    ['c', 'm'].flatMap(b => Array.from({ length: 6 }, (_, i) => {
+      const res = i === 5 ? 'void' : (i + di) % 2 ? 'win' : 'loss';
+      return { d, b, t: `${d}T23:00:00Z`, p: `Tester ${i}`, tm: 'CHI', op: 'ORL', m: ['PTS', 'REB', 'AST', 'PRA', 'PA', 'RA'][i], l: 10.5, s: i % 3 ? 'under' : 'over',
+        pr: 1.9, pp: 0.56, v: [0.04, 0.07, 0.12, 0.05, 0.09, 0.03][i], f: 9.5, a: res === 'void' ? null : 8, res,
+        pf: res === 'win' ? 0.9 : res === 'loss' ? -1 : 0, clv: b === 'm' ? -0.1 : null };
+    }))) } };
 
 const fakeModules = signedIn => ({
   'firebase-app.js': 'export const initializeApp=()=>({});',
@@ -75,7 +85,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       const { page, errors } = await openApp(browser, { viewport });
       await page.waitForSelector('.game-head', { timeout: 10000 });
       assert.equal(await page.isVisible('#login'), false, 'login hidden when signed in');
-      assert.deepEqual(await page.locator('.tabs [role=tab]').allInnerTexts(), ['🎯 Board', '🏀 NBA Games']);
+      assert.deepEqual(await page.locator('.tabs [role=tab]').allInnerTexts(), ['🎯 Board', '📈 Results', '🏀 NBA Games']);
       assert.match(await page.innerText('#boardStatus'), /Betano prices from/);
 
       // Highlights: grouped by game in tip-off order, statuses from the scoreboard.
@@ -104,6 +114,23 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
 
       // No horizontal scrolling of the page itself.
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'page fits the screen width');
+
+      // Results tab: tiles, the three charts, breakdowns and the paged list.
+      await page.click('#tab-results');
+      await page.waitForFunction(() => /finished highlights across 3 slate day/.test(document.getElementById('resStatus')?.innerText || ''), null, { timeout: 10000 });
+      assert.match(await page.innerText('#resTiles'), /18\s+finished highlights/);
+      assert.equal(await page.locator('#resProfit svg path.line-c').count(), 1);
+      assert.equal(await page.locator('#resProfit svg path.band').count(), 1);
+      assert.ok(await page.locator('#resClv svg circle').count() >= 3);
+      assert.ok(await page.locator('#resCalib svg circle').count() >= 3);
+      assert.match(await page.innerText('#resBreak'), /Market[\s\S]*Side[\s\S]*Value/);
+      assert.equal(await page.locator('.res-item').count(), 18);
+      await page.selectOption('#resResult', 'void');
+      assert.equal(await page.locator('.res-item').count(), 3);
+      await page.selectOption('#resResult', '');
+      await page.selectOption('#resGroup', 'm');
+      assert.match(await page.innerText('#resTiles'), /18\s+finished highlights/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Results tab fits the screen width');
 
       // NBA Games tab.
       await page.click('#tab-games');
