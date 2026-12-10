@@ -1,10 +1,10 @@
-/* Update 85 (Board redesign: sportsbook dark). Update 84 (Results: stacking section). Update 83 (Results tab). Update 82 (NBA-28: unused styles removed). Update 81 (chance for our side). Update 80 (Board highlights redesign). Update 79 (NBA-33: Board and NBA Games only). Update 78 (Board days and results). Previously 77, 76.1C.4
+/* Update 86 (Results redesign). Update 85 (Board redesign: sportsbook dark). Update 84 (Results: stacking section). Update 83 (Results tab). Update 82 (NBA-28: unused styles removed). Update 81 (chance for our side). Update 80 (Board highlights redesign). Update 79 (NBA-33: Board and NBA Games only). Update 78 (Board days and results). Previously 77, 76.1C.4
    Each worker serves only its verified release snapshot. Keep the cache version and
    the byte digests in sync whenever the HTML, worker, or a listed asset changes. */
-const APP_CACHE = 'nba-tracker-shell-v85-board-dark';
-const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-board', 'nba-tracker-shell-v78-board-days', 'nba-tracker-shell-v79-slim', 'nba-tracker-shell-v80-board-cards', 'nba-tracker-shell-v81-side-chance', 'nba-tracker-shell-v82-lean-css', 'nba-tracker-shell-v83-results', 'nba-tracker-shell-v84-stacking'];
+const APP_CACHE = 'nba-tracker-shell-v86-results-dark';
+const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-board', 'nba-tracker-shell-v78-board-days', 'nba-tracker-shell-v79-slim', 'nba-tracker-shell-v80-board-cards', 'nba-tracker-shell-v81-side-chance', 'nba-tracker-shell-v82-lean-css', 'nba-tracker-shell-v83-results', 'nba-tracker-shell-v84-stacking', 'nba-tracker-shell-v85-board-dark'];
 const SHELL_ASSETS = {
-  'index.html': 'd63b35d08c7bc131f7476c3950aa3e69f0bed19c28603402248ad2c2bf24f18b',
+  'index.html': '3a0cb17c65f57d467f21618182f1fe5d6b03b10d3f95a673096c3589c48482c8',
   'manifest.webmanifest': 'dfb69b7aa5ac76618bce020360a3a90fae7b6b03a12756c51165eaff160047bb',
   'icon.svg': '7e9f601c59e9d6a1461dc24713054dbf948dc841d427bd0ebcb3164c5f784cab',
 };
