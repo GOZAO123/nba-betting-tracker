@@ -26,13 +26,13 @@ const boardDoc = { schemaVersion: 2, day: DAY, snapshotTakenAt: '2026-12-10T23:2
 const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ day: DAY, won: 0, lost: 0, openLines: 5, highlighted: 4 }] },
   [`users/U1/researchBoards/${DAY}`]: boardDoc,
   [`users/U1/researchBoards/tracking`]: { schemaVersion: 1, updatedAt: '2026-12-10T23:21:00Z', days: [DAY], summary: {} },
-  // Results tab: 3 nights x 2 boards x 6 finished highlights, plus calibration counts.
+  // Results tab: 3 nights x 2 boards x 6 finished highlights (two on 'Tester 0': a stack), plus calibration counts.
   [`users/U1/researchBoards/results`]: { schemaVersion: 1, updatedAt: '2026-12-10T08:00:00Z', months: ['2026-12'],
     days: ['2026-12-07', '2026-12-08', '2026-12-09'].map(d => ({ d, calib: Array.from({ length: 10 }, (_, i) => (i >= 4 && i <= 6 ? [20, 20 * (i / 10 + 0.05), 10 + i] : [0, 0, 0])) })) },
   [`users/U1/researchBoards/results-2026-12`]: { schemaVersion: 1, month: '2026-12', rows: ['2026-12-07', '2026-12-08', '2026-12-09'].flatMap((d, di) =>
     ['c', 'm'].flatMap(b => Array.from({ length: 6 }, (_, i) => {
       const res = i === 5 ? 'void' : (i + di) % 2 ? 'win' : 'loss';
-      return { d, b, t: `${d}T23:00:00Z`, p: `Tester ${i}`, tm: 'CHI', op: 'ORL', m: ['PTS', 'REB', 'AST', 'PRA', 'PA', 'RA'][i], l: 10.5, s: i % 3 ? 'under' : 'over',
+      return { d, b, t: `${d}T23:00:00Z`, p: i < 2 ? 'Tester 0' : `Tester ${i}`, tm: 'CHI', op: 'ORL', m: ['PTS', 'REB', 'AST', 'PRA', 'PA', 'RA'][i], l: 10.5, s: i % 3 ? 'under' : 'over',
         pr: 1.9, pp: 0.56, v: [0.04, 0.07, 0.12, 0.05, 0.09, 0.03][i], f: 9.5, a: res === 'void' ? null : 8, res,
         pf: res === 'win' ? 0.9 : res === 'loss' ? -1 : 0, clv: b === 'm' ? -0.1 : null };
     }))) } };
@@ -124,6 +124,8 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.ok(await page.locator('#resClv svg circle').count() >= 3);
       assert.ok(await page.locator('#resCalib svg circle').count() >= 3);
       assert.match(await page.innerText('#resBreak'), /Market[\s\S]*Side[\s\S]*Value/);
+      assert.match(await page.innerText('#resStack'), /All highlights[\s\S]*Max 2 per player[\s\S]*Max 1 per player[\s\S]*Players with 2 or more/);
+      assert.match(await page.innerText('#resStack'), /3 stacks of 2\+ settled highlights: 0 all won, 0 all lost, 3 split/);
       assert.equal(await page.locator('.res-item').count(), 18);
       await page.selectOption('#resResult', 'void');
       assert.equal(await page.locator('.res-item').count(), 3);

@@ -1,10 +1,10 @@
-/* Update 83 (Results tab). Update 82 (NBA-28: unused styles removed). Update 81 (chance for our side). Update 80 (Board highlights redesign). Update 79 (NBA-33: Board and NBA Games only). Update 78 (Board days and results). Previously 77, 76.1C.4
+/* Update 84 (Results: stacking section). Update 83 (Results tab). Update 82 (NBA-28: unused styles removed). Update 81 (chance for our side). Update 80 (Board highlights redesign). Update 79 (NBA-33: Board and NBA Games only). Update 78 (Board days and results). Previously 77, 76.1C.4
    Each worker serves only its verified release snapshot. Keep the cache version and
    the byte digests in sync whenever the HTML, worker, or a listed asset changes. */
-const APP_CACHE = 'nba-tracker-shell-v83-results';
-const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-board', 'nba-tracker-shell-v78-board-days', 'nba-tracker-shell-v79-slim', 'nba-tracker-shell-v80-board-cards', 'nba-tracker-shell-v81-side-chance', 'nba-tracker-shell-v82-lean-css'];
+const APP_CACHE = 'nba-tracker-shell-v84-stacking';
+const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-board', 'nba-tracker-shell-v78-board-days', 'nba-tracker-shell-v79-slim', 'nba-tracker-shell-v80-board-cards', 'nba-tracker-shell-v81-side-chance', 'nba-tracker-shell-v82-lean-css', 'nba-tracker-shell-v83-results'];
 const SHELL_ASSETS = {
-  'index.html': 'dd22d5e22b68acd42542e153390a3162356b4f4506b4bd7813e7d251f462cfbd',
+  'index.html': 'fb0bca874c920368427f79915ebd65722379256fd94b70cce8f8a06ecfa7a182',
   'manifest.webmanifest': 'dfb69b7aa5ac76618bce020360a3a90fae7b6b03a12756c51165eaff160047bb',
   'icon.svg': '7e9f601c59e9d6a1461dc24713054dbf948dc841d427bd0ebcb3164c5f784cab',
 };
