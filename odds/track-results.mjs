@@ -268,7 +268,9 @@ export function run(argv) {
       const closingSettled = last.lines.map(line => ({ ...line, board: 'closing', ...settleLine(store, line, null) }));
       if (separate) settled.push(...closingSettled.filter(l => l.highlight).map(l => ({ ...l, closingOnly: true })));
       boards.push({ day, board: last, takenAt: last.snapshotTakenAt, lines: closingSettled,
-        morning: { takenAt: decisions.snapshotTakenAt, highlighted: decisions.lines.filter(l => l.highlight)
+        morning: { takenAt: decisions.snapshotTakenAt,
+          prices: Object.fromEntries(decisions.lines.map(l => [l.key, { over: l.over, under: l.under }])),
+          highlighted: decisions.lines.filter(l => l.highlight)
           .map(l => settled.find(x => x.board === 'morning' && x.key === l.key && x.gameDate === l.gameDate)) } });
       days.push(day);
     }

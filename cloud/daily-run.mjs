@@ -78,7 +78,24 @@ const resultCounts = lines => ({
 });
 
 // A slate day for the app, with short keys so a 15-game night still fits in one document.
-export function dayDocument({ day, board, takenAt, lines, morning }) {
+// Each row also carries its game (g), team and opponent abbreviations (tm, op) and, on a later
+// board of the day, the morning price for the same side (mo), for the app's price-move arrow.
+export function dayDocument({ day, board, takenAt, lines, morning }, { teamAbbr = new Map() } = {}) {
+  const fixtureTeams = new Map();
+  for (const l of lines) {
+    if (!l.fixtureId || !l.teamId) continue;
+    const set = fixtureTeams.get(l.fixtureId) ?? new Set();
+    set.add(l.teamId);
+    fixtureTeams.set(l.fixtureId, set);
+  }
+  const abbr = id => (id !== null && id !== undefined ? teamAbbr.get(id) ?? teamAbbr.get(Number(id)) ?? null : null);
+  const opponentOf = l => [...(fixtureTeams.get(l.fixtureId) ?? [])].find(id => id !== l.teamId) ?? null;
+  const separate = Boolean(morning?.takenAt) && morning.takenAt !== takenAt;
+  const morningPrice = l => {
+    const m = separate ? morning?.prices?.[l.key] : null;
+    const p = m ? (l.side === 'over' ? m.over : m.under) : null;
+    return Number.isFinite(p) ? p : null;
+  };
   return {
     schemaVersion: 2, day, snapshotTakenAt: takenAt, morningTakenAt: morning?.takenAt ?? null,
     modelVersion: board.modelVersion, modelWeight: board.modelWeight, minValue: board.minValue,
@@ -88,7 +105,8 @@ export function dayDocument({ day, board, takenAt, lines, morning }) {
     highlightResults: resultCounts(lines.filter(l => l.highlight)),
     rows: lines.map(l => ({ t: l.startTime, p: l.playerName, m: l.market, l: l.line, o: l.over, u: l.under,
       f: l.forecast, po: l.pOver, mp: l.modelPOver, s: l.side, v: l.value, h: l.highlight === true,
-      i: l.injuryStatus ?? null, r: l.roleChange === true, a: l.actual ?? null, res: l.result })),
+      i: l.injuryStatus ?? null, r: l.roleChange === true, a: l.actual ?? null, res: l.result,
+      g: l.fixtureId ?? null, tm: abbr(l.teamId), op: abbr(opponentOf(l)), mo: morningPrice(l) })),
     morningHighlights: (morning?.highlighted ?? []).filter(Boolean).map(l => ({ p: l.playerName, m: l.market, l: l.line, s: l.side,
       price: l.price, a: l.actual ?? null, res: l.result, clv: l.clv ?? null }))
   };
@@ -113,7 +131,7 @@ export function boardDocument(board, snapshot) {
 
 // Bump when the run writes new or differently shaped tracking files or app documents:
 // the next run then does a full pass even without a new snapshot or game.
-export const RUN_FORMAT = 2;
+export const RUN_FORMAT = 3;   // 3: rows carry game, teams and morning price (board redesign)
 
 export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.now(), fetchImpl = fetch, log = console.log, fitSeason = FIT_SEASON }) {
   const token = await accessToken(serviceAccount, { fetchImpl });
@@ -161,7 +179,8 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
       // One document per slate day: the last board of the day (what the app shows at night)
       // with each line's result, plus how the morning board's highlights did. Last 21 days.
       const recent = tracking.boards.slice(-21);
-      for (const day of recent) await db.set(`${owner}/${day.day}`, dayDocument(day));
+      const teamAbbr = new Map(reopened.db.prepare('SELECT team_id, abbreviation FROM team').all().map(t => [t.team_id, t.abbreviation]));
+      for (const day of recent) await db.set(`${owner}/${day.day}`, dayDocument(day, { teamAbbr }));
       const index = tracking.boards.slice(-60).map(day => ({ day: day.day, ...resultCounts(day.lines.filter(l => l.highlight)),
         openLines: day.board.openLines ?? day.lines.length, highlighted: day.lines.filter(l => l.highlight).length }));
       await db.set(`${owner}/days`, { schemaVersion: 2, updatedAt: new Date(nowMs).toISOString(), days: index.reverse() });
