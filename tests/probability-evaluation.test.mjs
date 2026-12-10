@@ -67,9 +67,8 @@ test('all eight markets have all six compatible models, with same-game combined 
   assert.equal(result.metrics.PTS[halfStratum].models.R0.scores.brier, 0.25);
 });
 
-test('legacy formulas match actual index.html and require the original training line', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const sourceCode = html.slice(html.indexOf('function btNormalCdf('), html.indexOf('function btWalkForward('));
+test('legacy formulas match the frozen app formulas and require the original training line', () => {
+  const sourceCode = readFileSync(new URL('./fixtures/legacy-analyzer-formulas.js', import.meta.url), 'utf8');
   const { btNextForecast, btMinutesAwareForecast } = new Function(sourceCode +
     '\nreturn {btNextForecast,btMinutesAwareForecast};')();
   const rows = history(20, i => ({ PTS: i === 18 ? null : i, MIN: i < 15 ? 29 : 14 }));

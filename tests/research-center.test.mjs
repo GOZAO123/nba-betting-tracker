@@ -13,25 +13,18 @@ const demo = createSyntheticResearchDemo;
 const all = report => report.groups.flatMap(group => group.observations);
 const file = source => ({ size: Buffer.byteLength(source), text: async () => source });
 
-test('same app shell opens on the Board, six linked sections, viewport preferences and unique IDs', () => {
+test('app shell opens on the Board, two linked tabs, viewport preferences and unique IDs (NBA-33)', () => {
   const html = read('index.html');
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(ids).size, ids.length);
-  for (const tab of ['board', 'scanner', 'games', 'analyzer', 'checklist', 'research']) {
-    assert.match(html, new RegExp('id="tab-' + tab + '" role="tab" data-tab="' + tab +
-      '" aria-controls="' + tab + 'Tab" aria-selected="' + (tab === 'board') + '"'));
-    assert.match(html, new RegExp('id="' + tab + 'Tab"[^>]*role="tabpanel" aria-labelledby="tab-' + tab + '"'));
-  }
-  assert.match(html, /id="researchTab"[^>]* hidden>/);
-  // Only the selected tab shows at start.
-  assert.match(html, /id="scannerTab"[^>]* hidden>/);
-  assert.match(html, /id="checklistTab"[^>]* hidden>/);
-  assert.match(html, /No report loaded/);
-  assert.match(html, /Loading Research Center/);
-  assert.match(html, /data-rc="import" disabled/);
-  assert.match(html, /data-rc="demo" disabled/);
-  assert.match(html, /import\('\.\/research-center\.mjs'\)/);
-  assert.match(html, /Research Center could not load completely/);
+  const tabs = [...html.matchAll(/data-tab="([a-z]+)"/g)].map(match => match[1]);
+  assert.deepEqual(tabs, ['board', 'games']);
+  assert.match(html, /id="tab-board" role="tab" data-tab="board" aria-controls="boardTab" aria-selected="true"/);
+  assert.match(html, /id="tab-games" role="tab" data-tab="games" aria-controls="gamesTab" aria-selected="false"/);
+  assert.match(html, /id="boardTab" role="tabpanel" aria-labelledby="tab-board"/);
+  assert.match(html, /id="gamesTab" role="tabpanel" aria-labelledby="tab-games" hidden>/);
+  // Removed parts stay removed: no ledger, checklist, OddsPapi diagnostics or callable functions.
+  assert.doesNotMatch(html.slice(html.indexOf('</style>')), /httpsCallable|firebase-functions|propResearchLedger|oddsPapi|scannerTab|analyzerTab|checklistTab|researchTab/);
   assert.match(html, /localStorage\.getItem\("nba-layout-mode"\)/);
   assert.match(html, /width=device-width,initial-scale=1,user-scalable=yes/);
   assert.match(html, /minimum-scale=0.25,maximum-scale=5,user-scalable=yes/);
@@ -198,24 +191,14 @@ test('renderer uses text nodes, fixed zero recommendations and no provider, Fire
   assert.match(source, /node\.textContent = text/);
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|localStorage|indexedDB|fetch\(|firebase/i);
   assert.match(source, /createElement\(tag\)/);
-  assert.match(read('index.html'), /No qualifying betting picks\. Validated betting recommendations: <strong>0<\/strong>/);
 });
 
-test('service worker allowlist covers every same-origin static or lazy Research Center dependency', () => {
+test('service worker caches exactly the app shell, with matching digests (NBA-33)', () => {
   const worker = read('sw.js');
-  const visited = new Set();
-  const walk = path => {
-    if (visited.has(path)) return;
-    visited.add(path);
-    assert.ok(worker.includes("'" + path + "'"), path);
-    const imports = [...read(path).matchAll(/(?:from\s+|import\()['"]\.\/([^'"]+\.mjs)['"]/g)];
-    for (const match of imports) walk(match[1]);
-  };
-  walk('research-center.mjs');
   assert.match(worker, /url\.origin !== APP_SCOPE\.origin/);
   const manifest = Object.fromEntries([...worker.matchAll(/'([^']+)': '([a-f0-9]{64})'/g)]
     .map(([, path, digest]) => [path, digest]));
-  assert.deepEqual(Object.keys(manifest).sort(), ['index.html', 'manifest.webmanifest', 'icon.svg', ...visited].sort());
+  assert.deepEqual(Object.keys(manifest).sort(), ['icon.svg', 'index.html', 'manifest.webmanifest']);
   for (const [path, digest] of Object.entries(manifest)) {
     assert.equal(createHash('sha256').update(read(path).replace(/\r\n/g, '\n')).digest('hex'), digest, path);
   }
