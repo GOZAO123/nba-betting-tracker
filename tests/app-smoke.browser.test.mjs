@@ -129,14 +129,19 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('#resProfit svg path.band').count(), 1);
       assert.ok(await page.locator('#resClv svg circle').count() >= 3);
       assert.ok(await page.locator('#resCalib svg circle').count() >= 3);
-      assert.match(await page.innerText('#resBreak'), /Market[\s\S]*Side[\s\S]*Value/);
+      assert.match(await page.innerText('#resBreak'), /MARKET[\s\S]*SIDE[\s\S]*VALUE/);
+      assert.ok(await page.locator('#resBreak .rb-row .rb-mid').count() >= 3, 'breakdown bars grow from a centre line');
+      assert.ok(await page.locator('#resBreak .rb-row.small').count() >= 1, 'small samples are faded');
       assert.match(await page.innerText('#resStack'), /All highlights[\s\S]*Max 2 per player[\s\S]*Max 1 per player[\s\S]*Players with 2 or more/);
       assert.match(await page.innerText('#resStack'), /3 stacks of 2\+ settled highlights: 0 all won, 0 all lost, 3 split/);
       assert.equal(await page.locator('.res-item').count(), 18);
+      assert.match(await page.locator('.res-item').first().innerText(), /(Over|Under) 10\.5 [A-Z]+[\s\S]*Tester/);
+      assert.match(await page.innerText('#resTiles'), /profit, 1u each/);
       await page.selectOption('#resResult', 'void');
       assert.equal(await page.locator('.res-item').count(), 3);
       await page.selectOption('#resResult', '');
-      await page.selectOption('#resGroup', 'm');
+      await page.click('#resultsTab .seg-b[data-g=m]');
+      assert.equal(await page.getAttribute('#resultsTab .seg-b[data-g=m]', 'aria-pressed'), 'true');
       assert.match(await page.innerText('#resTiles'), /18\s+finished highlights/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Results tab fits the screen width');
 
