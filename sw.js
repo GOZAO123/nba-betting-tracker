@@ -1,10 +1,10 @@
-/* Update 80 (Board highlights redesign). Update 79 (NBA-33: Board and NBA Games only). Update 78 (Board days and results). Previously 77, 76.1C.4
+/* Update 81 (chance for our side). Update 80 (Board highlights redesign). Update 79 (NBA-33: Board and NBA Games only). Update 78 (Board days and results). Previously 77, 76.1C.4
    Each worker serves only its verified release snapshot. Keep the cache version and
    the byte digests in sync whenever the HTML, worker, or a listed asset changes. */
-const APP_CACHE = 'nba-tracker-shell-v80-board-cards';
-const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-board', 'nba-tracker-shell-v78-board-days', 'nba-tracker-shell-v79-slim'];
+const APP_CACHE = 'nba-tracker-shell-v81-side-chance';
+const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-board', 'nba-tracker-shell-v78-board-days', 'nba-tracker-shell-v79-slim', 'nba-tracker-shell-v80-board-cards'];
 const SHELL_ASSETS = {
-  'index.html': 'c7b07798997314e21b369e877cf4e1b654ab63777ff24e37e5bab0003bd1bf0a',
+  'index.html': '216de6eaa8dc5d17c220e5c02103fa30ede635c00b1400853c3f1b297f130a19',
   'manifest.webmanifest': 'dfb69b7aa5ac76618bce020360a3a90fae7b6b03a12756c51165eaff160047bb',
   'icon.svg': '7e9f601c59e9d6a1461dc24713054dbf948dc841d427bd0ebcb3164c5f784cab',
 };
