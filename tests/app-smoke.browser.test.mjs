@@ -1,0 +1,133 @@
+// NBA-29: browser smoke test of the live app shell (index.html) in headless Chrome.
+// Firebase, ESPN and logos are faked; no network request leaves the browser. SYNTHETIC data.
+// Catches the failure that matters most: a script error that leaves the app blank.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const fixture = JSON.parse(readFileSync(join(root, 'tests/fixtures/app-smoke-data.json'), 'utf8'));
+const require = createRequire(import.meta.url);
+let chromium = null;
+for (const name of ['playwright-core', 'playwright']) {
+  try { ({ chromium } = require(name)); break; } catch { /* try the next one */ }
+}
+const executablePath = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/bin/chromium'].find(existsSync);
+const skip = !chromium ? 'Playwright is not installed' : false;
+
+const DAY = fixture.day;
+const boardDoc = { schemaVersion: 2, day: DAY, snapshotTakenAt: '2026-12-10T23:20:00Z', morningTakenAt: '2026-12-10T11:00:00Z',
+  modelVersion: 'best-v2', modelWeight: 0.5, minValue: 0.03, openLines: 5, players: 4, highlighted: 4, averageMargin: 0.14,
+  assumptions: [], listedOut: [], uncertainPlayers: [], roleChangePlayers: [], highlightResults: { won: 0, lost: 0 },
+  rows: fixture.rows, morningHighlights: [] };
+const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ day: DAY, won: 0, lost: 0, openLines: 5, highlighted: 4 }] },
+  [`users/U1/researchBoards/${DAY}`]: boardDoc,
+  [`users/U1/researchBoards/tracking`]: { schemaVersion: 1, updatedAt: '2026-12-10T23:21:00Z', days: [DAY], summary: {} } };
+
+const fakeModules = signedIn => ({
+  'firebase-app.js': 'export const initializeApp=()=>({});',
+  'firebase-auth.js': `export const getAuth=()=>({currentUser:null});export class GoogleAuthProvider{};
+    export const signInWithPopup=async()=>{};export const signInWithRedirect=async()=>{};export const getRedirectResult=async()=>null;
+    export const signOut=async()=>{};export const onAuthStateChanged=(a,cb)=>{setTimeout(()=>{a.currentUser=${signedIn ? "{uid:'U1'}" : 'null'};cb(a.currentUser)},20)};`,
+  'firebase-firestore.js': `const D=${JSON.stringify(data)};export const getFirestore=()=>({});export const doc=(db,...p)=>p.join('/');
+    export const getDocFromServer=async p=>({exists:()=>!!D[p],data:()=>D[p]});`
+});
+const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#888"/></svg>';
+const TYPES = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', svg: 'image/svg+xml', webmanifest: 'application/manifest+json' };
+
+async function openApp(browser, { viewport, signedIn = true }) {
+  const page = await browser.newPage({ viewport });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  const modules = fakeModules(signedIn);
+  await page.route('**/*', route => {
+    const url = route.request().url();
+    if (url.includes('gstatic.com/firebasejs')) return route.fulfill({ contentType: 'text/javascript', body: modules[url.split('/').pop()] });
+    if (url.includes('site.api.espn.com')) {
+      // The board's games, plus one game an hour from now for the NBA Games tab (it shows only today's games).
+      const events = fixture.scoreboard.events.map((e, i) => ({ id: `E${i}`, ...e }));
+      events.push({ id: 'ETAB', date: new Date(Date.now() + 3600000).toISOString(), status: { type: { state: 'pre', shortDetail: '' } },
+        competitions: [{ competitors: [{ homeAway: 'away', score: '0', team: { abbreviation: 'TST', displayName: 'Games Tab Testers' } },
+          { homeAway: 'home', score: '0', team: { abbreviation: 'QQQ', displayName: 'Home Testers' } }] }] });
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ events }), headers: { 'access-control-allow-origin': '*' } });
+    }
+    if (url.includes('a.espncdn.com')) return route.fulfill({ contentType: 'image/svg+xml', body: LOGO });
+    if (url.startsWith('http://app.test/')) {
+      const path = url.slice('http://app.test/'.length).split('?')[0] || 'index.html';
+      const file = join(root, path);
+      if (!existsSync(file)) return route.fulfill({ status: 404, body: '' });
+      return route.fulfill({ contentType: TYPES[path.split('.').pop()] || 'application/octet-stream', body: readFileSync(file) });
+    }
+    return route.abort();
+  });
+  await page.goto('http://app.test/index.html');
+  return { page, errors };
+}
+
+test('app shell: signed in, Board and NBA Games work on phone and desktop without errors', { skip, timeout: 60000 }, async () => {
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+      const { page, errors } = await openApp(browser, { viewport });
+      await page.waitForSelector('.game-head', { timeout: 10000 });
+      assert.equal(await page.isVisible('#login'), false, 'login hidden when signed in');
+      assert.deepEqual(await page.locator('.tabs [role=tab]').allInnerTexts(), ['🎯 Board', '🏀 NBA Games']);
+      assert.match(await page.innerText('#boardStatus'), /Betano prices from/);
+
+      // Highlights: grouped by game in tip-off order, statuses from the scoreboard.
+      const heads = await page.locator('.game-head').allInnerTexts();
+      assert.equal(heads.length, 2);
+      assert.match(heads[0], /CHI\s*@\s*ORL/);
+      assert.match(heads[0], /LIVE · Q2 5:01/);
+      assert.match(heads[1], /LAL\s*@\s*SAC/);
+      assert.equal(await page.locator('.hl-card').count(), 4, 'only highlighted rows become cards');
+      assert.match(await page.locator('.hl-card').first().innerText(), /U 18\.5 PTS/);
+      assert.equal(await page.locator('.chip.link').count(), 2, 'connected-lines badge on the player with two highlights');
+
+      // Card details: chance for our side and the price move since the morning.
+      await page.locator('.hl-card').first().evaluate(card => { card.open = true; });
+      const first = await page.locator('.hl-card').first().innerText();
+      assert.match(first, /Chance of U: 59% · model 69% · Betano 49%/);
+      assert.match(first, /2\.02 → 1\.95 ▼ market moved our way/);
+
+      // Filters.
+      await page.click('.mchip:text-is("PRA")');
+      assert.match(await page.innerText('.hl-count'), /^1 of 4 highlights/);
+      await page.click('.mchip:text-is("All")');
+      await page.check('text=Hide started games');
+      assert.match(await page.innerText('.hl-count'), /^1 of 4 highlights/, 'the live game is hidden');
+      await page.uncheck('text=Hide started games');
+
+      // No horizontal scrolling of the page itself.
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'page fits the screen width');
+
+      // NBA Games tab.
+      await page.click('#tab-games');
+      await page.waitForFunction(() => /Games Tab Testers/.test(document.getElementById('gamesList')?.innerText || ''), null, { timeout: 10000 });
+      assert.equal(await page.isVisible('#boardTab'), false);
+
+      assert.deepEqual(errors, [], `no script errors at ${viewport.width}px`);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('app shell: signed out shows only the sign-in panel', { skip, timeout: 30000 }, async () => {
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    const { page, errors } = await openApp(browser, { viewport: { width: 390, height: 844 }, signedIn: false });
+    await page.waitForTimeout(300);
+    assert.equal(await page.isVisible('#login'), true);
+    assert.equal(await page.isVisible('#app'), false);
+    assert.equal(await page.isVisible('#signout'), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

@@ -4,13 +4,19 @@ on:
   pull_request:
     paths:
       - "index.html"
+      - "sw.js"
       - "tests/research-dashboard.test.cjs"
+      - "tests/app-smoke.browser.test.mjs"
+      - "tests/fixtures/app-smoke-data.json"
       - ".github/workflows/frontend-checks.yml"
   push:
     branches: [main]
     paths:
       - "index.html"
+      - "sw.js"
       - "tests/research-dashboard.test.cjs"
+      - "tests/app-smoke.browser.test.mjs"
+      - "tests/fixtures/app-smoke-data.json"
       - ".github/workflows/frontend-checks.yml"
 
 permissions:
@@ -20,7 +26,7 @@ jobs:
   node22:
     name: Frontend scripts and research metrics
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,3 +34,11 @@ jobs:
           node-version: "22"
       - name: Offline frontend syntax and statistical tests
         run: node --test tests/research-dashboard.test.cjs
+      # NBA-29: the app in headless Chrome (the runner's own Chrome; no browser download),
+      # with Firebase and ESPN faked. Fails if a script error leaves the app blank.
+      - name: Install the Playwright driver (no browsers)
+        run: npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+      - name: Browser smoke test (phone and desktop)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: node --test tests/app-smoke.browser.test.mjs
