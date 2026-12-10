@@ -7,21 +7,6 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
-    // NBA Betting Tracker checklist. The signed-in owner may keep syncing
-    // this document from browser or Android as before.
-    match /users/{userId}/data/checklist {
-      allow read, write: if isOwner(userId);
-    }
-
-    // Prospective NBA player-prop research. Browsers may read their own
-    // ledger, but can NEVER create, edit, or delete these records directly.
-    // The authorized Cloud Functions use the Admin SDK (server IAM) for
-    // capture and ESPN Final settlement; they do not require a write rule.
-    match /users/{userId}/propResearchLedger/{recordId} {
-      allow read: if isOwner(userId);
-      allow create, update, delete: if false;
-    }
-
     // Daily research boards and results tracking (NBA-26), written only by the
     // daily run's service account. The owner may read them; nobody may write
     // from a browser.
@@ -30,7 +15,9 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Everything else is denied by default.
+    // Everything else is denied by default. The old checklist and research-ledger
+    // rules were removed with those features (NBA-33, Dec 2026); their data stays
+    // in Firestore but is no longer readable from a browser.
     // Do NOT re-add a permissive recursive /users/{userId}/{document=**}
     // write rule: Firestore ORs overlapping allow permissions.
   }
