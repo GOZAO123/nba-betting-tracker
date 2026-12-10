@@ -26,6 +26,7 @@ This is an **existing, working application**. Make small, testable changes. Neve
   4. writes `users/{uid}/researchBoards` for the app.
 
   Bump `RUN_FORMAT` in `cloud/daily-run.mjs` when a run should do one full pass after a code change.
+- **App:** two tabs only, 🎯 Board and 🏀 NBA Games (NBA-33). The backend is one function, `betanoSnapshotTick`.
 - **Board:** every open Betano PT player line in PTS, REB, AST, 3PT, PR, PA, RA and PRA is scored by the tuned model (best-v2, fitted on 2025-26). Probability = 50% model + 50% Betano's margin-free price. Highlights need value of at least +3%, one per player and market, and never for role changes or uncertain or out injury status. The app's **🎯 Board** tab (first and default) shows boards per day, results and tracking. It is read-only.
 
 ## Working method
@@ -46,8 +47,8 @@ This is an **existing, working application**. Make small, testable changes. Neve
 ## Security
 - **Never** ask for, show, log or commit API keys, tokens, Firebase credentials, service-account keys, or the owner's Firebase UID. Secrets live only in Google Secret Manager (`ODDSPAPI_API_KEY`, `GITHUB_DISPATCH_TOKEN`), GitHub Secrets (`FIREBASE_SERVICE_ACCOUNT` in `nba-betting-data`), or hidden prompts on the owner's PC.
 - **Never** perform production Firebase deploys, destructive changes or live Firestore writes outside the approved paths without the owner's explicit OK. Develop with mocks, synthetic fixtures and read-only inspection. The approved automatic writes are `betanoSnapshotTick` and the daily run.
-- Firestore rules: the owner has read/write on `users/{uid}/data/checklist`, and **read-only** access to `users/{uid}/propResearchLedger/{recordId}` and `users/{uid}/researchBoards/{doc}`. Browser creates, updates and deletes on research data stay denied. Do not add broad overlapping allow rules.
-- The trusted backend callables `ledgerCaptureProspective` and `ledgerSettleProspective` are the only supported ledger capture and settlement paths. Preserve their server timestamps, pre-tip-off guards, owner checks, exact ESPN event/team/athlete checks, transactions and frozen original fields.
+- Firestore rules: the owner has **read-only** access to `users/{uid}/researchBoards/{doc}`; everything else is denied to browsers. Do not add broad overlapping allow rules.
+- The old research ledger and checklist were retired in NBA-33 (Dec 2026). The ledger's records are exported in `nba-betting-data/exports/research-ledger.json`. Don't bring back browser writes or callable functions without the owner's approval.
 
 ## Cost and quota
 - **Budget is €0.** Anything that could cost money is raised with the owner first.
@@ -66,6 +67,6 @@ This is an **existing, working application**. Make small, testable changes. Neve
 ## Checks before a pull request
 - **Research and cloud code:** `node --experimental-vm-modules --test tests/*.test.mjs`
 - **Functions:** `npm run lint --prefix functions` and `npm test --prefix functions`. New files go into both scripts in `functions/package.json`.
-- **Frontend:** `node --test tests/research-dashboard.test.cjs`, plus `node --check` on **every inline script** in `index.html` (module scripts included). Check the startup order: an initialisation-order bug has blanked the app before. Render at phone width when the layout changes.
+- **Frontend:** `node --test tests/research-dashboard.test.cjs` (it also runs `node --check` on **every inline script** in `index.html`, module scripts included). Check the startup order: an initialisation-order bug has blanked the app before. Render at phone width when the layout changes.
 - CI runs the same three groups (`.github/workflows/*-checks.yml`).
 - Say plainly what still needs a browser, the emulator or the owner's live check.
