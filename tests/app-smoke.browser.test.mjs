@@ -94,15 +94,21 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(heads[0], /CHI\s*@\s*ORL/);
       assert.match(heads[0], /LIVE · Q2 5:01/);
       assert.match(heads[1], /LAL\s*@\s*SAC/);
-      assert.equal(await page.locator('.hl-card').count(), 4, 'only highlighted rows become cards');
-      assert.match(await page.locator('.hl-card').first().innerText(), /U 18\.5 PTS/);
-      assert.equal(await page.locator('.chip.link').count(), 2, 'connected-lines badge on the player with two highlights');
+      assert.equal(await page.locator('.pline').count(), 4, 'only highlighted rows become lines');
+      assert.equal(await page.locator('.pcard').count(), 3, 'one card per player');
+      assert.match(await page.locator('.pline').first().innerText(), /Under 18\.5 PTS[\s\S]*1\.95/);
+      assert.equal(await page.locator('.stack-badge').count(), 1, 'win-or-lose-together badge on the player with two highlights');
+      assert.equal(await page.locator('.pcard').first().locator('.pline').count(), 2, 'both of his lines sit in one card');
 
-      // Card details: chance for our side and the price move since the morning.
-      await page.locator('.hl-card').first().evaluate(card => { card.open = true; });
-      const first = await page.locator('.hl-card').first().innerText();
-      assert.match(first, /Chance of U: 59% · model 69% · Betano 49%/);
+      // Line details: chance for our side, the break-even mark and the price move since the morning.
+      const first = await page.locator('.pline').first().innerText();
+      assert.match(first, /Chance of Under\s*59%[\s\S]*model 69% · Betano 49%/);
+      assert.match(first, /break-even at this price \(51%\)/);
       assert.match(first, /2\.02 → 1\.95 ▼ market moved our way/);
+      assert.equal(await page.locator('.pline').first().locator('.cbar .ceven').count(), 1);
+
+      // Tonight summary.
+      assert.match(await page.innerText('.tonight'), /2\s+games[\s\S]*4\s+highlights/);
 
       // Filters.
       await page.click('.mchip:text-is("PRA")');
