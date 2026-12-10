@@ -413,7 +413,61 @@ main{width:100%;min-width:0}
 .rc-detail-terms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px}
 .rc-detail-terms>div{min-width:0}.rc-model p{margin:4px 0;font-size:.82rem}
 @media(max-width:375px){.rc-actions button{width:100%}.rc-card{padding:9px}}
-</style></head><body><main><div class="bar"><div><h1>🏀 NBA Betting Tracker</h1><p>Betano board and NBA games</p></div><div class="header-actions"><button id="layoutModeToggle" type="button" class="mini" aria-label="Switch between wide and mobile layouts">📱 Mobile view</button><button id="updateAppButton" type="button" class="mini" title="Load the newest app version from GitHub Pages">↻ Update app</button><button id="signout" hidden>Sign out</button></div></div><section class="panel" id="login"><h2>Sign in</h2><p>Sign in with Google to see your Betano board on any device.</p><button class="primary" id="signin">Continue with Google</button><p class="muted" id="loginmsg"></p></section><div id="app"><nav class="tabs" role="tablist" aria-label="App sections"><button type="button" id="tab-board" role="tab" data-tab="board" aria-controls="boardTab" aria-selected="true" tabindex="0">🎯 Board</button><button type="button" id="tab-games" role="tab" data-tab="games" aria-controls="gamesTab" aria-selected="false" tabindex="-1">🏀 NBA Games</button></nav><section id="boardTab" role="tabpanel" aria-labelledby="tab-board" class="panel board-panel"><header class="board-head"><div><span class="scanner-eyebrow">BETANO PT · AUTOMATIC DAILY BOARD</span><h2>🎯 Today's Board</h2><p class="muted">Every open Betano player line, scored by the model. Highlights are research candidates, not proven bets.</p></div><div class="board-day"><select id="boardDay" aria-label="Board day"><option value="">Latest</option></select><button id="boardRefresh" type="button" class="mini">↻ Refresh</button></div></header><p id="boardStatus" class="muted" role="status">Sign in to load the board.</p><div id="boardSummary" class="board-summary"></div><div id="boardNotes"></div><h3 class="board-h3">Highlighted</h3><div id="boardHighlights" class="board-cards"></div><div id="boardMorning"></div><details class="fold board-all"><summary>All lines ▾</summary><div class="board-filters"><input id="boardSearch" type="search" placeholder="Search player" aria-label="Search player" autocomplete="off"><select id="boardMarket" aria-label="Market"><option value="">All markets</option><option>PTS</option><option>REB</option><option>AST</option><option>3PT</option><option>PR</option><option>PA</option><option>RA</option><option>PRA</option></select><select id="boardSort" aria-label="Sort"><option value="value">Best value first</option><option value="time">Tip-off, then player</option></select></div><div class="board-table-wrap"><table class="board-table"><thead><tr><th>Tip-off</th><th>Player</th><th>Mkt</th><th>Line</th><th>Fcst</th><th>P(over)</th><th>Betano O / U</th><th>Side</th><th>Value</th><th>Result</th></tr></thead><tbody id="boardRows"></tbody></table></div></details><details class="fold board-tracking"><summary>Results tracking ▾</summary><div id="boardTracking" class="muted">Loading…</div></details><p class="muted notice">Built automatically after Betano's 11:00 snapshot and again from the closing snapshot before tip-off. Probabilities are half model, half Betano's margin-free price until tracked results justify more trust. Betano's margin on props is about 14%, so many days have no highlight. Bets are always your decision, placed by hand.</p></section><div id="gamesTab" role="tabpanel" aria-labelledby="tab-games" hidden><section class="panel" aria-label="NBA games dashboard"><div class="dashboard-head"><div><h2 style="margin:0">🏀 Today's NBA Games</h2><p class="muted" style="margin:5px 0 0">NBA schedule date (US Eastern Time) · Times shown on your device</p></div><button id="refreshGames" class="mini" type="button">↻ Refresh</button></div><div class="game-filters" role="group" aria-label="Filter NBA games"><button type="button" class="game-filter" data-game-filter="all" aria-pressed="true">All <span data-game-count="all">0</span></button><button type="button" class="game-filter" data-game-filter="pre" aria-pressed="false">Upcoming <span data-game-count="pre">0</span></button><button type="button" class="game-filter" data-game-filter="in" aria-pressed="false">Live <span data-game-count="in">0</span></button><button type="button" class="game-filter" data-game-filter="post" aria-pressed="false">Final <span data-game-count="post">0</span></button></div><div class="game-search"><input id="gameTeamSearch" type="search" placeholder="Search NBA teams…" aria-label="Search NBA games by team" autocomplete="off"><button id="clearGameSearch" type="button" class="mini" hidden>Clear</button></div><div id="gamesMessage" class="muted" role="status">Loading games…</div><div id="gamesList"></div><p id="gamesFilterEmpty" class="muted" hidden>No games match this filter.</p><p class="muted notice">Game data is provided by a free public ESPN endpoint and may be delayed or temporarily unavailable. Tap a completed game to view individual player box-score statistics. Tap a game to see available game details and player box scores.</p></section></div></div></main><script>
+
+/* Board highlights redesign (10 Dec 2026) */
+.hl-controls{display:grid;gap:8px;margin:4px 0 10px}
+.hl-chips{display:flex;flex-wrap:wrap;gap:6px}
+.mchip{padding:5px 10px;border-radius:999px;border:1px solid #344b67;background:#13233a;color:#c9d6e6;font-size:.85rem;min-height:32px}
+.mchip.on{background:#1f7a5a;border-color:#2fbf8a;color:#fff}
+.hl-opts{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:.88rem}
+.hl-opts select{min-width:170px}
+.hl-toggle{display:flex;align-items:center;gap:4px;color:#c9d6e6}
+.hl-count{margin:2px 0 6px;font-size:.84rem}
+.hl-legend{font-size:.8rem;margin:8px 0 4px}
+.game-group{display:grid;gap:6px;margin-bottom:10px}
+.game-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:6px 2px;border-bottom:1px solid #293c56}
+.gh-teams{display:flex;align-items:center;gap:6px;font-size:1rem}
+.gh-sep{color:#9fb0c7}
+.gh-time{color:#b2c5dc;font-size:.88rem}
+.gh-status{font-size:.8rem;padding:2px 8px;border-radius:999px;background:#1b2b42;color:#c9d6e6}
+.state-in .gh-status{background:#5a1f2a;color:#ffd1d8}
+.state-post .gh-status{background:#22324a;color:#9fb0c7}
+.team-logo{vertical-align:middle;object-fit:contain}
+.hl-card{background:#16314a;border:1px solid #2f8f6f;border-radius:12px;padding:0}
+.hl-sum{list-style:none;cursor:pointer;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto 64px;align-items:center;gap:6px 10px;padding:9px 12px}
+.hl-res{text-align:right;white-space:nowrap}
+.hl-sum::-webkit-details-marker{display:none}
+.hl-who{display:flex;align-items:center;gap:6px;min-width:0}
+.hl-name{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hl-team{font-size:.75rem;color:#9fb0c7}
+.hl-line{display:flex;gap:6px;align-items:baseline;white-space:nowrap}
+.hl-bet{color:#6de4b2;font-weight:700;font-size:1.02rem}
+.hl-price{color:#c9d6e6;font-size:.9rem}
+.hl-right{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.82rem;font-weight:700;white-space:nowrap}
+.chip.fc{background:#24446a;color:#e7f0ff}
+.chip.v-low{background:#1d4a3a;color:#9ff0cf}
+.chip.v-mid{background:#1f7a5a;color:#fff}
+.chip.v-strong{background:#2fbf8a;color:#062018}
+.chip.link{background:#4a3a1a;color:#ffd99a}
+.hl-card .res{font-weight:700;font-size:.88rem}
+.hl-body{padding:0 12px 10px;display:grid;gap:4px}
+.hl-fx{font-size:.95rem}
+.fc-text{color:#e7f0ff}
+.v-text{color:#6de4b2}
+.move{font-size:.84rem;color:#9fb0c7}
+.move.toward{color:#6de4b2}
+.move.away{color:#ffb38a}
+@media (max-width:700px){
+ .hl-sum{grid-template-columns:minmax(0,1fr) auto;padding:8px 10px;gap:4px 8px}
+ .hl-sum{position:relative}
+ .hl-who{grid-column:1 / span 2;grid-row:1;padding-right:58px}
+ .hl-res{position:absolute;top:8px;right:10px}
+ .hl-line{grid-column:1;grid-row:2}
+ .hl-right{grid-column:2;grid-row:2;flex-wrap:nowrap}
+ .hl-bet{font-size:.98rem}
+}
+</style></head><body><main><div class="bar"><div><h1>🏀 NBA Betting Tracker</h1><p>Betano board and NBA games</p></div><div class="header-actions"><button id="layoutModeToggle" type="button" class="mini" aria-label="Switch between wide and mobile layouts">📱 Mobile view</button><button id="updateAppButton" type="button" class="mini" title="Load the newest app version from GitHub Pages">↻ Update app</button><button id="signout" hidden>Sign out</button></div></div><section class="panel" id="login"><h2>Sign in</h2><p>Sign in with Google to see your Betano board on any device.</p><button class="primary" id="signin">Continue with Google</button><p class="muted" id="loginmsg"></p></section><div id="app"><nav class="tabs" role="tablist" aria-label="App sections"><button type="button" id="tab-board" role="tab" data-tab="board" aria-controls="boardTab" aria-selected="true" tabindex="0">🎯 Board</button><button type="button" id="tab-games" role="tab" data-tab="games" aria-controls="gamesTab" aria-selected="false" tabindex="-1">🏀 NBA Games</button></nav><section id="boardTab" role="tabpanel" aria-labelledby="tab-board" class="panel board-panel"><header class="board-head"><div><span class="scanner-eyebrow">BETANO PT · AUTOMATIC DAILY BOARD</span><h2>🎯 Today's Board</h2><p class="muted">Every open Betano player line, scored by the model. Highlights are research candidates, not proven bets.</p></div><div class="board-day"><select id="boardDay" aria-label="Board day"><option value="">Latest</option></select><button id="boardRefresh" type="button" class="mini">↻ Refresh</button></div></header><p id="boardStatus" class="muted" role="status">Sign in to load the board.</p><div id="boardSummary" class="board-summary"></div><div id="boardNotes"></div><h3 class="board-h3">Highlighted</h3><div id="hlControls" class="hl-controls"></div><div id="boardHighlights" class="board-cards"></div><p class="muted hl-legend">3PT = threes made · PR = points + rebounds · PA = points + assists · RA = rebounds + assists · PRA = points + rebounds + assists. 🔗 = several highlights on the same player: they win or lose together, so they are not separate bets.</p><div id="boardMorning"></div><details class="fold board-all"><summary>All lines ▾</summary><div class="board-filters"><input id="boardSearch" type="search" placeholder="Search player" aria-label="Search player" autocomplete="off"><select id="boardMarket" aria-label="Market"><option value="">All markets</option><option>PTS</option><option>REB</option><option>AST</option><option>3PT</option><option>PR</option><option>PA</option><option>RA</option><option>PRA</option></select><select id="boardSort" aria-label="Sort"><option value="value">Best value first</option><option value="time">Tip-off, then player</option></select></div><div class="board-table-wrap"><table class="board-table"><thead><tr><th>Tip-off</th><th>Team</th><th>Player</th><th>Mkt</th><th>Line</th><th>Fcst</th><th>P(over)</th><th>Betano O / U</th><th>Side</th><th>Value</th><th>Result</th></tr></thead><tbody id="boardRows"></tbody></table></div></details><details class="fold board-tracking"><summary>Results tracking ▾</summary><div id="boardTracking" class="muted">Loading…</div></details><p class="muted notice">Built automatically after Betano's 11:00 snapshot and again from the closing snapshot before tip-off. Probabilities are half model, half Betano's margin-free price until tracked results justify more trust. Betano's margin on props is about 14%, so many days have no highlight. Bets are always your decision, placed by hand.</p></section><div id="gamesTab" role="tabpanel" aria-labelledby="tab-games" hidden><section class="panel" aria-label="NBA games dashboard"><div class="dashboard-head"><div><h2 style="margin:0">🏀 Today's NBA Games</h2><p class="muted" style="margin:5px 0 0">NBA schedule date (US Eastern Time) · Times shown on your device</p></div><button id="refreshGames" class="mini" type="button">↻ Refresh</button></div><div class="game-filters" role="group" aria-label="Filter NBA games"><button type="button" class="game-filter" data-game-filter="all" aria-pressed="true">All <span data-game-count="all">0</span></button><button type="button" class="game-filter" data-game-filter="pre" aria-pressed="false">Upcoming <span data-game-count="pre">0</span></button><button type="button" class="game-filter" data-game-filter="in" aria-pressed="false">Live <span data-game-count="in">0</span></button><button type="button" class="game-filter" data-game-filter="post" aria-pressed="false">Final <span data-game-count="post">0</span></button></div><div class="game-search"><input id="gameTeamSearch" type="search" placeholder="Search NBA teams…" aria-label="Search NBA games by team" autocomplete="off"><button id="clearGameSearch" type="button" class="mini" hidden>Clear</button></div><div id="gamesMessage" class="muted" role="status">Loading games…</div><div id="gamesList"></div><p id="gamesFilterEmpty" class="muted" hidden>No games match this filter.</p><p class="muted notice">Game data is provided by a free public ESPN endpoint and may be delayed or temporarily unavailable. Tap a completed game to view individual player box-score statistics. Tap a game to see available game details and player box scores.</p></section></div></div></main><script>
 /* Layout preference is local to this device. Wide by default: desktop-width page
    automatically fits the phone, and pinch zoom remains enabled. No API usage. */
 (function(){
@@ -515,6 +569,145 @@ $('updateAppButton').addEventListener('click',async()=>{
  const slateDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()-6*3600000));
  const dayLabel=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',timeZone:'UTC'});
  let board=null,index=[],loadSeq=0;
+
+ // Highlight cards (10 Dec redesign): grouped by game, team logos, short market names, forecast
+ // and value chips, game status from ESPN's scoreboard, connected-lines badge, price move since
+ // the morning, filters and a compact mode. ESPN is read only when a board is shown or refreshed.
+ const SIDE={over:'O',under:'U'};
+ const ESPN_TO_NBA={GS:'GSW',NO:'NOP',NY:'NYK',SA:'SAS',UTAH:'UTA',WSH:'WAS'};
+ const NBA_TO_ESPN=Object.fromEntries(Object.entries(ESPN_TO_NBA).map(([e,n])=>[n,e]));
+ const MARKETS=['PTS','REB','AST','3PT','PR','PA','RA','PRA'];
+ const store={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+ const view={markets:new Set(store.get('board-hl-markets',[])),hideStarted:store.get('board-hl-hide-started',false),
+  sort:store.get('board-hl-sort','game'),compact:store.get('board-hl-compact',window.matchMedia('(max-width: 700px)').matches)};
+ let scoreboard={day:null,games:new Map(),at:0};
+ const logoUrl=abbr=>{const e=(NBA_TO_ESPN[abbr]||abbr||'').toLowerCase();return /^[a-z]{2,4}$/.test(e)?`https://a.espncdn.com/i/teamlogos/nba/500/${e}.png`:null};
+ function logo(abbr,size=22){
+  const g=scoreboard.games;let src=null;
+  for(const game of g.values()){const t=game.teams.find(t=>t.abbr===abbr);if(t?.logo){src=t.logo;break}}
+  src=src&&/^https:\/\/a\.espncdn\.com\//.test(src)?src:logoUrl(abbr);
+  if(!src)return el('span','',null);
+  const img=document.createElement('img');img.src=src;img.alt=abbr;img.width=size;img.height=size;img.loading='lazy';img.className='team-logo';
+  img.addEventListener('error',()=>img.remove());return img;
+ }
+ async function loadScoreboard(day,force=false){
+  if(!day)return;
+  if(!force&&scoreboard.day===day&&Date.now()-scoreboard.at<60000)return;
+  try{
+   const r=await fetch(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${day.replaceAll('-','')}`,{cache:'no-store'});
+   if(!r.ok)return;
+   const data=await r.json(),games=new Map();
+   for(const ev of data.events||[]){
+    const comp=ev.competitions?.[0]||{};
+    const teams=(comp.competitors||[]).map(c=>{const a=String(c.team?.abbreviation||'').toUpperCase();return{abbr:ESPN_TO_NBA[a]||a,home:c.homeAway==='home',score:c.score,logo:c.team?.logo||null}});
+    const key=teams.map(t=>t.abbr).sort().join('|');
+    games.set(key,{teams,state:ev.status?.type?.state||'pre',detail:ev.status?.type?.shortDetail||'',start:ev.date});
+   }
+   scoreboard={day,games,at:Date.now()};
+  }catch{/* ESPN unavailable: the board still shows, with times from Betano */}
+ }
+ function gameOf(rows){
+  const r=rows[0],pair=[r.tm,r.op].filter(Boolean);
+  let espn=pair.length===2?scoreboard.games.get(pair.slice().sort().join('|')):null;
+  if(!espn&&r.tm)espn=[...scoreboard.games.values()].find(g=>g.teams.some(t=>t.abbr===r.tm))||null;
+  let away=null,home=null;
+  if(espn){home=espn.teams.find(t=>t.home)?.abbr;away=espn.teams.find(t=>!t.home)?.abbr}
+  const teams=[...new Set(rows.map(x=>x.tm).filter(Boolean))];
+  if(!home){const all=[...new Set([...teams,...rows.map(x=>x.op).filter(Boolean)])].sort();away=all[0]||null;home=all[1]||null}
+  const start=rows.reduce((m,x)=>!m||String(x.t)<m?String(x.t):m,null);
+  const settled=rows.every(x=>x.res&&x.res!=='pending');
+  let state,label;
+  if(espn){state=espn.state;label=espn.state==='pre'?null:espn.state==='in'?`LIVE · ${espn.detail}`:`Final · ${espn.teams.find(t=>t.abbr===away)?.score??''}–${espn.teams.find(t=>t.abbr===home)?.score??''}`}
+  else{const started=Date.parse(start)<=Date.now();state=settled?'post':started?'in':'pre';label=settled?'Final':started?'Started':null}
+  if(state==='pre'){const mins=Math.round((Date.parse(start)-Date.now())/60000);label=mins>0?`starts in ${mins>=60?Math.floor(mins/60)+' h ':''}${mins%60} min`:'starting'}
+  return{away,home,sep:espn?'@':'·',start,state,label};
+ }
+ function chip(text,cls,title){const c=el('span',text,'chip '+(cls||''));if(title)c.title=title;return c}
+ function valueChip(v){return chip(pct(v),v>=0.10?'v-strong':v>=0.06?'v-mid':'v-low','Value: model-and-market probability × price − 1')}
+ function card(r,ctx){
+  const price=r.s==='over'?r.o:r.u;
+  const c=el('details',null,'hl-card');c.open=!view.compact;
+  const sum=el('summary',null,'hl-sum');
+  const bet=el('span',`${SIDE[r.s]||'?'} ${r.l} ${r.m}`,'hl-bet');bet.title=`${r.s==='over'?'Over':'Under'} ${r.l} ${MARKET[r.m]||r.m}`;
+  const who=el('span',null,'hl-who');if(r.tm)who.append(logo(r.tm,20));who.append(el('span',r.p,'hl-name'));if(r.tm)who.append(el('span',r.tm,'hl-team'));
+  const right=el('span',null,'hl-right');
+  right.append(el('span','F '+Number(r.f).toFixed(1),'chip fc'),valueChip(r.v));
+  if((ctx.perPlayer.get(r.p)||0)>1)right.append(chip('🔗'+ctx.perPlayer.get(r.p),'link',`${ctx.perPlayer.get(r.p)} highlights on ${r.p}: connected, not separate bets`));
+  const result=el('span',r.res&&r.res!=='pending'?(r.res==='win'?`✅ ${r.a}`:r.res==='loss'?`❌ ${r.a}`:'void'):'','res hl-res res-'+(r.res||'pending'));
+  sum.append(who,el('span',null,'hl-line'));sum.lastChild.append(bet,el('span','@ '+Number(price).toFixed(2),'hl-price'));sum.append(right,result);
+  const body=el('div',null,'hl-body');
+  const fx=el('div',null,'hl-fx');fx.append(el('span',`Line ${r.l}`),el('span',' → '),el('b',`Forecast ${Number(r.f).toFixed(1)}`,'fc-text'),el('span',` · value `),el('b',pct(r.v),'v-text'));
+  body.append(fx,el('div',`P(over) ${Math.round(100*r.po)}% (model ${Math.round(100*r.mp)}%) · Betano O ${Number(r.o).toFixed(2)} / U ${Number(r.u).toFixed(2)} · tip-off ${tip(r.t)}${r.op?` · vs ${r.op}`:''}`,'meta'));
+  if(Number.isFinite(r.mo)&&Number.isFinite(price)&&r.mo!==price){
+   const toward=price<r.mo;   // our side got shorter: the market moved our way
+   body.append(el('div',`Price since ${lisbon(board.morningTakenAt,{hour:'2-digit',minute:'2-digit'})}: ${Number(r.mo).toFixed(2)} → ${Number(price).toFixed(2)} ${toward?'▼ market moved our way':'▲ market moved away from us'}`,'move '+(toward?'toward':'away')));
+  }else if(Number.isFinite(r.mo))body.append(el('div',`Price since ${lisbon(board.morningTakenAt,{hour:'2-digit',minute:'2-digit'})}: unchanged at ${Number(price).toFixed(2)}`,'move'));
+  if((ctx.perPlayer.get(r.p)||0)>1)body.append(el('div',`🔗 ${ctx.perPlayer.get(r.p)} highlights on ${r.p} tonight: if he has a big or small night they tend to win or lose together.`,'meta'));
+  c.append(sum,body);return c;
+ }
+ function renderControls(){
+  const box=$b('hlControls');box.replaceChildren();if(!board)return;
+  const chips=el('div',null,'hl-chips');
+  const all=el('button','All','mchip'+(view.markets.size?'':' on'));all.type='button';
+  all.addEventListener('click',()=>{view.markets.clear();store.set('board-hl-markets',[]);renderHighlights()});chips.append(all);
+  for(const m of MARKETS){const b=el('button',m,'mchip'+(view.markets.has(m)?' on':''));b.type='button';b.title=MARKET[m];
+   b.addEventListener('click',()=>{view.markets.has(m)?view.markets.delete(m):view.markets.add(m);store.set('board-hl-markets',[...view.markets]);renderHighlights()});chips.append(b)}
+  const opts=el('div',null,'hl-opts');
+  const sort=el('select');sort.setAttribute('aria-label','Sort highlights');
+  for(const [v,t] of [['game','By game (tip-off)'],['value','Best value first']]){const o=el('option',t);o.value=v;sort.append(o)}
+  sort.value=view.sort;sort.addEventListener('change',()=>{view.sort=sort.value;store.set('board-hl-sort',view.sort);renderHighlights()});
+  const toggle=(label,key,prop)=>{const l=el('label',null,'hl-toggle');const i=document.createElement('input');i.type='checkbox';i.checked=view[prop];
+   i.addEventListener('change',()=>{view[prop]=i.checked;store.set(key,i.checked);renderHighlights()});l.append(i,document.createTextNode(' '+label));return l};
+  opts.append(sort,toggle('Hide started games','board-hl-hide-started','hideStarted'),toggle('Compact','board-hl-compact','compact'));
+  box.append(chips,opts);
+ }
+ function renderHighlights(){
+  const cards=$b('boardHighlights');cards.replaceChildren();renderControls();if(!board)return;
+  const all=(board.rows||[]).filter(r=>r.h);
+  if(!all.length){cards.append(el('p','No line reached the bar on this board. No pick is a valid answer.','muted'));return}
+  const perPlayer=new Map();for(const r of all)perPlayer.set(r.p,(perPlayer.get(r.p)||0)+1);
+  const byGame=new Map();
+  for(const r of all){const k=r.g||[r.tm,r.op].filter(Boolean).sort().join('|')||r.t;if(!byGame.has(k))byGame.set(k,[]);byGame.get(k).push(r)}
+  const games=[...byGame.values()].map(rows=>({rows,info:gameOf(rows)})).sort((a,b)=>String(a.info.start).localeCompare(String(b.info.start))||String(a.info.away).localeCompare(String(b.info.away)));
+  const gameOfRow=new Map();for(const g of games)for(const r of g.rows)gameOfRow.set(r,g);
+  const keep=r=>(!view.markets.size||view.markets.has(r.m))&&!(view.hideStarted&&gameOfRow.get(r).info.state!=='pre');
+  const ctx={perPlayer};
+  const shown=all.filter(keep);
+  const count=el('p',`${shown.length} of ${all.length} highlights${view.markets.size||view.hideStarted?' (filtered)':''}`,'muted hl-count');cards.append(count);
+  if(!shown.length){cards.append(el('p','No highlight matches these filters.','muted'));return}
+  const ORDER=Object.fromEntries(MARKETS.map((m,i)=>[m,i]));
+  const within=(a,b)=>String(a.tm).localeCompare(String(b.tm))||String(a.p).localeCompare(String(b.p))||(ORDER[a.m]-ORDER[b.m]);
+  if(view.sort==='value'){
+   for(const r of shown.slice().sort((a,b)=>(b.v??0)-(a.v??0))){
+    const g=gameOfRow.get(r).info;const c=card(r,ctx);
+    c.querySelector('.hl-body').prepend(el('div',`${[g.away,g.home].filter(Boolean).join(` ${g.sep} `)} · ${tip(g.start)}${g.label?' · '+g.label:''}`,'meta'));cards.append(c);
+   }
+   return;
+  }
+  for(const g of games){
+   const rows=g.rows.filter(keep).sort(within);if(!rows.length)continue;
+   const head=el('div',null,'game-head state-'+g.info.state);
+   const teams=el('span',null,'gh-teams');
+   if(g.info.away)teams.append(logo(g.info.away,24),el('b',g.info.away));
+   teams.append(el('span',g.info.sep,'gh-sep'));
+   if(g.info.home)teams.append(el('b',g.info.home),logo(g.info.home,24));
+   head.append(teams,el('span',tip(g.info.start),'gh-time'));
+   if(g.info.label)head.append(el('span',g.info.label,'gh-status'));
+   const group=el('div',null,'game-group');group.append(head);
+   for(const r of rows)group.append(card(r,ctx));
+   cards.append(group);
+  }
+ }
+ let tick=null;
+ function startTicker(){
+  if(tick)return;
+  tick=setInterval(async()=>{
+   if(document.hidden||!board||$b('boardTab').hidden)return;
+   const live=[...scoreboard.games.values()].some(g=>g.state==='in');
+   if(live&&Date.now()-scoreboard.at>120000)await loadScoreboard(board.day,true);   // refresh scores every 2 min only while a game is live
+   renderHighlights();
+  },60000);
+ }
  function renderRows(){
   const body=$b('boardRows');body.replaceChildren();if(!board)return;
   const q=$b('boardSearch').value.trim().toLowerCase(),m=$b('boardMarket').value,sort=$b('boardSort').value;
@@ -524,13 +717,13 @@ $('updateAppButton').addEventListener('click',async()=>{
   for(const r of rows.slice(0,500)){
    const tr=el('tr');if(r.h)tr.className='hl';
    const note=r.r?'role change':r.i&&r.i!=='out'?r.i:'';
-   tr.append(el('td',tip(r.t)),el('td',r.p+(note?' · '+note:'')),el('td',r.m),el('td',r.l,'num'),
+   tr.append(el('td',tip(r.t)),el('td',r.tm||'–'),el('td',r.p+(note?' · '+note:'')),el('td',r.m),el('td',r.l,'num'),
     el('td',r.f===null||r.f===undefined?'–':Number(r.f).toFixed(1),'num'),el('td',r.po===null||r.po===undefined?'–':Math.round(100*r.po)+'%','num'),
     el('td',`${Number(r.o).toFixed(2)} / ${Number(r.u).toFixed(2)}`),el('td',r.s||'–'),el('td',pct(r.v),'num '+((r.v??-1)>0?'pos':'neg')),
     el('td',resText(r),'res-'+(r.res||'pending')));
    body.append(tr);
   }
-  if(!rows.length){const tr=el('tr');const td=el('td','No lines match.');td.colSpan=10;tr.append(td);body.append(tr)}
+  if(!rows.length){const tr=el('tr');const td=el('td','No lines match.');td.colSpan=11;tr.append(td);body.append(tr)}
  }
  function render(){
   const sum=$b('boardSummary'),notes=$b('boardNotes'),cards=$b('boardHighlights'),morning=$b('boardMorning');
@@ -544,20 +737,11 @@ $('updateAppButton').addEventListener('click',async()=>{
   const note=(label,list)=>{if(list&&list.length){const p=el('p',null,'board-note');p.append(el('b',label+': '),document.createTextNode(list.join(', ')));notes.append(p)}};
   note('Listed out by ESPN',board.listedOut);note('Uncertain status, not highlighted',board.uncertainPlayers);note('Role change, not highlighted',board.roleChangePlayers);
   for(const a of board.assumptions||[])notes.append(el('p',a,'board-note'));
-  const hl=(board.rows||[]).filter(r=>r.h).sort((a,b)=>(b.v??0)-(a.v??0));
-  if(!hl.length)cards.append(el('p','No line reached the bar on this board. No pick is a valid answer.','muted'));
-  for(const r of hl){
-   const c=el('div',null,'board-card');
-   const price=r.s==='over'?r.o:r.u;
-   const who=el('div',r.p,'who');who.append(el('span',resText(r),'res res-'+(r.res||'pending')));
-   c.append(who,el('div',`${r.s==='over'?'Over':'Under'} ${r.l} ${MARKET[r.m]||r.m} @ ${Number(price).toFixed(2)}`,'bet'),
-    el('div',`Forecast ${Number(r.f).toFixed(1)} · P(over) ${Math.round(100*r.po)}% (model ${Math.round(100*r.mp)}%) · value ${pct(r.v)} · tip-off ${tip(r.t)}`,'meta'));
-   cards.append(c);
-  }
+  renderHighlights();
   const mh=board.morningHighlights||[];
   if(board.morningTakenAt&&board.morningTakenAt!==board.snapshotTakenAt){
    const box=el('details',null,'fold');box.append(el('summary',`Earlier board (${lisbon(board.morningTakenAt,{hour:'2-digit',minute:'2-digit'})}): ${mh.length} highlighted ▾`));
-   for(const r of mh)box.append(el('p',`${r.p} · ${r.s==='over'?'Over':'Under'} ${r.l} ${MARKET[r.m]||r.m} @ ${Number(r.price).toFixed(2)} · ${resText(r)}`,'board-note'));
+   for(const r of mh)box.append(el('p',`${r.p} · ${SIDE[r.s]||'?'} ${r.l} ${r.m} @ ${Number(r.price).toFixed(2)} · ${resText(r)}`,'board-note'));
    if(!mh.length)box.append(el('p','No highlights on the earlier board.','board-note'));
    morning.append(box);
   }
@@ -601,6 +785,7 @@ $('updateAppButton').addEventListener('click',async()=>{
    board=null;
    if(chosen){const snap=await getDocFromServer(doc(db,...base,chosen));if(seq!==loadSeq)return;if(snap.exists()&&snap.data().schemaVersion===2)board=snap.data()}
    render();
+   if(board){loadScoreboard(board.day,true).then(()=>{if(seq===loadSeq)renderHighlights()});startTicker()}
    if(!board){$b('boardStatus').textContent='No board yet. Boards appear after the first Betano snapshot with player lines.';return}
    const today=slateDay();
    let status=`${dayLabel(board.day)} · Betano prices from ${tip(board.snapshotTakenAt)} Lisbon · model ${board.modelVersion||'–'}`;
