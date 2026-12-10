@@ -87,6 +87,8 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.isVisible('#login'), false, 'login hidden when signed in');
       assert.deepEqual(await page.locator('.tabs [role=tab]').allInnerTexts(), ['🎯 Board', '📈 Results', '🏀 NBA Games']);
       assert.match(await page.innerText('#boardStatus'), /Betano prices from/);
+      // Phones open in Mobile view by default; wider screens keep the 800 px Wide view.
+      assert.match(await page.getAttribute('meta[name=viewport]', 'content'), viewport.width < 600 ? /width=device-width/ : /width=800/);
 
       // Highlights: grouped by game in tip-off order, statuses from the scoreboard.
       const heads = await page.locator('.game-head').allInnerTexts();
