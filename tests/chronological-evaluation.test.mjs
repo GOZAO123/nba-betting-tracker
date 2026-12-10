@@ -267,9 +267,9 @@ test('executes all four models and all eight same-game outcomes', () => {
   assert.deepEqual(partial.targets[0].actuals.PRA, { status: 'missing_statistics', value: null });
 });
 
-test('M2 matches the production point formula and its last-twelve market and minutes gates', () => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const compiled = new Function(html.slice(html.indexOf('function btNormalCdf('), html.indexOf('function btWalkForward(')) +
+test('M2 matches the legacy app point formula and its last-twelve market and minutes gates', () => {
+  const legacy = readFileSync(new URL('./fixtures/legacy-analyzer-formulas.js', import.meta.url), 'utf8');
+  const compiled = new Function(legacy +
     '\nreturn {btNextForecast,btMinutesAwareForecast};')();
   const t = target();
   const series = history('a', 20, i => ({ PTS: i === 19 ? null : i, MIN: i > 16 ? 7 : 30 }));

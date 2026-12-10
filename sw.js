@@ -1,26 +1,12 @@
-/* Update 78 (Board days and results). Update 77 (Board tab). Previously 76.1C.4
+/* Update 79 (NBA-33: Board and NBA Games only). Update 78 (Board days and results). Previously 77, 76.1C.4
    Each worker serves only its verified release snapshot. Keep the cache version and
    the byte digests in sync whenever the HTML, worker, or a listed asset changes. */
-const APP_CACHE = 'nba-tracker-shell-v78-board-days';
-const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-board'];
+const APP_CACHE = 'nba-tracker-shell-v79-slim';
+const PREVIOUS_SHELLS = ['nba-tracker-shell-v33-1', 'nba-tracker-shell-v76-1b', 'nba-tracker-shell-v76-1c4', 'nba-tracker-shell-v77-board', 'nba-tracker-shell-v78-board-days'];
 const SHELL_ASSETS = {
-  'index.html': '1e575c2dd966a407f1dcc20e8bced5cac602bdbf96b0fa1b2a2c480b84fa469d',
+  'index.html': 'baee84d260ffec419124b18d9209f40038dc8aa091fea47043f6c91dc9d49d9b',
   'manifest.webmanifest': 'dfb69b7aa5ac76618bce020360a3a90fae7b6b03a12756c51165eaff160047bb',
   'icon.svg': '7e9f601c59e9d6a1461dc24713054dbf948dc841d427bd0ebcb3164c5f784cab',
-  'research-center.mjs': '5f4489ba51d876b6a9dfb02976f2405c5262e7bfe4ad2987d82ad97e97aeb240',
-  'research-center-report.mjs': 'fc258b7737827b5be823c48c4aeee1cce804280fd217d16e94ed26584b1bbbca',
-  'research-center-demo.mjs': '3f9d4c658640f755659ec4677644824547bbea69e55b355add76a927df2a9c3e',
-  'research-candidate-ranking.mjs': 'eb9ca8c140be1a44fca4db5bd3368fa8764ecfa02e29b0d514d7f36e0b3bbe10',
-  'historical-evidence-adapter.mjs': '317c2b1f34946853e65317c9a04607e4bf2622f8eb3c377ad63b4de43a4f8f4a',
-  'player-statistical-features.mjs': '371eb4ef05ef5e2152207f2db268dd578897f7514e2241dc01dcb5d63904251f',
-  'player-projection.mjs': '75e09225f12750bb320f7f4f11f8a46a441aedcf38d9b969f5357462a8b2acba',
-  'market-probabilities.mjs': '93d0493ae7fd1286148479d6e386ff9f8a244697369fe1baba0403bd8c4cca70',
-  'market-count-distributions.mjs': '54ed1ba842133a1be4afe8d506638d40721dc42ebbe5f5546aa63b310a8e093e',
-  'chronological-evaluation.mjs': '2da35a34d5fedf08eea6d0e43d0c25673d1d7be59d8193598ede6e6f86e52fa1',
-  'chronological-evaluation-metrics.mjs': '97da67daab5ea2619f6119b7f2ce6abbf902314687e768b3e33cef3f05718532',
-  'probability-evaluation.mjs': 'a688d043df9875fb074619f71753a9f1168b7a0c372dcbccc49740b654f7b74a',
-  'probability-evaluation-metrics.mjs': 'd36fcbdba1bd5ff44b6ff26a7910c5777f9a69cc83a17d5703553f8619b26ab6',
-  'legacy-probability-comparators.mjs': '89cde1901d07e142d7f3d68658a9b53b9805f8ea09103f6bae42e57315147538',
 };
 const APP_SCOPE = new URL(self.registration.scope);
 const JAVASCRIPT_MIME = /^(?:text|application)\/(?:java|ecma)script(?:\s*;|$)/i;
