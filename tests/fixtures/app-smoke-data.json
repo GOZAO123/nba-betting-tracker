@@ -1,0 +1,19 @@
+{
+  "note": "SYNTHETIC data for the browser smoke test (NBA-29). Invented players; real team abbreviations only for logos.",
+  "day": "2026-12-10",
+  "rows": [
+    {"t":"2026-12-11T00:00:00Z","p":"Alpha Tester","tm":"CHI","op":"ORL","g":"F1","m":"PTS","l":18.5,"o":1.85,"u":1.95,"f":15.2,"po":0.41,"mp":0.31,"s":"under","v":0.12,"h":true,"i":null,"r":false,"a":null,"res":"pending","mo":2.02},
+    {"t":"2026-12-11T00:00:00Z","p":"Alpha Tester","tm":"CHI","op":"ORL","g":"F1","m":"PRA","l":30.5,"o":1.80,"u":1.95,"f":26.0,"po":0.42,"mp":0.33,"s":"under","v":0.07,"h":true,"i":null,"r":false,"a":null,"res":"pending","mo":1.95},
+    {"t":"2026-12-11T00:00:00Z","p":"Beta Tester","tm":"ORL","op":"CHI","g":"F1","m":"REB","l":6.5,"o":1.90,"u":1.90,"f":8.1,"po":0.60,"mp":0.70,"s":"over","v":0.04,"h":true,"i":null,"r":false,"a":null,"res":"pending","mo":1.82},
+    {"t":"2026-12-11T03:00:00Z","p":"Gamma Tester","tm":"LAL","op":"SAC","g":"F2","m":"AST","l":5.5,"o":1.75,"u":2.05,"f":6.9,"po":0.58,"mp":0.64,"s":"over","v":0.05,"h":true,"i":null,"r":false,"a":null,"res":"pending","mo":null},
+    {"t":"2026-12-11T03:00:00Z","p":"Delta Tester","tm":"SAC","op":"LAL","g":"F2","m":"3PT","l":2.5,"o":2.10,"u":1.70,"f":2.2,"po":0.45,"mp":0.40,"s":"under","v":-0.02,"h":false,"i":null,"r":false,"a":null,"res":"pending","mo":null}
+  ],
+  "scoreboard": {"events":[
+    {"date":"2026-12-11T00:00Z","status":{"type":{"state":"in","shortDetail":"Q2 5:01"}},"competitions":[{"competitors":[
+      {"homeAway":"away","score":"40","team":{"abbreviation":"CHI","displayName":"Chicago Testers"}},
+      {"homeAway":"home","score":"44","team":{"abbreviation":"ORL","displayName":"Orlando Testers"}}]}]},
+    {"date":"2026-12-11T03:00Z","status":{"type":{"state":"pre","shortDetail":"10:00 PM ET"}},"competitions":[{"competitors":[
+      {"homeAway":"away","score":"0","team":{"abbreviation":"LAL","displayName":"Los Angeles Testers"}},
+      {"homeAway":"home","score":"0","team":{"abbreviation":"SAC","displayName":"Sacramento Testers"}}]}]}
+  ]}
+}

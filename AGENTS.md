@@ -67,6 +67,7 @@ This is an **existing, working application**. Make small, testable changes. Neve
 ## Checks before a pull request
 - **Research and cloud code:** `node --experimental-vm-modules --test tests/*.test.mjs`
 - **Functions:** `npm run lint --prefix functions` and `npm test --prefix functions`. New files go into both scripts in `functions/package.json`.
-- **Frontend:** `node --test tests/research-dashboard.test.cjs` (it also runs `node --check` on **every inline script** in `index.html`, module scripts included). Check the startup order: an initialisation-order bug has blanked the app before. Render at phone width when the layout changes.
+- **Frontend:** `node --test tests/research-dashboard.test.cjs` (it also runs `node --check` on **every inline script** in `index.html`, module scripts included).
+- **App in a browser (NBA-29):** `node --test tests/app-smoke.browser.test.mjs` (needs `playwright-core` and Chrome; CI installs the driver and uses the runner's Chrome). It loads the app at phone and desktop width with fake Firebase/ESPN data and fails on any script error. Check the startup order: an initialisation-order bug has blanked the app before. Render at phone width when the layout changes.
 - CI runs the same three groups (`.github/workflows/*-checks.yml`).
 - Say plainly what still needs a browser, the emulator or the owner's live check.
