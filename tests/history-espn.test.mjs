@@ -22,7 +22,8 @@ function summary({ eventId = '401999001', date = '2099-12-20T00:30Z', final = tr
       { team: { id: '1', abbreviation: 'AAA' }, statistics: [{ keys: KEYS, athletes: [
         athlete(11, 'Test Player 1990100001', ['34', '27', '10-18', '3-7', '4-4', '6', '5', '2', '1', '0', '1', '5', '3', '+8']),
         athlete(12, 'Brand New Rookie', ['12', '4', '2-5', '0-1', '0-0', '2', '1', '0', '0', '1', '0', '2', '1', '-3']),
-        athlete(13, 'Bench Guy', [], { didNotPlay: true, reason: "COACH'S DECISION" })] }] },
+        athlete(13, 'Bench Guy', [], { didNotPlay: true, reason: "COACH'S DECISION" }),
+        athlete(14, 'Seconds Only', ['0', '0', '0-0', '0-0', '0-0', '1', '0', '0', '0', '0', '0', '1', '0', '0'])] }] },
       { team: { id: '2', abbreviation: 'BBB' }, statistics: [{ keys: KEYS, athletes: [
         athlete(21, 'Test Player 1990200001', ['36', '15', '6-14', '1-4', '2-2', '9', '3', '1', '2', '1', '4', '5', '2', '-8']),
         athlete(22, 'Broken Line', ['20', '5', '2-5', '0-1', '1-2', '7', '1', '0', '0', '0', '1', '2', '1', '0'])] }] }
@@ -44,18 +45,20 @@ test('an ESPN box score becomes store rows with NBA.com identities, and imports'
   const result = parseEspnSummary(summary(), storeIdentity(s));
   assert.equal(result.gameDate, '2099-12-19');                     // US date of a 00:30 UTC tip-off
   const { rows, rejected } = result.parsed;
-  assert.equal(rows.length, 3);                                    // the DNP and the broken line are left out
+  assert.equal(rows.length, 4);                                    // the DNP and the broken line are left out
+  const cameo = rows.find(r => r.playerName === 'Seconds Only');   // on court for seconds: kept (Betano.pt: the bet stands)
+  assert.deepEqual([cameo.minutes, cameo.reb], [0, 1]);
   assert.deepEqual(rejected.map(r => [r.name, r.reasons]), [['Broken Line', ['REB!=OREB+DREB']]]);
   const star = rows.find(r => r.playerId === 1990100001);
   assert.deepEqual([star.gameId, star.teamId, star.opponentTeamId, star.venue, star.minutes, star.pts, star.fgm, star.fga,
     star.fg3m, star.reb, star.ast, star.plusMinus], ['E401999001', 1990000001, 1990000002, 'home', 34, 27, 10, 18, 3, 6, 5, 8]);
   assert.equal(rows.find(r => r.playerName === 'Brand New Rookie').playerId, ESPN_ID_BASE + 12);
-  assert.deepEqual(result.newPlayers, ['Brand New Rookie']);
+  assert.deepEqual(result.newPlayers, ['Brand New Rookie', 'Seconds Only']);
   assert.equal(rows.find(r => r.playerId === 1990200001).venue, 'away');
 
   const raw = new TextEncoder().encode(JSON.stringify(summary()));
   s.importGameLog({ parsed: result.parsed, raw, source: 'espn summary', fetchedAt: '2100-01-01T00:00:00Z' });
-  assert.equal(s.db.prepare("SELECT COUNT(*) n FROM player_game WHERE game_id = 'E401999001'").get().n, 3);
+  assert.equal(s.db.prepare("SELECT COUNT(*) n FROM player_game WHERE game_id = 'E401999001'").get().n, 4);
   // Importing the same game again is skipped: same date and teams already stored.
   assert.equal(parseEspnSummary(summary(), storeIdentity(s)).skipped, 'already in the store');
 }));

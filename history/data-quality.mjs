@@ -74,7 +74,7 @@ export function qualityReport(db) {
   const teams = all(db, `SELECT team_id, abbreviation FROM team ORDER BY abbreviation`);
 
   // Imports.
-  // A few seconds on court rounds to 0 minutes: not an error, but settlement treats 0 minutes as void.
+  // A few seconds on court rounds to 0 minutes: not an error; settlement counts these as played.
   const cameo = one(db, `SELECT COUNT(*) AS n, MAX(pts) AS pts, MAX(reb) AS reb, MAX(ast) AS ast FROM player_game
       WHERE (minutes IS NULL OR minutes = 0) AND (COALESCE(pts,0) + COALESCE(reb,0) + COALESCE(ast,0)) > 0`);
   const imports = all(db, `SELECT source, season_start_year AS season, season_type AS type, COUNT(*) AS runs, SUM(rows_received) AS received,
@@ -121,7 +121,7 @@ export function formatQuality(r) {
   line(!r.playerTwoTeamsSameDay.length, `No player on two teams on one day: ${r.playerTwoTeamsSameDay.length}${ex(r.playerTwoTeamsSameDay)}`);
   line(!r.playerTwiceSameDay.length, `No player in two games on one day: ${r.playerTwiceSameDay.length}${ex(r.playerTwiceSameDay)}`);
   line(!r.missingNames, `Every player has a name: ${r.missingNames} without`);
-  L.push(`- ℹ️ Seconds-long appearances (0 minutes after rounding, but a stat recorded): ${r.cameo.n} rows, at most ${r.cameo.pts ?? 0} points / ${r.cameo.reb ?? 0} rebounds / ${r.cameo.ast ?? 0} assists. Settlement counts these as void.`);
+  L.push(`- ℹ️ Seconds-long appearances (0 minutes after rounding, but a stat recorded): ${r.cameo.n} rows, at most ${r.cameo.pts ?? 0} points / ${r.cameo.reb ?? 0} rebounds / ${r.cameo.ast ?? 0} assists. Settlement counts them as played, like Betano.pt.`);
   L.push(`- ℹ️ Different players with the same name (kept apart by ID; worth knowing when matching Betano names): ${r.sharedNames.length}${r.sharedNames.length ? ' — ' + r.sharedNames.slice(0, 6).map(s => `${s.name} (${s.ids.join(', ')})`).join('; ') : ''}`);
   L.push('', '## Imports', '', '| Source | Season | Type | Runs | Rows received | Rejected | Inserted | Corrected |', '| --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const i of r.imports) L.push(`| ${i.source} | ${i.season} | ${i.type} | ${i.runs} | ${i.received} | ${i.rejected} | ${i.inserted} | ${i.corrected} |`);

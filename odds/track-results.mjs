@@ -105,7 +105,9 @@ export function settleLine(store, line, closingByKey) {
   if (teamPlayed) {
     const row = store.db.prepare(`SELECT pg.* FROM player_game pg JOIN game g USING(game_id)
       WHERE pg.player_id = ? AND g.game_date = ?`).get(line.playerId, line.gameDate);
-    if (!row || !(row.minutes > 0)) result = 'void';
+    // Betano.pt: a player bet stands if the player took the court at all; void only if he didn't play.
+    // The box score lists only players who appeared, including seconds-long cameos at 0 minutes.
+    if (!row) result = 'void';
     else {
       actual = MARKET_STAT[line.market](row);
       const over = actual > line.line;
