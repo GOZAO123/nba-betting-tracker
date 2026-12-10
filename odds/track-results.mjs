@@ -264,10 +264,10 @@ export function run(argv) {
       const closingFile = join(values.tracking, `closing-${day}.json`);
       const closing = existsSync(closingFile) ? JSON.parse(readFileSync(closingFile, 'utf8')) : null;
       const closingByKey = closing ? new Map(Object.entries(closing.prices)) : null;
-      for (const line of decisions.lines) settled.push({ ...line, board: 'morning', ...settleLine(store, line, closingByKey) });
+      for (const line of decisions.lines) settled.push({ ...line, day, board: 'morning', ...settleLine(store, line, closingByKey) });
       // The last board of the day (what the app shows at night): results only.
       const separate = last.snapshotTakenAt !== decisions.snapshotTakenAt;
-      const closingSettled = last.lines.map(line => ({ ...line, board: 'closing', ...settleLine(store, line, null) }));
+      const closingSettled = last.lines.map(line => ({ ...line, day, board: 'closing', ...settleLine(store, line, null) }));
       if (separate) settled.push(...closingSettled.filter(l => l.highlight).map(l => ({ ...l, closingOnly: true })));
       boards.push({ day, board: last, takenAt: last.snapshotTakenAt, lines: closingSettled,
         morning: { takenAt: decisions.snapshotTakenAt,
