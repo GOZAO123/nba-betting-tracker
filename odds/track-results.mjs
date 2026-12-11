@@ -27,6 +27,7 @@ import { seasonEndingYear } from '../history/nba-stats-gamelog.mjs';
 import { readBetanoLines } from './betano-lines.mjs';
 import { fitBestModel, MODEL_VERSION } from './best-model.mjs';
 import { buildBoard } from './daily-board.mjs';
+import { SHADOWS, shadowHighlights, resultSummary, disagreementTable, formatShadowReport } from './shadow-boards.mjs';
 import catalogueFile from '../functions/betano-catalogue.json' with { type: 'json' };
 
 const MARKET_STAT = {
@@ -187,6 +188,21 @@ export function formatReport({ days, summary }) {
   return out.join('\n');
 }
 
+// Shadow boards vs the official board on the same days, and the disagreement table.
+export function shadowSummary(settled, shadowLines) {
+  const shadows = SHADOWS.map(rule => {
+    const lines = shadowLines.filter(l => l.shadow === rule.id);
+    const days = [...new Set(settled.filter(l => l.day >= rule.since).map(l => l.day))].sort();
+    return { id: rule.id, label: rule.label, since: rule.since, days,
+      morning: resultSummary(lines.filter(l => l.board === 'morning')), closing: resultSummary(lines.filter(l => l.board === 'closing')) };
+  });
+  const official = Object.fromEntries(SHADOWS.map(rule => [rule.id, {
+    morning: resultSummary(settled.filter(l => l.day >= rule.since && !l.closingOnly && l.highlight).map(l => ({ ...l, officialHighlight: true, officialSide: l.side }))),
+    closing: resultSummary(settled.filter(l => l.day >= rule.since && l.closingOnly).map(l => ({ ...l, officialHighlight: true, officialSide: l.side })))
+  }]));
+  return { shadows, official, disagreement: disagreementTable(settled.filter(l => !l.closingOnly)) };
+}
+
 function log(...args) { console.log(...args); }
 
 export function run(argv) {
@@ -217,6 +233,7 @@ export function run(argv) {
     };
     const readLines = name => readBetanoLines(JSON.parse(readFileSync(join(rawDir, name), 'utf8')), catalogueFile).lines;
     const settled = [];
+    const shadowLines = [];   // NBA-35: shadow boards, kept apart from the official numbers
     const days = [];
     const boards = [];
     const boardsDir = join(values.tracking, 'boards');
@@ -274,14 +291,21 @@ export function run(argv) {
           prices: Object.fromEntries(decisions.lines.map(l => [l.key, { over: l.over, under: l.under }])),
           highlighted: decisions.lines.filter(l => l.highlight)
           .map(l => settled.find(x => x.board === 'morning' && x.key === l.key && x.gameDate === l.gameDate)) } });
+      for (const rule of SHADOWS) {
+        if (day < rule.since) continue;
+        shadowLines.push(...shadowHighlights(decisions.lines, rule).map(l => ({ ...l, day, board: 'morning', ...settleLine(store, l, closingByKey) })));
+        if (separate) shadowLines.push(...shadowHighlights(last.lines, rule).map(l => ({ ...l, day, board: 'closing', ...settleLine(store, l, null) })));
+      }
       days.push(day);
     }
     const summary = summarise(settled);
-    const report = formatReport({ days, summary });
+    const shadow = shadowSummary(settled, shadowLines);
+    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow);
     writeFileSync(join(values.tracking, 'results.md'), report + '\n');
-    writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary, lines: settled }, null, 2));
+    writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary,
+      shadow: { shadows: shadow.shadows, official: shadow.official }, disagreement: shadow.disagreement, lines: settled, shadowLines }, null, 2));
     log(report);
-    return { days, summary, settled, boards };
+    return { days, summary, settled, boards, shadow, shadowLines };
   } finally {
     store.close();
   }
