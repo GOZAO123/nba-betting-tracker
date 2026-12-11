@@ -77,7 +77,8 @@ export function scoreSeason(store, model, { seasonStart, before = '9999-12-31', 
           if (line < 0.5) continue;
           const p = Math.min(0.999, Math.max(0.001, m.pOver(line)));
           out.push({ gameId: g.game_id, date: g.game_date, playerId: r.player_id, market, offset: k, line,
-            forecast: m.forecast, actual, p, over: actual > line ? 1 : 0, roleChange: f.roleChange });
+            forecast: m.forecast, actual, p, over: actual > line ? 1 : 0, roleChange: f.roleChange,
+            teamId: r.team_id, projMinutes, minutes: r.minutes });
         }
       }
     }

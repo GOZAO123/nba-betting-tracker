@@ -42,3 +42,11 @@ test('collect skips games already in the file and unfinished games', async () =>
   assert.equal(calls.filter(u => u.includes('summary')).length, 0);
   assert.equal(out.games.length, 1);
 });
+
+import { gameLineIndex, features } from '../history/minutes-study.mjs';
+test('game line index gives each team its own spread (NBA abbreviations)', () => {
+  const idx = gameLineIndex([{ gameDate: '2026-11-01', home: { abbr: 'NY' }, away: { abbr: 'GS' }, odds: { homeSpread: -4.5, overUnder: 220 } }]);
+  assert.deepEqual(idx.get('2026-11-01|NYK'), { teamSpread: -4.5, total: 220 });
+  assert.deepEqual(idx.get('2026-11-01|GSW'), { teamSpread: 4.5, total: 220 });
+  assert.deepEqual(features({ teamSpread: -16, total: 238, projMinutes: 34 }), [1, 1, 1, 1]);
+});
