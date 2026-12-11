@@ -143,6 +143,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('.res-item').count(), 18);
       assert.match(await page.locator('.res-item').first().innerText(), /(Over|Under) 10\.5 [A-Z]+[\s\S]*Tester/);
       assert.match(await page.innerText('#resTiles'), /profit, 1u each/);
+      assert.equal(await page.locator('#resTiles .rtile svg.spark').count(), 4, 'a trend line in each tile (3 nights)');
       await page.selectOption('#resResult', 'void');
       assert.equal(await page.locator('.res-item').count(), 3);
       await page.selectOption('#resResult', '');
