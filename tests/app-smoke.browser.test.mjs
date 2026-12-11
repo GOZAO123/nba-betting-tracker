@@ -63,6 +63,10 @@ async function openApp(browser, { viewport, signedIn = true }) {
       events.push({ id: 'ETAB', date: new Date(Date.now() + 3600000).toISOString(), status: { type: { state: 'pre', shortDetail: '' } },
         competitions: [{ competitors: [{ homeAway: 'away', score: '0', team: { abbreviation: 'TST', displayName: 'Games Tab Testers' } },
           { homeAway: 'home', score: '0', team: { abbreviation: 'QQQ', displayName: 'Home Testers' } }] }] });
+      // A finished game today (marked Final just now) for the winner styling.
+      events.push({ id: 'EFIN', date: new Date(Date.now() - 60000).toISOString(), status: { type: { state: 'post', shortDetail: 'Final' } },
+        competitions: [{ competitors: [{ homeAway: 'away', score: '101', team: { abbreviation: 'WIN', displayName: 'Winning Testers' } },
+          { homeAway: 'home', score: '99', team: { abbreviation: 'LOS', displayName: 'Losing Testers' } }] }] });
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ events }), headers: { 'access-control-allow-origin': '*' } });
     }
     if (url.includes('a.espncdn.com')) return route.fulfill({ contentType: 'image/svg+xml', body: LOGO });
@@ -151,6 +155,9 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       await page.click('#tab-games');
       await page.waitForFunction(() => /Games Tab Testers/.test(document.getElementById('gamesList')?.innerText || ''), null, { timeout: 10000 });
       assert.equal(await page.isVisible('#boardTab'), false);
+      assert.match(await page.innerText('#gamesList'), /TST[\s\S]*Games Tab Testers/, 'abbreviation and full name');
+      assert.match(await page.locator('.game-team-row.is-winner').first().innerText(), /WIN[\s\S]*101/, 'winner of a final game is marked');
+      assert.equal(await page.locator('.game-team-row.is-loser').count(), 1);
 
       assert.deepEqual(errors, [], `no script errors at ${viewport.width}px`);
       await page.close();
