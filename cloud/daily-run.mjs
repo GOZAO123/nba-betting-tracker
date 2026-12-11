@@ -11,7 +11,8 @@
 // Each run:
 //   1. rebuilds the box-score store from those files (a few seconds);
 //   2. adds finished games from ESPN (NBA.com doesn't answer cloud servers);
-//   3. copies the last 3 days of Betano snapshots and their injury reports from Firestore;
+//   3. copies the last 3 days of Betano snapshots and their injury reports from Firestore,
+//      and keeps each injury report in raw/injuries/ (NBA-38);
 //   4. updates results tracking;
 //   5. builds the board from the newest snapshot and writes it, with the tracking summary,
 //      to Firestore under the owner's account (read-only for the app).
@@ -71,6 +72,22 @@ function loadModel(store, modelsDir, fitSeason) {
   mkdirSync(modelsDir, { recursive: true });
   writeFileSync(file, JSON.stringify(model));
   return model;
+}
+
+// Copy snapshot injury reports (JSON) into the data repo as .json.gz, once each.
+export function saveInjuryReports(fromDir, toDir) {
+  if (!existsSync(fromDir)) return { saved: 0 };
+  let saved = 0;
+  for (const name of readdirSync(fromDir).filter(n => /^snapshot-injuries-.*\.json$/.test(n))) {
+    const target = join(toDir, name + '.gz');
+    if (existsSync(target)) continue;
+    const text = readFileSync(join(fromDir, name), 'utf8');
+    JSON.parse(text);   // never save a corrupt copy
+    mkdirSync(toDir, { recursive: true });
+    writeFileSync(target, gzipSync(Buffer.from(text, 'utf8')));
+    saved++;
+  }
+  return { saved };
 }
 
 const resultCounts = lines => ({
@@ -202,6 +219,10 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
     // 3. Snapshots and their injury reports.
     const oddsDir = join(workDir, 'raw', 'odds');
     await pullSnapshots({ days: 3, rawDir: oddsDir, nowMs, fetchImpl, token: () => token, log });
+    // NBA-38: keep every snapshot's injury report (names and statuses) in the data repo, so
+    // late news (who was listed at 11:00, at closing, and who really sat) can be measured.
+    const injuryCopy = saveInjuryReports(join(workDir, 'raw', 'injuries'), join(dataDir, 'raw', 'injuries'));
+    if (injuryCopy.saved) log(`Injury reports: ${injuryCopy.saved} saved to raw/injuries.`);
     const snapshots = (existsSync(oddsDir) ? readdirSync(oddsDir) : []).filter(n => n.startsWith('odds-by-tournaments-')).sort();
     const latest = snapshots.at(-1) ?? null;
     if (latest === state.lastSnapshot && espn.imported === 0 && state.format === RUN_FORMAT) {
