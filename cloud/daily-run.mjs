@@ -40,6 +40,22 @@ import { qualityReport, formatQuality } from '../history/data-quality.mjs';
 import { accessToken } from './google-auth.mjs';
 import { firestore } from './firestore-rest.mjs';
 import { guardSnapshots } from './snapshot-guard.mjs';
+import snapshotTiming from '../functions/betano-snapshot.js';
+
+// NBA-42: tracking/bookmaker-watch.json, one entry per slate day: did OddsPapi have Betano lines?
+export function recordBookmakerWatch(dataDir, dayDoc, log = () => {}) {
+  const watch = dayDoc?.data?.bookmakerWatch;
+  const day = dayDoc?.data?.slateDay;
+  if (!watch || !day) return null;
+  const file = join(dataDir, 'tracking', 'bookmaker-watch.json');
+  const all = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  if (JSON.stringify(all[day]) === JSON.stringify(watch)) return watch;
+  all[day] = watch;
+  mkdirSync(join(dataDir, 'tracking'), { recursive: true });
+  writeFileSync(file, JSON.stringify(all, null, 2));
+  log(`Bookmaker watch ${day}: ${watch.bookmaker} ${watch.ok ? `${watch.openLines} open lines in ${watch.games} games` : `not checked (${watch.reason})`}.`);
+  return watch;
+}
 
 const FIT_SEASON = '2025-26';
 const usDate = ms => new Date(ms - 12 * 3600000).toISOString().slice(0, 10);
@@ -200,6 +216,9 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
   // NBA-39: an empty morning snapshot must not cost the closing snapshot. Never blocks the run.
   try { await guardSnapshots({ db, nowMs, fetchImpl, log }); }
   catch (error) { log(`Snapshot guard skipped: ${error.message}`); }
+  // NBA-42: keep the daily count of the bookmaker we left (Betano) in the data repo.
+  try { recordBookmakerWatch(dataDir, await db.get(`betanoSnapshotDays/${snapshotTiming.slateDay(nowMs)}`), log); }
+  catch (error) { log(`Bookmaker watch not copied: ${error.message}`); }
   const statePath = join(dataDir, 'state.json');
   const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
 
