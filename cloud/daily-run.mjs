@@ -39,6 +39,7 @@ import catalogue from '../functions/betano-catalogue.json' with { type: 'json' }
 import { qualityReport, formatQuality } from '../history/data-quality.mjs';
 import { accessToken } from './google-auth.mjs';
 import { firestore } from './firestore-rest.mjs';
+import { guardSnapshots } from './snapshot-guard.mjs';
 
 const FIT_SEASON = '2025-26';
 const usDate = ms => new Date(ms - 12 * 3600000).toISOString().slice(0, 10);
@@ -196,6 +197,9 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
   const token = await accessToken(serviceAccount, { fetchImpl });
   const db = firestore(token, { fetchImpl });
   mkdirSync(workDir, { recursive: true });
+  // NBA-39: an empty morning snapshot must not cost the closing snapshot. Never blocks the run.
+  try { await guardSnapshots({ db, nowMs, fetchImpl, log }); }
+  catch (error) { log(`Snapshot guard skipped: ${error.message}`); }
   const statePath = join(dataDir, 'state.json');
   const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : {};
 

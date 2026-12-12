@@ -17,6 +17,14 @@ Owner-approved on 8 December 2026: two automatic OddsPapi snapshots of all Betan
 - 2 a day × 31 days = 62 of the 250 free monthly requests, leaving room for manual tests.
 - Games later in the evening get their closing snapshot at the same time as the first game, so it is not their exact closing line.
 
+### Empty morning snapshots (NBA-39, 12 Dec 2026)
+
+OddsPapi's copy of Betano often has no player props yet at 11:00 (9, 11 and 12 Dec: game markets only, 0 player lines, about 15 KB), while betano.pt already shows them. An empty morning stored no first tip-off, so the closing snapshot never ran, and it was never retried. The daily run (`cloud/snapshot-guard.mjs`) now repairs the day record `betanoSnapshotDays/<day>`, with no OddsPapi request of its own and no Firebase deploy:
+
+- **No first tip-off stored:** it writes the slate's earliest tip-off from ESPN's free scoreboard, so the closing snapshot runs about 40 minutes before it.
+- **Morning had 0 player lines:** once a day, from 16:00 Lisbon and at least an hour before tip-off, while the function still has a morning attempt left, it deletes `morningAt` and sets `morningRetryAt`. The function's next tick retakes the morning with its second allowed attempt. At most 1 extra request on empty days (worst case still 4 a day, under the 6-a-day guard).
+- Writes touch only those fields, and only if the record has not changed since it was read.
+
 ## Where the data goes
 
 Firestore, server-only (browser rules deny everything outside the checklist and the ledger):

@@ -44,6 +44,14 @@ export function firestore(token, { fetchImpl = fetch } = {}) {
     async set(path, data) {
       return call(`${ROOT}/${path}`, { method: 'PATCH', body: JSON.stringify({ fields: encode(data).mapValue.fields }) });
     },
+    // Only the named fields: a field set to undefined is deleted. With `updateTime`, the write
+    // fails (and changes nothing) if the document changed since it was read.
+    async update(path, data, { updateTime = null } = {}) {
+      const params = Object.keys(data).map(key => `updateMask.fieldPaths=${encodeURIComponent(key)}`);
+      if (updateTime) params.push(`currentDocument.updateTime=${encodeURIComponent(updateTime)}`);
+      const fields = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined).map(([k, v]) => [k, encode(v)]));
+      return call(`${ROOT}/${path}?${params.join('&')}`, { method: 'PATCH', body: JSON.stringify({ fields }) });
+    },
     // Every document of a collection, with its ID and decoded data (read-only).
     async list(path) {
       const docs = [];
