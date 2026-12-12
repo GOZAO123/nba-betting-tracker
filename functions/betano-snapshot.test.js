@@ -137,7 +137,7 @@ test("the day's tip-off comes from ESPN, then each pre-game snapshot sends exact
   const url = h.calls[0];
   assert.equal(url.origin + url.pathname, "https://api.oddspapi.io/v4/odds-by-tournaments");
   assert.equal(url.searchParams.get("tournamentIds"), "132");
-  assert.equal(url.searchParams.get("bookmaker"), "betano.pt");
+  assert.equal(url.searchParams.get("bookmaker"), "bwin.pt");
   const snap = h.db.docs.get("betanoSnapshots/2026-12-08-early");
   assert.deepEqual(snap.lines, [{ f: "fx1", p: "777", n: "Alpha Tester", m: "PTS", l: 24.5, o: 1.8, u: 1.95, a: true, c: "2026-12-08T10:00:00Z" }]);
   assert.equal(snap.openLineCount, 1);
@@ -236,4 +236,15 @@ test("injury statuses and team abbreviations are normalised", () => {
   const rows = parseEspnInjuries(ESPN);
   assert.equal(rows[0].team, "GSW");
   assert.throws(() => parseEspnInjuries({}), /Unexpected/);
+});
+
+test("each file is read with the bookmaker it holds: bwin.pt now, betano.pt in older snapshots", () => {
+  const { readBetanoLines, BOOKMAKER } = require("./betano-lines");
+  assert.equal(BOOKMAKER, "bwin.pt");
+  const bwin = ODDS.map(f => ({ ...f, bookmakerOdds: { "bwin.pt": f.bookmakerOdds["betano.pt"] } }));
+  assert.equal(readBetanoLines(bwin, CATALOGUE).lines.length, 1);
+  assert.equal(readBetanoLines(ODDS, CATALOGUE).lines.length, 1);                    // history stays readable
+  assert.equal(readBetanoLines(ODDS, CATALOGUE, { bookmaker: "bwin.pt" }).lines.length, 0);
+  const both = ODDS.map(f => ({ ...f, bookmakerOdds: { "betano.pt": {}, "bwin.pt": f.bookmakerOdds["betano.pt"] } }));
+  assert.equal(readBetanoLines(both, CATALOGUE).lines.length, 1);                    // bwin.pt first
 });

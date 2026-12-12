@@ -2,6 +2,10 @@
 
 Owner-approved on 8 December 2026 (NBA-19: morning + closing), changed on 12 December 2026 (NBA-40): four pre-game OddsPapi snapshots of all Betano PT NBA player lines a day, run by a Firebase scheduled function, within the 0 € budget. Reason for the change: OddsPapi's copy of Betano often had no player props at 11:00 (9, 11 and 12 Dec), although betano.pt had them by 06:00–07:00, so the morning request was mostly wasted. A board shortly before the games also knows far more of the day's injury news.
 
+## Bookmaker: bwin.pt since 12 Dec 2026 (NBA-42)
+
+From 11 Dec 2026 OddsPapi had no Betano site at all for new NBA games (290 bookmakers listed for POR–ATL on 12 Dec, none of them Betano), while bwin.pt (also licensed in Portugal) had about 400 player prices per game. The owner switched the project to bwin.pt and holds an account there. The snapshots ask for `bwin.pt`; older files hold `betano.pt` data and are read with the bookmaker they contain (`BOOKMAKERS` in `functions/betano-lines.js`). File and collection names keep "betano" for continuity. Results up to 10 Dec are Betano prices, results from 13 Dec are bwin.pt prices. Settlement still follows the rule "a player who took the court counts as played, void only if he didn't play"; bwin.pt's own rule is to be confirmed by the owner.
+
 ## What runs
 
 `betanoSnapshotTick` (europe-west1) wakes every 15 minutes, Lisbon time. While the day has no stored first tip-off, it reads ESPN's free scoreboard (at most hourly) and stores the earliest game of the slate day that has not started (`firstTipoff`, `games`). It calls OddsPapi only when a snapshot is due:

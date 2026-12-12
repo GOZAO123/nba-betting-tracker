@@ -1,5 +1,9 @@
 "use strict";
-// Read Betano Portugal NBA player-prop lines from OddsPapi (NBA-18).
+// Read Portuguese bookmaker NBA player-prop lines from OddsPapi (NBA-18; bwin.pt since NBA-42).
+//
+// NBA-42 (12 Dec 2026): OddsPapi lost Betano completely for NBA games from 11 Dec (no Betano
+// site among 290 bookmakers), so the snapshots now ask for bwin.pt, also licensed in Portugal.
+// Older files hold betano.pt data: each file is read with the bookmaker it contains.
 //
 // /v4/odds-by-tournaments gives, per game, prices keyed by OddsPapi market ID and outcome ID.
 // The line and the Over/Under side are not in those entries: they come from the market
@@ -16,7 +20,8 @@ const FAMILIES = Object.freeze({
   'Over Under Player Assists + Rebounds (incl. overtime)': 'RA',
   'Over Under Player Points + Assists + Rebounds (incl. overtime)': 'PRA'
 });
-const BOOKMAKER = 'betano.pt';
+const BOOKMAKER = 'bwin.pt';                          // the bookmaker the snapshots ask for
+const BOOKMAKERS = Object.freeze(['bwin.pt', 'betano.pt']);   // readable: current first, then history
 const NBA_TOURNAMENT = 132;
 
 const halfPoint = value => Number.isFinite(value) && value > 0 && Number.isInteger(value * 2) && !Number.isInteger(value);
@@ -59,13 +64,15 @@ function displayName(name) {
 }
 
 // One row per game, player, market and line, with both prices when Betano offers both.
-function readBetanoLines(oddsPayload, compact, { bookmaker = BOOKMAKER } = {}) {
+// `bookmaker` null: per game, the first of BOOKMAKERS present (a snapshot holds exactly one).
+function readBetanoLines(oddsPayload, compact, { bookmaker = null } = {}) {
   const fixtures = Array.isArray(oddsPayload) ? oddsPayload : oddsPayload?.data;
   if (!Array.isArray(fixtures)) throw new Error('Unexpected odds format.');
   const rows = new Map();
   const unknownMarkets = new Set();
   for (const fixture of fixtures) {
-    const book = fixture?.bookmakerOdds?.[bookmaker];
+    const slug = bookmaker ?? BOOKMAKERS.find(b => fixture?.bookmakerOdds?.[b]);
+    const book = slug ? fixture.bookmakerOdds[slug] : null;
     if (!book || fixture.statusId !== 0) continue;           // only games not started
     for (const [marketId, market] of Object.entries(book.markets ?? {})) {
       const def = compact.markets[marketId];
@@ -108,4 +115,4 @@ function normaliseName(name) {
     .replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, ' ').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-module.exports = { FAMILIES, BOOKMAKER, NBA_TOURNAMENT, compactCatalogue, displayName, readBetanoLines, normaliseName };
+module.exports = { FAMILIES, BOOKMAKER, BOOKMAKERS, NBA_TOURNAMENT, compactCatalogue, displayName, readBetanoLines, normaliseName };
