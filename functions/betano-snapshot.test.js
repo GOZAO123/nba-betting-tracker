@@ -137,7 +137,7 @@ test("the day's tip-off comes from ESPN, then each pre-game snapshot sends exact
   const url = h.calls[0];
   assert.equal(url.origin + url.pathname, "https://api.oddspapi.io/v4/odds-by-tournaments");
   assert.equal(url.searchParams.get("tournamentIds"), "132");
-  assert.equal(url.searchParams.get("bookmaker"), "betano.pt");
+  assert.equal(url.searchParams.get("bookmaker"), "bwin.pt");
   const snap = h.db.docs.get("betanoSnapshots/2026-12-08-early");
   assert.deepEqual(snap.lines, [{ f: "fx1", p: "777", n: "Alpha Tester", m: "PTS", l: 24.5, o: 1.8, u: 1.95, a: true, c: "2026-12-08T10:00:00Z" }]);
   assert.equal(snap.openLineCount, 1);
@@ -236,4 +236,34 @@ test("injury statuses and team abbreviations are normalised", () => {
   const rows = parseEspnInjuries(ESPN);
   assert.equal(rows[0].team, "GSW");
   assert.throws(() => parseEspnInjuries({}), /Unexpected/);
+});
+
+test("each file is read with the bookmaker it holds: bwin.pt now, betano.pt in older snapshots", () => {
+  const { readBetanoLines, BOOKMAKER } = require("./betano-lines");
+  assert.equal(BOOKMAKER, "bwin.pt");
+  const bwin = ODDS.map(f => ({ ...f, bookmakerOdds: { "bwin.pt": f.bookmakerOdds["betano.pt"] } }));
+  assert.equal(readBetanoLines(bwin, CATALOGUE).lines.length, 1);
+  assert.equal(readBetanoLines(ODDS, CATALOGUE).lines.length, 1);                    // history stays readable
+  assert.equal(readBetanoLines(ODDS, CATALOGUE, { bookmaker: "bwin.pt" }).lines.length, 0);
+  const both = ODDS.map(f => ({ ...f, bookmakerOdds: { "betano.pt": {}, "bwin.pt": f.bookmakerOdds["betano.pt"] } }));
+  assert.equal(readBetanoLines(both, CATALOGUE).lines.length, 1);                    // bwin.pt first
+});
+
+test("once a game day, after the first saved snapshot, one Betano request records counts only", async () => {
+  const h = harness();
+  const urls = [];
+  const fetchImpl = async url => { if (!String(url).includes("espn.com")) urls.push(new URL(url).searchParams.get("bookmaker")); return h.fetchImpl(url); };
+  for (let t = at("2026-12-08T21:30:00Z"); t <= at("2026-12-09T00:15:00Z"); t += 15 * 60000) {
+    await runSnapshotTick({ ...h, fetchImpl, watch: "betano.pt", nowMs: t });
+  }
+  assert.deepEqual(urls, ["bwin.pt", "betano.pt", "bwin.pt", "bwin.pt", "bwin.pt"]);   // 5 requests in the day
+  const watch = h.db.docs.get("betanoSnapshotDays/2026-12-08").bookmakerWatch;
+  assert.deepEqual({ ...watch, responseBytes: typeof watch.responseBytes },
+    { bookmaker: "betano.pt", at: "2026-12-08T21:30:00.000Z", ok: true, games: 1, lines: 1, openLines: 1, responseBytes: "number" });
+  assert.ok(!h.db.docs.has("betanoSnapshots/2026-12-08-betano"));                     // nothing stored but the counts
+
+  const spent = harness({ budget: 1 });                                                // the snapshot is never blocked by it
+  const r = await runSnapshotTick({ ...spent, watch: "betano.pt", nowMs: at("2026-12-08T21:30:00Z") });
+  assert.equal(r.kind, "early");
+  assert.equal(spent.db.docs.get("betanoSnapshotDays/2026-12-08").bookmakerWatch.reason, "budget");
 });

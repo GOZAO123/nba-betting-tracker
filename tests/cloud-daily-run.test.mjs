@@ -126,3 +126,17 @@ test('a full run: store rebuilt, snapshot pulled, decisions frozen, board and tr
     rmSync(dataDir, { recursive: true, force: true }); rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test('the daily Betano watch count is kept per slate day in the data repo (NBA-42)', async () => {
+  const { recordBookmakerWatch } = await import('../cloud/daily-run.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'watch-'));
+  try {
+    const watch = { bookmaker: 'betano.pt', at: '2026-12-13T19:30:00.000Z', ok: true, games: 0, lines: 0, openLines: 0 };
+    assert.deepEqual(recordBookmakerWatch(dir, { data: { slateDay: '2026-12-13', bookmakerWatch: watch } }), watch);
+    assert.equal(recordBookmakerWatch(dir, { data: { slateDay: '2026-12-14' } }), null);
+    recordBookmakerWatch(dir, { data: { slateDay: '2026-12-14', bookmakerWatch: { ...watch, openLines: 812 } } });
+    const saved = JSON.parse(readFileSync(join(dir, 'tracking', 'bookmaker-watch.json'), 'utf8'));
+    assert.deepEqual(Object.keys(saved), ['2026-12-13', '2026-12-14']);
+    assert.equal(saved['2026-12-14'].openLines, 812);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

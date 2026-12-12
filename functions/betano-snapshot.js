@@ -87,10 +87,10 @@ function compactLine(line) {
   };
 }
 
-async function fetchBetanoOdds({ fetchImpl, apiKey, timeoutMs = 25000 }) {
+async function fetchBetanoOdds({ fetchImpl, apiKey, timeoutMs = 25000, bookmaker = BOOKMAKER }) {
   const url = new URL("https://api.oddspapi.io/v4/odds-by-tournaments");
   url.searchParams.set("tournamentIds", String(NBA_TOURNAMENT));
-  url.searchParams.set("bookmaker", BOOKMAKER);
+  url.searchParams.set("bookmaker", bookmaker);
   url.searchParams.set("oddsFormat", "decimal");
   url.searchParams.set("language", "en");
   url.searchParams.set("apiKey", apiKey);
@@ -110,7 +110,38 @@ async function fetchBetanoOdds({ fetchImpl, apiKey, timeoutMs = 25000 }) {
 }
 
 // One scheduled tick. Everything outside this file is passed in, so tests need no cloud.
-async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetchImpl, serverTimestamp, afterSnapshot = null }) {
+// NBA-42: once per game day, after the day's first saved snapshot, one request for the
+// bookmaker we left (Betano), keeping only counts: has OddsPapi got its NBA lines back?
+// Never blocks or undoes the snapshot; a used-up budget just skips it.
+async function watchBookmaker({ dayRef, day, nowMs, catalogue, reserve, apiKey, fetchImpl, bookmaker }) {
+  const at = new Date(nowMs).toISOString();
+  try {
+    await reserve(1);
+  } catch {
+    await dayRef.set({ bookmakerWatch: { bookmaker, at, ok: false, reason: "budget" } }, { merge: true });
+    return;
+  }
+  const fetched = await fetchBetanoOdds({ fetchImpl, apiKey, bookmaker });
+  if (!fetched.ok) {
+    await dayRef.set({ bookmakerWatch: { bookmaker, at, ok: false, reason: fetched.status ? `HTTP ${fetched.status}` : fetched.reason } }, { merge: true });
+    return;
+  }
+  let lines = [];
+  let games = 0;
+  try {
+    const payload = JSON.parse(fetched.text);
+    lines = readBetanoLines(payload, catalogue, { bookmaker }).lines;
+    const fixtures = Array.isArray(payload) ? payload : payload?.data ?? [];
+    games = fixtures.filter(f => f?.bookmakerOdds?.[bookmaker] && slateDay(Date.parse(f.startTime)) === day).length;
+  } catch {
+    await dayRef.set({ bookmakerWatch: { bookmaker, at, ok: false, reason: "format" } }, { merge: true });
+    return;
+  }
+  const open = lines.filter(line => line.active && line.marketActive && line.twoSided).length;
+  await dayRef.set({ bookmakerWatch: { bookmaker, at, ok: true, games, lines: lines.length, openLines: open, responseBytes: Buffer.byteLength(fetched.text, "utf8") } }, { merge: true });
+}
+
+async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetchImpl, serverTimestamp, afterSnapshot = null, watch = null }) {
   const day = slateDay(nowMs);
   const dayRef = db.collection("betanoSnapshotDays").doc(day);
   // The slate's first tip-off from ESPN (free), stored once found. No games: nothing to do.
@@ -179,6 +210,9 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
   const update = { [`${kind}At`]: takenAt, [`${kind}Lines`]: lines.length, lastError: null };
   batch.set(dayRef, update, { merge: true });
   await batch.commit();
+  if (watch && !stored?.bookmakerWatch) {
+    await watchBookmaker({ dayRef, day, nowMs, catalogue, reserve, apiKey, fetchImpl, bookmaker: watch });
+  }
   const result = { slateDay: day, ran: true, kind, fixtures: fixtures.length, lines: lines.length, unknownMarkets: unknownMarketIds.length, rawStored, injuries: injuries ? injuries.length : null };
   // Only after the snapshot is safely saved: start the daily run (NBA-31). A failure here never
   // undoes the snapshot; the result is recorded on the day so it can be checked.

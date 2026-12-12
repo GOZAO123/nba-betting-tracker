@@ -24,8 +24,8 @@ test('only the first empty board of a day, frozen in this run, is checked', () =
 
 test('the alert names the day, the games and the snapshot time in Lisbon', () => {
   assert.equal(alertText(board('2026-12-12T20:45:00Z', 0), 9),
-    '2026-12-12: ESPN lists 9 NBA games, but the Betano snapshot at 20:45 Lisbon has 0 player lines. ' +
-    'OddsPapi is not delivering Betano PT odds for these games, so there is no board today.');
+    '2026-12-12: ESPN lists 9 NBA games, but the bwin.pt snapshot at 20:45 Lisbon has 0 player lines. ' +
+    'OddsPapi is not delivering bwin.pt odds for these games, so there is no board today.');
 });
 
 test('the run fails only when ESPN lists games for that day, and never calls OddsPapi', async () => {
@@ -41,7 +41,7 @@ test('the run fails only when ESPN lists games for that day, and never calls Odd
     const bad = await healthCheck({ dataDir: root, nowMs: at('2026-12-12T20:48:00Z'), fetchImpl: espn(games), log: m => logs.push(m) });
     assert.equal(bad.ok, false);
     assert.match(bad.message, /ESPN lists 2 NBA games/);
-    assert.match(logs.at(-1), /^::error title=No Betano lines::/);
+    assert.match(logs.at(-1), /^::error title=No bookmaker lines::/);
     const none = await healthCheck({ dataDir: root, nowMs: at('2026-12-12T20:48:00Z'), fetchImpl: espn([]), log: () => {} });
     assert.equal(none.ok, true);
     const down = await healthCheck({ dataDir: root, nowMs: at('2026-12-12T20:48:00Z'), fetchImpl: async () => new Response('x', { status: 503 }), log: () => {} });

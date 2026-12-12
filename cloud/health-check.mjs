@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// NBA-41: tell the owner the same day when OddsPapi has no Betano player lines.
+// NBA-41: tell the owner the same day when OddsPapi has no player lines for our bookmaker.
 //
 //   node cloud/health-check.mjs --data <nba-betting-data checkout>
 //
 // Last step of the daily run, after the data is saved. It fails the run on purpose (so GitHub
 // emails the owner, and pushes through the GitHub app) when the board frozen in this run has
-// 0 Betano player lines while ESPN lists NBA games for that slate day. Only the day's first
+// 0 player lines while ESPN lists NBA games for that slate day. Only the day's first
 // empty board fails, so a broken day gives one alert, not one per run. Never sends an
 // OddsPapi request.
 
@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import schedule from '../functions/espn-schedule.js';
 import snapshot from '../functions/betano-snapshot.js';
+import bookmakerLines from '../functions/betano-lines.js';
 
 export const FRESH_MINUTES = 20;   // a board frozen in this run (a run takes about 3 minutes)
 
@@ -31,8 +32,8 @@ export function boardToCheck(boards, nowMs) {
 
 export function alertText(board, games) {
   const at = new Date(Date.parse(board.snapshotTakenAt)).toLocaleString('en-GB', { timeZone: 'Europe/Lisbon', hour: '2-digit', minute: '2-digit' });
-  return `${board.slateDay}: ESPN lists ${games} NBA game${games === 1 ? '' : 's'}, but the Betano snapshot at ${at} Lisbon has 0 player lines. ` +
-    'OddsPapi is not delivering Betano PT odds for these games, so there is no board today.';
+  return `${board.slateDay}: ESPN lists ${games} NBA game${games === 1 ? '' : 's'}, but the ${bookmakerLines.BOOKMAKER} snapshot at ${at} Lisbon has 0 player lines. ` +
+    `OddsPapi is not delivering ${bookmakerLines.BOOKMAKER} odds for these games, so there is no board today.`;
 }
 
 export async function healthCheck({ dataDir, nowMs = Date.now(), fetchImpl = fetch, log = console.log }) {
@@ -41,12 +42,12 @@ export async function healthCheck({ dataDir, nowMs = Date.now(), fetchImpl = fet
     ? readdirSync(dir).filter(n => /^board-.*\.json$/.test(n)).map(n => JSON.parse(readFileSync(join(dir, n), 'utf8')))
     : [];
   const board = boardToCheck(boards, nowMs);
-  if (!board) { log('Betano lines: OK (no new empty board).'); return { ok: true }; }
+  if (!board) { log('Bookmaker lines: OK (no new empty board).'); return { ok: true }; }
   const espn = await schedule.fetchFirstTipoff({ fetchImpl, day: board.slateDay, nowMs: 0, slateDayOf: snapshot.slateDay });
-  if (!espn.ok) { log(`Betano lines: empty board on ${board.slateDay}, but ESPN could not be checked (${espn.status ?? espn.reason}).`); return { ok: true }; }
-  if (!espn.games) { log(`Betano lines: empty board on ${board.slateDay}, and ESPN lists no games. OK.`); return { ok: true }; }
+  if (!espn.ok) { log(`Bookmaker lines: empty board on ${board.slateDay}, but ESPN could not be checked (${espn.status ?? espn.reason}).`); return { ok: true }; }
+  if (!espn.games) { log(`Bookmaker lines: empty board on ${board.slateDay}, and ESPN lists no games. OK.`); return { ok: true }; }
   const message = alertText(board, espn.games);
-  log(`::error title=No Betano lines::${message}`);
+  log(`::error title=No bookmaker lines::${message}`);
   return { ok: false, message };
 }
 
