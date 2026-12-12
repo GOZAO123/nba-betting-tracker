@@ -20,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 
 const PROJECT = 'nba-betting-tracker-3979d';
 const BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
-const KINDS = ['morning', 'closing'];
+const KINDS = ['morning', 'early', 'mid', 'final', 'closing'];   // morning: NBA-19 days before 13 Dec 2026
 const injuryDir = rawDir => join(rawDir, '..', 'injuries');
 
 // Slate days (06:00–06:00 Lisbon) from today back, newest first.

@@ -55,10 +55,10 @@ async function reserveDiagnosticRequests(amount) {
   }
 }
 
-// NBA-19 — two automatic Betano snapshots a day, owner-approved on 8 Dec 2026
-// (morning from 11:00 Lisbon, closing about 40 minutes before the first tip-off).
-// The tick runs every 15 minutes but only calls OddsPapi when a snapshot is due: at most
-// 2 attempts per snapshot, so at most 4 requests a day, always through the shared
+// NBA-40 — four pre-game Betano snapshots a day, owner-approved on 12 Dec 2026 (replacing
+// NBA-19's morning + closing): 2h30, 1h30, 45 and 15 minutes before the first tip-off, read
+// from ESPN. The tick runs every 15 minutes but only calls OddsPapi when a snapshot is due:
+// normally 4 requests a day, at most 2 attempts per snapshot, always through the shared
 // 6-a-day guard above. Deploying it is a separate, owner-approved step.
 // NBA-31: right after a saved snapshot, start the GitHub daily run (GitHub's own schedule
 // drops runs). Fine-grained token, Actions: write on nba-betting-data only; never logged.

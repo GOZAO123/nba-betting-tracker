@@ -7,7 +7,7 @@
     "node": "22"
   },
   "scripts": {
-    "lint": "node --check index.js && node --check betano-lines.js && node --check betano-snapshot.js && node --check betano-snapshot.test.js && node --check espn-injuries.js && node --check github-dispatch.js && node --check github-dispatch.test.js",
+    "lint": "node --check index.js && node --check betano-lines.js && node --check betano-snapshot.js && node --check betano-snapshot.test.js && node --check espn-injuries.js && node --check espn-schedule.js && node --check github-dispatch.js && node --check github-dispatch.test.js",
     "test": "node --test betano-snapshot.test.js github-dispatch.test.js"
   },
   "dependencies": {
