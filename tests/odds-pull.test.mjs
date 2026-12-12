@@ -28,7 +28,7 @@ test('snapshots are copied once, read-only, with the same content as a manual re
     };
     const args = { days: 1, rawDir: dir, nowMs: Date.parse('2026-12-09T20:00:00Z'), fetchImpl, token: () => 'SYNTHETIC', log: () => {} };
     const first = await pullSnapshots(args);
-    assert.deepEqual(first, { saved: ['2026-12-09-morning'], skipped: [], missing: ['2026-12-09-closing'] });
+    assert.deepEqual(first, { saved: ['2026-12-09-morning'], skipped: [], missing: ['2026-12-09-early', '2026-12-09-mid', '2026-12-09-final', '2026-12-09-closing'] });
     assert.deepEqual(readdirSync(dir), ['odds-by-tournaments-132-betano.pt-2026-12-09T11-00-05Z.json']);
     assert.equal(readFileSync(join(dir, readdirSync(dir)[0]), 'utf8'), payload);
     assert.ok(requests.every(r => r.method === 'GET' && r.auth === 'Bearer SYNTHETIC'));

@@ -3,7 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const zlib = require("node:zlib");
-const { slateDay, dueSnapshot, slateFixtures, runSnapshotTick, fetchBetanoOdds } = require("./betano-snapshot");
+const { slateDay, dueSnapshot, scheduleDue, slateFixtures, runSnapshotTick, fetchBetanoOdds } = require("./betano-snapshot");
+const { slateStarts } = require("./espn-schedule");
 
 const at = iso => Date.parse(iso);
 
@@ -15,17 +16,30 @@ test("slate days run 06:00 to 06:00 Lisbon, in winter and summer time", () => {
   assert.equal(slateDay(at("2027-04-10T05:00:00Z")), "2027-04-10");   // 06:00 Lisbon
 });
 
-test("morning from 11:00 Lisbon, closing 40 minutes before the first tip-off, at most 2 attempts each", () => {
-  assert.equal(dueSnapshot(null, at("2026-12-08T10:59:00Z")), null);
-  assert.equal(dueSnapshot(null, at("2026-12-08T11:00:00Z")), "morning");
-  assert.equal(dueSnapshot({ attempts: { morning: 2 } }, at("2026-12-08T15:00:00Z")), null);
-  const day = { morningAt: "2026-12-08T11:00:00Z", firstTipoff: "2026-12-09T00:00:00.000Z" };
-  assert.equal(dueSnapshot(day, at("2026-12-08T23:19:00Z")), null);
-  assert.equal(dueSnapshot(day, at("2026-12-08T23:20:00Z")), "closing");
-  assert.equal(dueSnapshot(day, at("2026-12-09T00:00:00Z")), null);   // started: too late
-  assert.equal(dueSnapshot({ ...day, attempts: { closing: 2 } }, at("2026-12-08T23:30:00Z")), null);
-  assert.equal(dueSnapshot({ ...day, closingAt: "2026-12-08T23:20:00Z" }, at("2026-12-08T23:35:00Z")), null);
-  assert.equal(dueSnapshot({ morningAt: "x", firstTipoff: null }, at("2026-12-08T23:35:00Z")), null);   // no games
+test("four pre-game snapshots: 2h30, 1h30, 45 and 15 minutes before the first tip-off, at most 2 attempts each", () => {
+  const day = { firstTipoff: "2026-12-09T00:00:00.000Z" };
+  assert.equal(dueSnapshot({}, at("2026-12-08T22:00:00Z")), null);                  // no tip-off known: nothing
+  assert.equal(dueSnapshot(day, at("2026-12-08T11:00:00Z")), null);                 // no morning snapshot any more
+  assert.equal(dueSnapshot(day, at("2026-12-08T21:29:00Z")), null);
+  assert.equal(dueSnapshot(day, at("2026-12-08T21:30:00Z")), "early");
+  assert.equal(dueSnapshot(day, at("2026-12-08T22:30:00Z")), "mid");
+  assert.equal(dueSnapshot(day, at("2026-12-08T23:15:00Z")), "final");
+  assert.equal(dueSnapshot(day, at("2026-12-08T23:45:00Z")), "closing");
+  assert.equal(dueSnapshot(day, at("2026-12-09T00:00:00Z")), null);                 // started: too late
+  assert.equal(dueSnapshot({ ...day, earlyAt: "x" }, at("2026-12-08T22:15:00Z")), null);
+  assert.equal(dueSnapshot({ ...day, attempts: { early: 2 } }, at("2026-12-08T22:15:00Z")), null);
+  // A missed window is skipped, never taken late inside the next one.
+  assert.equal(dueSnapshot(day, at("2026-12-08T22:45:00Z")), "mid");
+  assert.equal(dueSnapshot({ ...day, midAt: "x" }, at("2026-12-08T23:00:00Z")), null);
+});
+
+test("ESPN's schedule is asked only while no tip-off is stored, at most hourly", () => {
+  assert.equal(scheduleDue(null, at("2026-12-08T07:00:00Z")), true);
+  assert.equal(scheduleDue({ firstTipoff: "2026-12-09T00:00:00Z" }, at("2026-12-08T07:00:00Z")), false);
+  assert.equal(scheduleDue({ scheduleCheckedAt: "2026-12-08T07:00:00.000Z" }, at("2026-12-08T07:45:00Z")), false);
+  assert.equal(scheduleDue({ scheduleCheckedAt: "2026-12-08T07:00:00.000Z" }, at("2026-12-08T08:00:00Z")), true);
+  const board = { events: [{ date: "2026-12-09T02:30Z" }, { date: "2026-12-09T00:00Z" }, { date: "2026-12-09T12:00Z" }, { date: "x" }, {}] };
+  assert.deepEqual(slateStarts(board, "2026-12-08", slateDay), ["2026-12-09T00:00:00.000Z", "2026-12-09T02:30:00.000Z"]);
 });
 
 test("slate fixtures exclude games of the next slate day", () => {
@@ -76,17 +90,25 @@ const ESPN = { injuries: [{ id: "1", injuries: [{ status: "Out", date: "2026-12-
   athlete: { displayName: "Gamma Tester", links: [{ href: "https://www.espn.com/nba/player/_/id/123/gamma-tester" }],
     team: { abbreviation: "GS" } } }] }] };
 
-function harness({ status = 200, key = "SYNTHETIC-KEY", budget = 6, espnFails = false } = {}) {
+const SCOREBOARD = { events: [{ date: "2026-12-09T02:30Z" }, { date: "2026-12-09T00:00Z" }] };
+
+function harness({ status = 200, key = "SYNTHETIC-KEY", budget = 6, espnFails = false, scoreboard = SCOREBOARD } = {}) {
   const calls = [];
+  const espnCalls = [];
   let reserved = 0;
   return {
     calls,
+    espnCalls,
     db: fakeDb(),
     catalogue: CATALOGUE,
     serverTimestamp: () => "SERVER_TIME",
     getApiKey: () => key,
     reserve: async n => { if (reserved + n > budget) throw new Error("budget"); reserved += n; },
     fetchImpl: async url => {
+      if (String(url).includes("espn.com") && String(url).includes("/scoreboard")) {
+        espnCalls.push(String(url));
+        return { ok: true, status: 200, json: async () => scoreboard };
+      }
       if (String(url).includes("espn.com")) {
         if (espnFails) return { ok: false, status: 503 };
         return { ok: true, status: 200, json: async () => ESPN };
@@ -97,51 +119,71 @@ function harness({ status = 200, key = "SYNTHETIC-KEY", budget = 6, espnFails = 
   };
 }
 
-test("a morning tick sends exactly one request with the right parameters and stores lines and raw data", async () => {
+test("the day's tip-off comes from ESPN, then each pre-game snapshot sends exactly one request and stores lines and raw data", async () => {
   const h = harness();
-  const result = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:00:00Z") });
-  assert.deepEqual(result, { slateDay: "2026-12-08", ran: true, kind: "morning", fixtures: 1, lines: 1, unknownMarkets: 1, rawStored: true, injuries: 1 });
+  // Morning: only ESPN's free schedule is read, no OddsPapi request.
+  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T07:00:00Z") })).ran, false);
+  assert.equal(h.calls.length, 0);
+  let day = h.db.docs.get("betanoSnapshotDays/2026-12-08");
+  assert.equal(day.firstTipoff, "2026-12-09T00:00:00.000Z");
+  assert.equal(day.games, 2);
+  await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:00:00Z") });
+  assert.equal(h.espnCalls.length, 1);                                               // stored: not asked again
+  assert.match(h.espnCalls[0], /scoreboard\?dates=20261208$/);
+
+  const result = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T21:30:00Z") });
+  assert.deepEqual(result, { slateDay: "2026-12-08", ran: true, kind: "early", fixtures: 1, lines: 1, unknownMarkets: 1, rawStored: true, injuries: 1 });
   assert.equal(h.calls.length, 1);
   const url = h.calls[0];
   assert.equal(url.origin + url.pathname, "https://api.oddspapi.io/v4/odds-by-tournaments");
   assert.equal(url.searchParams.get("tournamentIds"), "132");
   assert.equal(url.searchParams.get("bookmaker"), "betano.pt");
-  const snap = h.db.docs.get("betanoSnapshots/2026-12-08-morning");
+  const snap = h.db.docs.get("betanoSnapshots/2026-12-08-early");
   assert.deepEqual(snap.lines, [{ f: "fx1", p: "777", n: "Alpha Tester", m: "PTS", l: 24.5, o: 1.8, u: 1.95, a: true, c: "2026-12-08T10:00:00Z" }]);
   assert.equal(snap.openLineCount, 1);
   assert.deepEqual(snap.injuries, [{ n: "Gamma Tester", t: "GSW", s: "out", e: "123", d: "2026-12-08T09:00Z" }]);
   assert.equal(snap.injuriesError, null);
-  assert.deepEqual(JSON.parse(zlib.gunzipSync(h.db.docs.get("betanoSnapshotsRaw/2026-12-08-morning").gzip)), ODDS);
-  const day = h.db.docs.get("betanoSnapshotDays/2026-12-08");
-  assert.equal(day.firstTipoff, "2026-12-09T00:00:00.000Z");
-  assert.equal(day.morningAt, "2026-12-08T11:00:00.000Z");
+  assert.deepEqual(JSON.parse(zlib.gunzipSync(h.db.docs.get("betanoSnapshotsRaw/2026-12-08-early").gzip)), ODDS);
+  day = h.db.docs.get("betanoSnapshotDays/2026-12-08");
+  assert.equal(day.firstTipoff, "2026-12-09T00:00:00.000Z");                           // a snapshot never changes it
+  assert.equal(day.earlyAt, "2026-12-08T21:30:00.000Z");
 
-  // Later ticks do nothing until the closing window, then take the closing snapshot once.
-  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:15:00Z") })).ran, false);
-  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T23:15:00Z") })).ran, false);
-  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T23:30:00Z") })).kind, "closing");
-  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T23:45:00Z") })).ran, false);
-  assert.equal(h.calls.length, 2);
-  assert.ok(h.db.docs.has("betanoSnapshots/2026-12-08-closing"));
+  // Every 15 minutes until tip-off: exactly one request per snapshot, 4 in all.
+  const kinds = [];
+  for (let t = at("2026-12-08T21:45:00Z"); t <= at("2026-12-09T00:15:00Z"); t += 15 * 60000) {
+    const r = await runSnapshotTick({ ...h, nowMs: t });
+    if (r.ran) kinds.push(r.kind);
+  }
+  assert.deepEqual(kinds, ["mid", "final", "closing"]);
+  assert.equal(h.calls.length, 4);
+  for (const kind of ["mid", "final", "closing"]) assert.ok(h.db.docs.has(`betanoSnapshots/2026-12-08-${kind}`));
+});
+
+test("a day without games sends no OddsPapi request, and ESPN is asked again at most hourly", async () => {
+  const h = harness({ scoreboard: { events: [] } });
+  for (let t = at("2026-12-08T07:00:00Z"); t <= at("2026-12-09T04:00:00Z"); t += 15 * 60000) await runSnapshotTick({ ...h, nowMs: t });
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.espnCalls.length, 22);                                              // 07:00 to 04:00, hourly
+  assert.equal(h.db.docs.get("betanoSnapshotDays/2026-12-08").games, 0);
 });
 
 test("a failed request is retried once, then that snapshot is given up for the day", async () => {
   const h = harness({ status: 401 });
-  const first = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:00:00Z") });
+  const first = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T21:30:00Z") });
   assert.equal(first.error, "HTTP 401");
-  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:15:00Z") })).error, "HTTP 401");
-  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:30:00Z") })).ran, false);
+  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T21:45:00Z") })).error, "HTTP 401");
+  assert.equal((await runSnapshotTick({ ...h, nowMs: at("2026-12-08T22:00:00Z") })).ran, false);
   assert.equal(h.calls.length, 2);
-  assert.ok(!h.db.docs.has("betanoSnapshots/2026-12-08-morning"));
+  assert.ok(!h.db.docs.has("betanoSnapshots/2026-12-08-early"));
   assert.equal(h.db.docs.get("betanoSnapshotDays/2026-12-08").lastError.reason, "HTTP 401");
 });
 
 test("no request is sent without a key or when the shared daily budget is used up", async () => {
   const noKey = harness({ key: "" });
-  assert.equal((await runSnapshotTick({ ...noKey, nowMs: at("2026-12-08T11:00:00Z") })).error, "missing key");
+  assert.equal((await runSnapshotTick({ ...noKey, nowMs: at("2026-12-08T21:30:00Z") })).error, "missing key");
   assert.equal(noKey.calls.length, 0);
   const spent = harness({ budget: 0 });
-  await assert.rejects(runSnapshotTick({ ...spent, nowMs: at("2026-12-08T11:00:00Z") }), /budget/);
+  await assert.rejects(runSnapshotTick({ ...spent, nowMs: at("2026-12-08T21:30:00Z") }), /budget/);
   assert.equal(spent.calls.length, 0);
 });
 
@@ -152,34 +194,34 @@ test("errors never contain the request URL or key", async () => {
 
 test("an ESPN failure is recorded but never blocks the Betano snapshot", async () => {
   const h = harness({ espnFails: true });
-  const result = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T11:00:00Z") });
+  const result = await runSnapshotTick({ ...h, nowMs: at("2026-12-08T21:30:00Z") });
   assert.equal(result.lines, 1);
   assert.equal(result.injuries, null);
-  assert.equal(h.db.docs.get("betanoSnapshots/2026-12-08-morning").injuriesError, "HTTP 503");
+  assert.equal(h.db.docs.get("betanoSnapshots/2026-12-08-early").injuriesError, "HTTP 503");
 });
 
 test("the daily run is started only after a saved snapshot, and a failed start never undoes it", async () => {
   const h = harness();
   const started = [];
   const afterSnapshot = async info => { started.push(info); return { ok: true, status: 204 }; };
-  const morning = await runSnapshotTick({ ...h, afterSnapshot, nowMs: at("2026-12-08T11:00:00Z") });
-  assert.equal(morning.dailyRun, "started");
-  assert.deepEqual(started, [{ slateDay: "2026-12-08", kind: "morning" }]);
-  assert.equal(h.db.docs.get("betanoSnapshotDays/2026-12-08").morningDailyRun.ok, true);
-  await runSnapshotTick({ ...h, afterSnapshot, nowMs: at("2026-12-08T11:15:00Z") });   // nothing due
+  const early = await runSnapshotTick({ ...h, afterSnapshot, nowMs: at("2026-12-08T21:30:00Z") });
+  assert.equal(early.dailyRun, "started");
+  assert.deepEqual(started, [{ slateDay: "2026-12-08", kind: "early" }]);
+  assert.equal(h.db.docs.get("betanoSnapshotDays/2026-12-08").earlyDailyRun.ok, true);
+  await runSnapshotTick({ ...h, afterSnapshot, nowMs: at("2026-12-08T21:45:00Z") });   // nothing due
   assert.equal(started.length, 1);
 
   const failing = harness({ status: 500 });
-  const failed = await runSnapshotTick({ ...failing, afterSnapshot, nowMs: at("2026-12-08T11:00:00Z") });
+  const failed = await runSnapshotTick({ ...failing, afterSnapshot, nowMs: at("2026-12-08T21:30:00Z") });
   assert.equal(failed.error, "HTTP 500");
   assert.equal(started.length, 1);                                                     // no snapshot, no run
 
   const throwing = harness();
-  const result = await runSnapshotTick({ ...throwing, afterSnapshot: async () => { throw new Error("x"); }, nowMs: at("2026-12-08T11:00:00Z") });
+  const result = await runSnapshotTick({ ...throwing, afterSnapshot: async () => { throw new Error("x"); }, nowMs: at("2026-12-08T21:30:00Z") });
   assert.equal(result.dailyRun, "error");
-  assert.ok(throwing.db.docs.has("betanoSnapshots/2026-12-08-morning"));
+  assert.ok(throwing.db.docs.has("betanoSnapshots/2026-12-08-early"));
   const refused = harness();
-  const r403 = await runSnapshotTick({ ...refused, afterSnapshot: async () => ({ ok: false, status: 403 }), nowMs: at("2026-12-08T11:00:00Z") });
+  const r403 = await runSnapshotTick({ ...refused, afterSnapshot: async () => ({ ok: false, status: 403 }), nowMs: at("2026-12-08T21:30:00Z") });
   assert.equal(r403.dailyRun, "HTTP 403");
 });
 

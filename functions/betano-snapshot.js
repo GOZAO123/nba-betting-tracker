@@ -1,20 +1,28 @@
 "use strict";
-// NBA-19 — two automatic Betano snapshots a day (owner-approved rule, 8 Dec 2026).
+// NBA-40 — four pre-game Betano snapshots a day (owner-approved 12 Dec 2026; replaces the
+// NBA-19 morning + closing pair, because OddsPapi often has no Betano player props until
+// later in the day). Timed from the slate's first tip-off, read from ESPN's free scoreboard:
 //
-//   morning: from 11:00 Lisbon, the day's opening lines;
-//   closing: about 40 minutes before the slate's first tip-off.
+//   early   2h30 before the first tip-off  (the first board: the decision)
+//   mid     1h30 before
+//   final   45 minutes before              (latest injury news)
+//   closing 15 minutes before              (closing prices for tracking)
 //
-// Each kind is tried at most twice a day (one retry), so the worst case is 4 OddsPapi
-// requests a day, under the shared 6-a-day guard and the free 250 a month. A day with no
-// NBA games needs only the morning request. The slate day runs 06:00 to 06:00 Lisbon,
-// matching the app's checklist reset.
+// Each snapshot has its own window (until the next one starts) and at most 2 attempts in it.
+// Normally 4 OddsPapi requests a day (about 124 a month of the free 250); every request also
+// goes through the shared 6-a-day guard, which fails closed. A day without NBA games needs
+// no request at all. The slate day runs 06:00 to 06:00 Lisbon, matching the app's checklist.
 
 const zlib = require("node:zlib");
 const { BOOKMAKER, NBA_TOURNAMENT, readBetanoLines } = require("./betano-lines");
 const { fetchEspnInjuries } = require("./espn-injuries");
+const { fetchFirstTipoff } = require("./espn-schedule");
 
-const MORNING_HOUR = 11;
-const CLOSING_MINUTES_BEFORE = 40;
+const PRE_GAME = Object.freeze([
+  { kind: "early", minutes: 150 }, { kind: "mid", minutes: 90 },
+  { kind: "final", minutes: 45 }, { kind: "closing", minutes: 15 }
+]);
+const SCHEDULE_RECHECK_MINUTES = 60;   // ESPN is asked again at most hourly while no tip-off is known
 const MAX_ATTEMPTS_PER_KIND = 2;
 const RAW_LIMIT_BYTES = 900 * 1024;   // a Firestore document holds at most 1 MiB
 
@@ -37,16 +45,26 @@ function slateDay(ms) {
 // Which snapshot, if any, is due now. `day` is the stored record for the slate day.
 function dueSnapshot(day, nowMs) {
   const record = day ?? {};
-  const attempts = record.attempts ?? {};
-  const { hour } = lisbonParts(nowMs);
-  if (!record.morningAt) {
-    if (hour >= MORNING_HOUR && (attempts.morning ?? 0) < MAX_ATTEMPTS_PER_KIND) return "morning";
-    return null;
-  }
-  if (record.closingAt || !record.firstTipoff || (attempts.closing ?? 0) >= MAX_ATTEMPTS_PER_KIND) return null;
+  if (!record.firstTipoff) return null;
   const tip = Date.parse(record.firstTipoff);
-  if (nowMs >= tip - CLOSING_MINUTES_BEFORE * 60 * 1000 && nowMs < tip) return "closing";
+  if (!Number.isFinite(tip)) return null;
+  const attempts = record.attempts ?? {};
+  for (let i = 0; i < PRE_GAME.length; i += 1) {
+    const { kind, minutes } = PRE_GAME[i];
+    const from = tip - minutes * 60000;
+    const until = i + 1 < PRE_GAME.length ? tip - PRE_GAME[i + 1].minutes * 60000 : tip;
+    if (nowMs >= from && nowMs < until) {
+      return record[`${kind}At`] || (attempts[kind] ?? 0) >= MAX_ATTEMPTS_PER_KIND ? null : kind;
+    }
+  }
   return null;
+}
+
+// Does the day record need ESPN's schedule? Only while no tip-off is stored, at most hourly.
+function scheduleDue(record, nowMs) {
+  if (record?.firstTipoff) return false;
+  const checked = Date.parse(record?.scheduleCheckedAt ?? "");
+  return !Number.isFinite(checked) || nowMs - checked >= SCHEDULE_RECHECK_MINUTES * 60000;
 }
 
 // Games of a slate day that have not started, earliest first.
@@ -95,6 +113,19 @@ async function fetchBetanoOdds({ fetchImpl, apiKey, timeoutMs = 25000 }) {
 async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetchImpl, serverTimestamp, afterSnapshot = null }) {
   const day = slateDay(nowMs);
   const dayRef = db.collection("betanoSnapshotDays").doc(day);
+  // The slate's first tip-off from ESPN (free), stored once found. No games: nothing to do.
+  const stored = await db.runTransaction(async transaction => {
+    const snap = await transaction.get(dayRef);
+    return snap.exists ? snap.data() : null;
+  });
+  if (scheduleDue(stored, nowMs)) {
+    const schedule = await fetchFirstTipoff({ fetchImpl, day, nowMs, slateDayOf: slateDay });
+    const checkedAt = new Date(nowMs).toISOString();
+    await dayRef.set(schedule.ok
+      ? { slateDay: day, firstTipoff: schedule.firstTipoff, games: schedule.games, scheduleCheckedAt: checkedAt, scheduleError: null }
+      : { slateDay: day, scheduleCheckedAt: checkedAt, scheduleError: schedule.status ? `HTTP ${schedule.status}` : schedule.reason },
+    { merge: true });
+  }
   // Claim the attempt in a transaction, so two overlapping ticks can't both call OddsPapi.
   const kind = await db.runTransaction(async transaction => {
     const snap = await transaction.get(dayRef);
@@ -146,7 +177,6 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
   });
   if (rawStored) batch.set(db.collection("betanoSnapshotsRaw").doc(id), { gzip: raw, takenAt });
   const update = { [`${kind}At`]: takenAt, [`${kind}Lines`]: lines.length, lastError: null };
-  if (kind === "morning") update.firstTipoff = fixtures[0]?.startTime ?? null;
   batch.set(dayRef, update, { merge: true });
   await batch.commit();
   const result = { slateDay: day, ran: true, kind, fixtures: fixtures.length, lines: lines.length, unknownMarkets: unknownMarketIds.length, rawStored, injuries: injuries ? injuries.length : null };
@@ -163,6 +193,6 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
 }
 
 module.exports = {
-  MORNING_HOUR, CLOSING_MINUTES_BEFORE, MAX_ATTEMPTS_PER_KIND,
-  lisbonParts, slateDay, dueSnapshot, slateFixtures, compactLine, fetchBetanoOdds, runSnapshotTick
+  PRE_GAME, SCHEDULE_RECHECK_MINUTES, MAX_ATTEMPTS_PER_KIND,
+  lisbonParts, slateDay, dueSnapshot, scheduleDue, slateFixtures, compactLine, fetchBetanoOdds, runSnapshotTick
 };

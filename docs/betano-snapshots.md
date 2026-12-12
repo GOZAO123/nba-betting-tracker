@@ -1,23 +1,27 @@
-# Automatic Betano snapshots (NBA-19)
+# Automatic Betano snapshots (NBA-40, was NBA-19)
 
-Owner-approved on 8 December 2026: two automatic OddsPapi snapshots of all Betano PT NBA player lines a day, run by a Firebase scheduled function, within the 0 € budget.
+Owner-approved on 8 December 2026 (NBA-19: morning + closing), changed on 12 December 2026 (NBA-40): four pre-game OddsPapi snapshots of all Betano PT NBA player lines a day, run by a Firebase scheduled function, within the 0 € budget. Reason for the change: OddsPapi's copy of Betano often had no player props at 11:00 (9, 11 and 12 Dec), although betano.pt had them by 06:00–07:00, so the morning request was mostly wasted. A board shortly before the games also knows far more of the day's injury news.
 
 ## What runs
 
-`betanoSnapshotTick` (europe-west1) wakes every 15 minutes, Lisbon time. It calls OddsPapi only when a snapshot is due:
+`betanoSnapshotTick` (europe-west1) wakes every 15 minutes, Lisbon time. While the day has no stored first tip-off, it reads ESPN's free scoreboard (at most hourly) and stores the earliest game of the slate day that has not started (`firstTipoff`, `games`). It calls OddsPapi only when a snapshot is due:
 
-| Snapshot | When |
-| --- | --- |
-| Morning | first tick from 11:00 Lisbon |
-| Closing | about 40 minutes before the slate's first tip-off (from the morning snapshot) |
+| Snapshot | When | Used for |
+| --- | --- | --- |
+| `early` | 2h30 before the first tip-off | the first board: the decision that is tracked |
+| `mid` | 1h30 before | line movement |
+| `final` | 45 minutes before | latest injury news |
+| `closing` | 15 minutes before | closing prices for tracking (CLV) |
 
 - The slate day runs 06:00 to 06:00 Lisbon, like the app's checklist.
-- A day without NBA games needs only the morning request.
-- Each snapshot is tried at most twice (one retry), so a day costs 2 requests normally and 4 at worst. Every request also goes through the shared 6-a-day guard (`_internal/oddsPapiDailyDiagnosticBudget`), which fails closed.
-- 2 a day × 31 days = 62 of the 250 free monthly requests, leaving room for manual tests.
-- Games later in the evening get their closing snapshot at the same time as the first game, so it is not their exact closing line.
+- Each snapshot has its own window, until the next one starts, with at most 2 attempts in it. A missed window is skipped, never taken late.
+- Normally 4 requests a day: about 124 of the 250 free monthly requests. Every request also goes through the shared 6-a-day guard (`_internal/oddsPapiDailyDiagnosticBudget`, per UTC day), which fails closed.
+- A day without NBA games needs no OddsPapi request at all.
+- Games later in the evening get their snapshots on the first game's timing, so their "closing" is not their exact closing line.
 
-### Empty morning snapshots (NBA-39, 12 Dec 2026)
+### Empty morning snapshots (NBA-39, 12 Dec 2026; superseded by NBA-40 once deployed)
+
+With the pre-game snapshots there is no `morningAt`, so this guard does nothing; it stays as a fallback while an older function is deployed.
 
 OddsPapi's copy of Betano often has no player props yet at 11:00 (9, 11 and 12 Dec: game markets only, 0 player lines, about 15 KB), while betano.pt already shows them. An empty morning stored no first tip-off, so the closing snapshot never ran, and it was never retried. The daily run (`cloud/snapshot-guard.mjs`) now repairs the day record `betanoSnapshotDays/<day>`, with no OddsPapi request of its own and no Firebase deploy:
 
