@@ -7,6 +7,7 @@ Runs on GitHub Actions in the **private** repo `GOZAO123/nba-betting-data`, free
 - Hourly at :50 from 17:50 to 03:50: picks up the closing snapshot when it exists. Runs with nothing new stop after about a minute.
 
 ## What one run does
+0. Snapshot guard (NBA-39, see `betano-snapshots.md`): if today's morning snapshot had no player lines, fills in the first tip-off from ESPN and, from 16:00 Lisbon, lets the snapshot function retry the morning once. Never blocks the run.
 1. Rebuilds the box-score store from the repo's compressed files: NBA.com seasons (`raw/nba/`, seeded once from the PC), then ESPN games (`raw/espn/`). About 3 seconds.
 2. Adds finished games from ESPN (NBA.com doesn't answer cloud servers; ESPN matched NBA.com on 933 of 933 player lines, 30 Nov–7 Dec 2026).
 3. Copies the last 3 days of Betano snapshots and their injury reports from Firestore.
