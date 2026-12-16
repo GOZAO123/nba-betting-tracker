@@ -29,6 +29,7 @@ import { fitBestModel, MODEL_VERSION } from './best-model.mjs';
 import { buildBoard } from './daily-board.mjs';
 import { SHADOWS, shadowHighlights, resultSummary, disagreementTable, formatShadowReport } from './shadow-boards.mjs';
 import { RACE, RACE_SINCE, raceChances, raceHighlights, recentreShifts, seasonValuesReader, raceSummary, formatRaceReport } from './shadow-race.mjs';
+import { bookmakerSplit, formatBookmakerSplit } from './bookmaker-split.mjs';
 import catalogueFile from '../functions/betano-catalogue.json' with { type: 'json' };
 
 const MARKET_STAT = {
@@ -262,6 +263,7 @@ export function run(argv) {
     const shadowLines = [];   // NBA-35: shadow boards, kept apart from the official numbers
     const raceLines = [];     // NBA-41: every contestant's chance on every frozen morning line
     const raceHighlightLines = [];
+    const bookmakerOfDay = {};   // NBA-42: the frozen board's own bookmaker, when it recorded one
     const seasonValues = seasonValuesReader(store);
     const days = [];
     const boards = [];
@@ -309,6 +311,7 @@ export function run(argv) {
         writeFileSync(file, JSON.stringify(first, null, 2));
       }
       const decisions = JSON.parse(readFileSync(file, 'utf8'));
+      if (decisions.bookmaker) bookmakerOfDay[day] = decisions.bookmaker;
       const closingFile = join(values.tracking, `closing-${day}.json`);
       const closing = existsSync(closingFile) ? JSON.parse(readFileSync(closingFile, 'utf8')) : null;
       const closingByKey = closing ? new Map(Object.entries(closing.prices)) : null;
@@ -349,14 +352,15 @@ export function run(argv) {
     const summary = summarise(settled);
     const shadow = shadowSummary(settled, shadowLines);
     const race = raceBoards(settled, raceHighlightLines, raceLines);
-    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow) + '\n' + formatRaceReport(race);
+    const split = bookmakerSplit(settled, bookmakerOfDay);
+    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow) + '\n' + formatRaceReport(race) + '\n' + formatBookmakerSplit(split);
     writeFileSync(join(values.tracking, 'results.md'), report + '\n');
     writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary,
       shadow: { shadows: shadow.shadows, official: shadow.official }, disagreement: shadow.disagreement, lines: settled, shadowLines,
-      race: { since: race.since, sections: race.sections, boards: race.boards }, raceLines,
+      race: { since: race.since, sections: race.sections, boards: race.boards }, bookmakerSplit: split, bookmakerOfDay, raceLines,
       raceHighlightLines: raceHighlightLines.map(compactRaceHighlight) }, null, 2));
     log(report);
-    return { days, summary, settled, boards, shadow, shadowLines, race, raceLines, raceHighlightLines };
+    return { days, summary, settled, boards, shadow, shadowLines, race, raceLines, raceHighlightLines, bookmakerSplit: split };
   } finally {
     store.close();
   }
