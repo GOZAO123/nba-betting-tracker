@@ -111,6 +111,8 @@ test('comparison: out and uncertain per source, who sat, and who only one source
     { gameDate: '12/16/2026', team: 'Orlando Magic', player: 'Paolo Banchero', status: 'Out' },
     { gameDate: '12/16/2026', team: 'Orlando Magic', player: 'Ernest Udeh Jr.', status: 'Questionable' },
     { gameDate: '12/16/2026', team: 'Orlando Magic', player: 'Jett Howard', status: 'Doubtful' },
+    { gameDate: '12/16/2026', team: 'Orlando Magic', player: 'Two Way', status: 'Out', reason: 'G League - Two-Way' },   // left out
+    { gameDate: '12/16/2026', team: 'Dallas Mavericks', player: 'Not Tonight', status: 'Out' },   // team without lines: left out
     { gameDate: '12/17/2026', team: 'Dallas Mavericks', player: 'Kyrie Irving', status: 'Out' }], notSubmitted: [] };
   const espn = [{ name: 'Paolo Banchero', team: 'ORL', status: 'out' }, { name: 'Ernest Udeh', team: 'ORL', status: 'day-to-day' },
     { name: 'Someone Else', team: 'ORL', status: 'questionable' }, { name: 'Far Away', team: 'LAL', status: 'out' }];
