@@ -12,6 +12,17 @@ import { gunzipSync } from 'node:zlib';
 export const normName = name => String(name ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
   .replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, ' ').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
 
+// The official report names teams in full; the store and ESPN use abbreviations.
+export const TEAM_ABBR = {
+  'Atlanta Hawks': 'ATL', 'Boston Celtics': 'BOS', 'Brooklyn Nets': 'BKN', 'Charlotte Hornets': 'CHA', 'Chicago Bulls': 'CHI',
+  'Cleveland Cavaliers': 'CLE', 'Dallas Mavericks': 'DAL', 'Denver Nuggets': 'DEN', 'Detroit Pistons': 'DET', 'Golden State Warriors': 'GSW',
+  'Houston Rockets': 'HOU', 'Indiana Pacers': 'IND', 'LA Clippers': 'LAC', 'Los Angeles Clippers': 'LAC', 'Los Angeles Lakers': 'LAL',
+  'Memphis Grizzlies': 'MEM', 'Miami Heat': 'MIA', 'Milwaukee Bucks': 'MIL', 'Minnesota Timberwolves': 'MIN', 'New Orleans Pelicans': 'NOP',
+  'New York Knicks': 'NYK', 'Oklahoma City Thunder': 'OKC', 'Orlando Magic': 'ORL', 'Philadelphia 76ers': 'PHI', 'Phoenix Suns': 'PHX',
+  'Portland Trail Blazers': 'POR', 'Sacramento Kings': 'SAC', 'San Antonio Spurs': 'SAS', 'Toronto Raptors': 'TOR', 'Utah Jazz': 'UTA',
+  'Washington Wizards': 'WAS'
+};
+
 const OFFICIAL_UNCERTAIN = new Set(['Questionable', 'Doubtful']);
 const ESPN_UNCERTAIN = new Set(['doubtful', 'questionable', 'day-to-day']);
 
@@ -23,7 +34,11 @@ const isoDate = d => { const m = String(d).match(/^(\d\d)\/(\d\d)\/(\d{4})$/); r
 // Per board: the two reports' views of that night's players, and who appeared.
 // `appeared(nameKey, gameDate)`: true / false when the player's team played, null when unknown.
 export function compareReports({ official, espn, gameDates, teams, appeared }) {
-  const officialTonight = official.entries.filter(e => gameDates.has(isoDate(e.gameDate)));
+  // G League assignments and two-way players are listed out every night and never matter for
+  // NBA player props, so they're left out of the comparison.
+  // Both reports are limited to the same teams: those with lines on the board that night.
+  const officialTonight = official.entries.filter(e => gameDates.has(isoDate(e.gameDate)) && teams.has(TEAM_ABBR[e.team])
+    && !/^G League\b/i.test(e.reason ?? ''));
   const off = new Map(officialTonight.map(e => [normName(e.player), { status: e.status, gameDate: isoDate(e.gameDate) }]));
   const dateOfTeam = new Map();
   for (const e of officialTonight) dateOfTeam.set(e.team, isoDate(e.gameDate));
@@ -101,6 +116,6 @@ export function formatInjuryComparison(rows) {
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
   out.push(`| Official NBA | ${rows.length} | ${sum(r => r.official.listedOut)} | ${sum(r => r.official.outButPlayed)} | ${sum(r => r.official.uncertain)} | ${sum(r => r.official.uncertainPlayed)} | ${sum(r => r.official.uncertainSat)} | ${sum(r => r.onlyOfficial)} (${sum(r => r.onlyOfficialSat)}) |`);
   out.push(`| ESPN | ${rows.length} | ${sum(r => r.espn.listedOut)} | ${sum(r => r.espn.outButPlayed)} | ${sum(r => r.espn.uncertain)} | ${sum(r => r.espn.uncertainPlayed)} | ${sum(r => r.espn.uncertainSat)} | ${sum(r => r.onlyEspn)} (${sum(r => r.onlyEspnSat)}) |`);
-  out.push('', `Boards: ${rows.map(r => `${r.slateDay} ${r.snapshotTakenAt.slice(11, 16)}Z`).join(', ')}. Players whose name can't be matched to exactly one stored player are left out.`, '');
+  out.push('', `Boards (snapshot times, UTC): ${rows.map(r => `${r.snapshotTakenAt.slice(5, 10)} ${r.snapshotTakenAt.slice(11, 16)}`).join(', ')}. Each night has up to 4 snapshots, so a player can count once per snapshot. G League assignments and two-way players are left out, and so are names that can't be matched to exactly one stored player.`, '');
   return out.join('\n');
 }
