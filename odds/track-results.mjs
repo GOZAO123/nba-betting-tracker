@@ -31,6 +31,7 @@ import { SHADOWS, shadowHighlights, resultSummary, disagreementTable, formatShad
 import { RACE, RACE_SINCE, raceChances, raceHighlights, recentreShifts, seasonValuesReader, raceSummary, formatRaceReport } from './shadow-race.mjs';
 import { bookmakerSplit, formatBookmakerSplit } from './bookmaker-split.mjs';
 import { injuryComparison, formatInjuryComparison } from '../history/injury-compare.mjs';
+import { loadSpreads, blowoutTable, formatBlowoutTable } from '../history/blowout-spreads.mjs';
 import catalogueFile from '../functions/betano-catalogue.json' with { type: 'json' };
 
 const MARKET_STAT = {
@@ -377,11 +378,17 @@ export function run(argv) {
       const frozen = readdirSync(boardsDir).filter(n => /^board-.*\.json$/.test(n)).sort().map(n => JSON.parse(readFileSync(join(boardsDir, n), 'utf8')));
       injuries = injuryComparison({ boards: frozen, injuryDir: join(values.tracking, '..', 'raw', 'injuries'), store });
     } catch (error) { log(`Injury-report comparison skipped: ${error.message}`); }
-    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow) + '\n' + formatRaceReport(race) + '\n' + formatBookmakerSplit(split) + '\n' + formatInjuryComparison(injuries);
+    // NBA-45: blowout-risk flag from the pre-game spread (tracking only).
+    let blowout = null;
+    try {
+      const teamAbbr = new Map(store.db.prepare('SELECT team_id, abbreviation FROM team').all().map(t => [t.team_id, t.abbreviation]));
+      blowout = blowoutTable(settled, loadSpreads(values.tracking), teamAbbr);
+    } catch (error) { log(`Blowout table skipped: ${error.message}`); }
+    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow) + '\n' + formatRaceReport(race) + '\n' + formatBookmakerSplit(split) + '\n' + formatInjuryComparison(injuries) + (blowout ? '\n' + formatBlowoutTable(blowout) : '');
     writeFileSync(join(values.tracking, 'results.md'), report + '\n');
     writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary,
       shadow: { shadows: shadow.shadows, official: shadow.official }, disagreement: shadow.disagreement, lines: settled, shadowLines,
-      race: { since: race.since, sections: race.sections, boards: race.boards }, bookmakerSplit: split, bookmakerOfDay, injuryComparison: injuries, raceLines,
+      race: { since: race.since, sections: race.sections, boards: race.boards }, bookmakerSplit: split, bookmakerOfDay, injuryComparison: injuries, blowout, raceLines,
       raceHighlightLines: raceHighlightLines.map(compactRaceHighlight) }, null, 2));
     log(report);
     return { days, summary, settled, boards, shadow, shadowLines, race, raceLines, raceHighlightLines, bookmakerSplit: split };
