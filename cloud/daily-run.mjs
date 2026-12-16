@@ -38,6 +38,7 @@ import { seasonEndingYear } from '../history/nba-stats-gamelog.mjs';
 import catalogue from '../functions/betano-catalogue.json' with { type: 'json' };
 import { qualityReport, formatQuality } from '../history/data-quality.mjs';
 import { fetchInjuryReport } from '../history/nba-injury-report.mjs';
+import { captureSpreads } from '../history/blowout-spreads.mjs';
 import { accessToken } from './google-auth.mjs';
 import { firestore } from './firestore-rest.mjs';
 import { guardSnapshots } from './snapshot-guard.mjs';
@@ -236,7 +237,7 @@ export function boardDocument(board, snapshot) {
 
 // Bump when the run writes new or differently shaped tracking files or app documents:
 // the next run then does a full pass even without a new snapshot or game.
-export const RUN_FORMAT = 9;   // 9: official NBA injury reports and the injury-report comparison (NBA-44); 8: minutes played and usual minutes on results (NBA-43); 7: model race (NBA-41) in results.md and results.json; 6: shadow board D and disagreement table in results.md (NBA-35); 5: Results tab documents; 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
+export const RUN_FORMAT = 10;   // 10: pre-game spreads and the blowout table (NBA-45); 9: official NBA injury reports and the injury-report comparison (NBA-44); 8: minutes played and usual minutes on results (NBA-43); 7: model race (NBA-41) in results.md and results.json; 6: shadow board D and disagreement table in results.md (NBA-35); 5: Results tab documents; 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
 
 export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.now(), fetchImpl = fetch, log = console.log, fitSeason = FIT_SEASON }) {
   const token = await accessToken(serviceAccount, { fetchImpl });
@@ -281,6 +282,16 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
       const official = await saveOfficialInjuryReports({ injuryDir: join(dataDir, 'raw', 'injuries'), nowMs, fetchImpl, log });
       if (official.saved || official.failed) log(`Official injury reports: ${official.saved} saved, ${official.failed} not available yet.`);
     } catch (error) { log(`Official injury reports skipped: ${error.message}`); }
+    // NBA-45: the pre-game spread of today's games (one free ESPN request), read only once the
+    // day has a snapshot, so the first reading kept is the one right after the decision snapshot.
+    // Never blocks the run.
+    try {
+      const today = snapshotTiming.slateDay(nowMs);
+      const stampDay = n => { const m = n.match(/(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z/); return m ? snapshotTiming.slateDay(Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`)) : null; };
+      const hasSnapshot = existsSync(oddsDir) && readdirSync(oddsDir).some(n => n.startsWith('odds-by-tournaments-') && stampDay(n) === today);
+      const added = hasSnapshot ? await captureSpreads({ trackingDir: join(dataDir, 'tracking'), slateDays: [today], nowMs, fetchImpl }) : 0;
+      if (added) log(`Pre-game spreads: ${added} games recorded.`);
+    } catch (error) { log(`Pre-game spreads skipped: ${error.message}`); }
     const snapshots = (existsSync(oddsDir) ? readdirSync(oddsDir) : []).filter(n => n.startsWith('odds-by-tournaments-')).sort();
     const latest = snapshots.at(-1) ?? null;
     if (latest === state.lastSnapshot && espn.imported === 0 && state.format === RUN_FORMAT) {
