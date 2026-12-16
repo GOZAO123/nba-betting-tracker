@@ -34,7 +34,8 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
       const res = i === 5 ? 'void' : (i + di) % 2 ? 'win' : 'loss';
       return { d, b, t: `${d}T23:00:00Z`, p: i < 2 ? 'Tester 0' : `Tester ${i}`, tm: 'CHI', op: 'ORL', m: ['PTS', 'REB', 'AST', 'PRA', 'PA', 'RA'][i], l: 10.5, s: i % 3 ? 'under' : 'over',
         pr: 1.9, pp: 0.56, v: [0.04, 0.07, 0.12, 0.05, 0.09, 0.03][i], f: 9.5, a: res === 'void' ? null : 8, res,
-        pf: res === 'win' ? 0.9 : res === 'loss' ? -1 : 0, clv: b === 'm' ? -0.1 : null };
+        pf: res === 'win' ? 0.9 : res === 'loss' ? -1 : 0, clv: b === 'm' ? -0.1 : null,
+        mn: res === 'void' ? 0 : [37, 24, 30, 18, 33][i], um: i === 4 ? null : [26, 25, 29, 24][i] };
     }))) } };
 
 const fakeModules = signedIn => ({
@@ -143,6 +144,10 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('.res-item').count(), 18);
       assert.match(await page.locator('.res-item').first().innerText(), /(Over|Under) 10\.5 [A-Z]+[\s\S]*Tester/);
       assert.match(await page.innerText('#resTiles'), /profit, 1u each/);
+      // NBA-43: minutes played vs usual minutes; a change of 5+ is marked; voids show none.
+      assert.equal(await page.locator('.res-item .ri-min').count(), 15);
+      assert.equal(await page.locator('.res-item .ri-min.big').count(), 6);
+      assert.match(await page.locator('.res-item .ri-min').allInnerTexts().then(t => t.join('|')), /37 min · usual 26 \(\+11\)/);
       assert.equal(await page.locator('#resTiles .rtile svg.spark').count(), 4, 'a trend line in each tile (3 nights)');
       await page.selectOption('#resResult', 'void');
       assert.equal(await page.locator('.res-item').count(), 3);

@@ -91,6 +91,20 @@ export function decisionRecord(board, snapshot) {
   };
 }
 
+// NBA-43: the player's usual minutes before a game: average of his last 5 games of the same
+// season before that date (at least 3), so only earlier games are used. Null when unknown.
+const usualMinutesQuery = new WeakMap();
+export function usualMinutes(store, playerId, gameDate) {
+  if (!usualMinutesQuery.has(store.db)) {
+    usualMinutesQuery.set(store.db, store.db.prepare(`SELECT pg.minutes FROM player_game pg JOIN game g USING(game_id)
+      WHERE pg.player_id = ? AND g.game_date < ? AND g.season_start_year = (SELECT season_start_year FROM game WHERE game_date <= ? ORDER BY game_date DESC LIMIT 1)
+      AND pg.minutes IS NOT NULL ORDER BY g.game_date DESC LIMIT 5`));
+  }
+  const rows = usualMinutesQuery.get(store.db).all(playerId, gameDate, gameDate);
+  if (rows.length < 3) return null;
+  return rows.reduce((s, r) => s + r.minutes, 0) / rows.length;
+}
+
 // Closing price and result for one frozen line.
 export function settleLine(store, line, closingByKey) {
   const price = line.side === 'over' ? line.over : line.under;
@@ -106,6 +120,7 @@ export function settleLine(store, line, closingByKey) {
     WHERE pg.team_id = ? AND g.game_date = ? LIMIT 1`).get(line.teamId, line.gameDate);
   let result = 'pending';
   let actual = null;
+  let minutes = null;
   if (teamPlayed) {
     const row = store.db.prepare(`SELECT pg.* FROM player_game pg JOIN game g USING(game_id)
       WHERE pg.player_id = ? AND g.game_date = ?`).get(line.playerId, line.gameDate);
@@ -114,11 +129,13 @@ export function settleLine(store, line, closingByKey) {
     if (!row) result = 'void';
     else {
       actual = MARKET_STAT[line.market](row);
+      minutes = Number.isFinite(row.minutes) ? row.minutes : null;
       const over = actual > line.line;
       result = (line.side === 'over') === over ? 'win' : 'loss';
     }
   }
   return { price, closingOver: closing?.over ?? null, closingUnder: closing?.under ?? null, clv, priceMove, actual, result,
+    minutes: result === 'void' ? 0 : minutes, usualMinutes: result === 'pending' ? null : usualMinutes(store, line.playerId, line.gameDate),
     profit: result === 'win' ? price - 1 : result === 'loss' ? -1 : result === 'void' ? 0 : null };
 }
 

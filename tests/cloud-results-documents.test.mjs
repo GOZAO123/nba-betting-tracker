@@ -30,3 +30,9 @@ test('calibration counts use every decided morning line, by the board chance for
   assert.deepEqual(calib[7], [1, 0.72, 1]);
   assert.equal(calib.reduce((n, b) => n + b[0], 0), 3);   // closing-only, void and pending lines are not counted
 });
+
+test('NBA-43: rows carry minutes played and the usual minutes, rounded; unknown stays null', () => {
+  const { months } = resultsDocuments([line({ minutes: 36.6, usualMinutes: 25.8 }), line({ playerName: 'Beta', minutes: null, usualMinutes: null })]);
+  const rows = months['2026-12'].rows;
+  assert.deepEqual(rows.map(r => [r.p, r.mn, r.um]), [['Alpha', 37, 26], ['Beta', null, null]]);
+});
