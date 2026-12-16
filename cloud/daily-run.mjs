@@ -168,7 +168,8 @@ export function resultsDocuments(settled, { teamAbbr = new Map(), nowMs = Date.n
     const opponent = [...(fixtureTeams.get(l.fixtureId) ?? [])].find(id => id !== l.teamId) ?? null;
     const row = { d: l.day, b: l.closingOnly ? 'c' : 'm', t: l.startTime ?? null, p: l.playerName, tm: abbr(l.teamId), op: abbr(opponent),
       m: l.market, l: l.line, s: l.side, pr: l.price, pp: round(sideChance(l)), v: round(l.value), f: round(l.forecast, 1),
-      a: l.actual ?? null, res: l.result, pf: round(l.profit), clv: round(l.clv) };
+      a: l.actual ?? null, res: l.result, pf: round(l.profit), clv: round(l.clv),
+      mn: round(l.minutes, 0), um: round(l.usualMinutes, 0) };   // NBA-43: minutes played and the player's usual minutes
     const month = l.day.slice(0, 7);
     if (!months.has(month)) months.set(month, []);
     months.get(month).push(row);
@@ -207,7 +208,7 @@ export function boardDocument(board, snapshot) {
 
 // Bump when the run writes new or differently shaped tracking files or app documents:
 // the next run then does a full pass even without a new snapshot or game.
-export const RUN_FORMAT = 7;   // 7: model race (NBA-41) in results.md and results.json; 6: shadow board D and disagreement table in results.md (NBA-35); 5: Results tab documents; 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
+export const RUN_FORMAT = 8;   // 8: minutes played and usual minutes on results (NBA-43); 7: model race (NBA-41) in results.md and results.json; 6: shadow board D and disagreement table in results.md (NBA-35); 5: Results tab documents; 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
 
 export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.now(), fetchImpl = fetch, log = console.log, fitSeason = FIT_SEASON }) {
   const token = await accessToken(serviceAccount, { fetchImpl });

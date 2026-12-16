@@ -566,6 +566,7 @@ button.primary{background:#3ee6a0;border-color:#3ee6a0;color:#04140c;font-weight
 .ri-bet{font-size:1.05rem;font-weight:800;letter-spacing:-.2px}.ri-price{font-size:.8rem;color:#8ea3c2}
 .ri-player{font-weight:700;font-size:.88rem;color:#c9d6ea;margin-top:3px}
 .ri-meta{font-size:.75rem;color:#8ea3c2;margin-top:4px}
+.ri-min{font-size:.75rem;color:#8ea3c2;margin-top:3px}.ri-min b{color:#c9d6ea;font-weight:700}.ri-min.big span{color:#ffca81;font-weight:700}
 .ri-right{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
 .ri-pf{font-size:1.1rem;font-weight:800;color:#8ea3c2}.ri-pf.pos{color:#3ee6a0}.ri-pf.neg{color:#ff7a7a}
 .ri-act{display:inline-flex;align-items:baseline;gap:4px;background:#16263f;border-radius:8px;padding:4px 9px}
@@ -1201,6 +1202,14 @@ $('updateAppButton').addEventListener('click',async()=>{
    const left=el('div',null,'ri-left');
    const top=el('div');top.append(el('span',`${r.s==='over'?'Over':r.s==='under'?'Under':'?'} ${r.l} ${r.m}`,'ri-bet'),el('span',' @ '+Number(r.pr).toFixed(2),'ri-price'));
    left.append(top,el('div',r.p,'ri-player'),el('div',`${dayLabel(r.d)}${r.tm?' · '+(r.op?`${r.tm} vs ${r.op}`:r.tm):''}`,'ri-meta'));
+   // NBA-43: minutes played vs the player's usual minutes (last 5 games before this one).
+   if(r.res!=='void'&&Number.isFinite(r.mn)){
+    const delta=Number.isFinite(r.um)?r.mn-r.um:null;
+    const mins=el('div',null,'ri-min'+(delta!==null&&Math.abs(delta)>=5?' big':''));
+    mins.append(el('b',`${r.mn} min`),el('span',delta===null?'':` · usual ${r.um} (${delta>0?'+':delta<0?'−':'±'}${Math.abs(delta)})`));
+    mins.title='Minutes played. "Usual" is his average over the last 5 games before this one.';
+    left.append(mins);
+   }
    const right=el('div',null,'ri-right');
    right.append(el('span',Number.isFinite(r.pf)?eur(r.pf):'','ri-pf '+((r.pf??0)>0?'pos':(r.pf??0)<0?'neg':'')));
    const act=el('span',null,'ri-act');

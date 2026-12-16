@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { snapshotsBySlate, settleLine, summarise, formatReport } from '../odds/track-results.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { snapshotsBySlate, settleLine, summarise, formatReport, usualMinutes } from '../odds/track-results.mjs';
 
 const name = stamp => `odds-by-tournaments-132-betano.pt-${stamp}.json`;
 
@@ -19,7 +20,7 @@ test('decision and closing snapshots per slate day', () => {
 function fakeStore(rows) {
   return { db: { prepare: sql => ({ get: (id, date) => sql.includes('pg.team_id')
     ? rows.find(r => r.team_id === id && r.date === date) && { 1: 1 }
-    : rows.find(r => r.player_id === id && r.date === date) }) } };
+    : rows.find(r => r.player_id === id && r.date === date), all: () => [] }) } };
 }
 const base = { key: 'f|p|PTS|20.5', fixtureId: 'f', playerId: 1, teamId: 10, gameDate: '2026-12-09',
   market: 'PTS', line: 20.5, over: 1.8, under: 2.0, side: 'under', pOver: 0.4, value: 0.2, highlight: true };
@@ -59,4 +60,24 @@ test('summary groups, win rate vs expectation, and an honest report', () => {
   assert.equal(s.all.pending, 1);
   assert.match(formatReport({ days: ['2026-12-09'], summary: s }), /nothing here is proof/);
   assert.equal(s.all.beatClose, 0);
+});
+
+test('NBA-43: minutes played on settled lines, and usual minutes from the last 5 earlier games of the season', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE game(game_id TEXT, season_start_year INTEGER, game_date TEXT);
+    CREATE TABLE player_game(game_id TEXT, player_id INTEGER, team_id INTEGER, minutes REAL, pts INTEGER, reb INTEGER, ast INTEGER, fg3m INTEGER)`);
+  const add = (id, season, date, minutes, player = 1) => {
+    db.prepare('INSERT INTO game VALUES (?,?,?)').run(id, season, date);
+    db.prepare('INSERT INTO player_game VALUES (?,?,?,?,?,?,?,?)').run(id, player, 10, minutes, 10, 2, 2, 1);
+  };
+  add('old', 2025, '2026-04-01', 40);                                   // last season: not used
+  ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'].forEach((d, i) => add('g' + i, 2026, d, [10, 20, 20, 20, 30, 30][i]));
+  add('night', 2026, '2026-12-09', 37);
+  const store = { db };
+  assert.equal(usualMinutes(store, 1, '2026-12-09'), (20 + 20 + 20 + 30 + 30) / 5);   // the 5 most recent before the date
+  assert.equal(usualMinutes(store, 1, '2026-12-03'), null);                           // fewer than 3 earlier games
+  const s = settleLine(store, { ...base, gameDate: '2026-12-09' }, null);
+  assert.deepEqual([s.result, s.minutes, s.usualMinutes], ['win', 37, 24]);
+  const v = settleLine(store, { ...base, playerId: 9, gameDate: '2026-12-09' }, null);   // didn't play
+  assert.deepEqual([v.result, v.minutes], ['void', 0]);
 });
