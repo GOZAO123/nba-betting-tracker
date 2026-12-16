@@ -30,6 +30,7 @@ import { buildBoard } from './daily-board.mjs';
 import { SHADOWS, shadowHighlights, resultSummary, disagreementTable, formatShadowReport } from './shadow-boards.mjs';
 import { RACE, RACE_SINCE, raceChances, raceHighlights, recentreShifts, seasonValuesReader, raceSummary, formatRaceReport } from './shadow-race.mjs';
 import { bookmakerSplit, formatBookmakerSplit } from './bookmaker-split.mjs';
+import { injuryComparison, formatInjuryComparison } from '../history/injury-compare.mjs';
 import catalogueFile from '../functions/betano-catalogue.json' with { type: 'json' };
 
 const MARKET_STAT = {
@@ -370,11 +371,17 @@ export function run(argv) {
     const shadow = shadowSummary(settled, shadowLines);
     const race = raceBoards(settled, raceHighlightLines, raceLines);
     const split = bookmakerSplit(settled, bookmakerOfDay);
-    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow) + '\n' + formatRaceReport(race) + '\n' + formatBookmakerSplit(split);
+    // NBA-44: official NBA vs ESPN injury reports, for every frozen board with both saved.
+    let injuries = [];
+    try {
+      const frozen = readdirSync(boardsDir).filter(n => /^board-.*\.json$/.test(n)).sort().map(n => JSON.parse(readFileSync(join(boardsDir, n), 'utf8')));
+      injuries = injuryComparison({ boards: frozen, injuryDir: join(values.tracking, '..', 'raw', 'injuries'), store });
+    } catch (error) { log(`Injury-report comparison skipped: ${error.message}`); }
+    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow) + '\n' + formatRaceReport(race) + '\n' + formatBookmakerSplit(split) + '\n' + formatInjuryComparison(injuries);
     writeFileSync(join(values.tracking, 'results.md'), report + '\n');
     writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary,
       shadow: { shadows: shadow.shadows, official: shadow.official }, disagreement: shadow.disagreement, lines: settled, shadowLines,
-      race: { since: race.since, sections: race.sections, boards: race.boards }, bookmakerSplit: split, bookmakerOfDay, raceLines,
+      race: { since: race.since, sections: race.sections, boards: race.boards }, bookmakerSplit: split, bookmakerOfDay, injuryComparison: injuries, raceLines,
       raceHighlightLines: raceHighlightLines.map(compactRaceHighlight) }, null, 2));
     log(report);
     return { days, summary, settled, boards, shadow, shadowLines, race, raceLines, raceHighlightLines, bookmakerSplit: split };

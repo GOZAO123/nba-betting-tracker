@@ -37,6 +37,7 @@ import { fitBestModel, MODEL_VERSION } from '../odds/best-model.mjs';
 import { seasonEndingYear } from '../history/nba-stats-gamelog.mjs';
 import catalogue from '../functions/betano-catalogue.json' with { type: 'json' };
 import { qualityReport, formatQuality } from '../history/data-quality.mjs';
+import { fetchInjuryReport } from '../history/nba-injury-report.mjs';
 import { accessToken } from './google-auth.mjs';
 import { firestore } from './firestore-rest.mjs';
 import { guardSnapshots } from './snapshot-guard.mjs';
@@ -105,6 +106,33 @@ export function saveInjuryReports(fromDir, toDir) {
     saved++;
   }
   return { saved };
+}
+
+// NBA-44: for each ESPN report saved with a snapshot in the last 72 hours, save the official NBA
+// report published at or before that snapshot as raw/injuries/nba-official-<stamp>.json.gz.
+// Saved once and never rewritten; a failure is only logged, so a later run tries again.
+export const OFFICIAL_WINDOW_HOURS = 72;
+export async function saveOfficialInjuryReports({ injuryDir, nowMs, fetchImpl = fetch, log = () => {}, fetchReport = fetchInjuryReport }) {
+  if (!existsSync(injuryDir)) return { saved: 0, failed: 0 };
+  const names = new Set(readdirSync(injuryDir));
+  let saved = 0;
+  let failed = 0;
+  for (const name of [...names].sort()) {
+    const m = name.match(/^snapshot-injuries-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})Z\.json\.gz$/);
+    if (!m) continue;
+    const stamp = `${m[1]}T${m[2]}-${m[3]}-${m[4]}Z`;
+    const target = `nba-official-${stamp}.json.gz`;
+    if (names.has(target)) continue;
+    const takenMs = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`);
+    if (!(nowMs - takenMs <= OFFICIAL_WINDOW_HOURS * 3600000) || takenMs > nowMs) continue;
+    const got = await fetchReport(takenMs, { fetchImpl });
+    if (!got.ok) { failed += 1; log(`Official injury report for ${stamp}: ${got.reason}${got.detail ? ` (${got.detail})` : ''}.`); continue; }
+    const record = { schemaVersion: 1, ok: true, snapshotTakenAt: `${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`, reportSlot: got.stamp, url: got.url,
+      reportTime: got.report.reportTime, fetchedAt: new Date(nowMs).toISOString(), entries: got.report.entries, notSubmitted: got.report.notSubmitted };
+    writeFileSync(join(injuryDir, target), gzipSync(Buffer.from(JSON.stringify(record), 'utf8')));
+    saved += 1;
+  }
+  return { saved, failed };
 }
 
 const resultCounts = lines => ({
@@ -208,7 +236,7 @@ export function boardDocument(board, snapshot) {
 
 // Bump when the run writes new or differently shaped tracking files or app documents:
 // the next run then does a full pass even without a new snapshot or game.
-export const RUN_FORMAT = 8;   // 8: minutes played and usual minutes on results (NBA-43); 7: model race (NBA-41) in results.md and results.json; 6: shadow board D and disagreement table in results.md (NBA-35); 5: Results tab documents; 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
+export const RUN_FORMAT = 9;   // 9: official NBA injury reports and the injury-report comparison (NBA-44); 8: minutes played and usual minutes on results (NBA-43); 7: model race (NBA-41) in results.md and results.json; 6: shadow board D and disagreement table in results.md (NBA-35); 5: Results tab documents; 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
 
 export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.now(), fetchImpl = fetch, log = console.log, fitSeason = FIT_SEASON }) {
   const token = await accessToken(serviceAccount, { fetchImpl });
@@ -247,6 +275,12 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
     // late news (who was listed at 11:00, at closing, and who really sat) can be measured.
     const injuryCopy = saveInjuryReports(join(workDir, 'raw', 'injuries'), join(dataDir, 'raw', 'injuries'));
     if (injuryCopy.saved) log(`Injury reports: ${injuryCopy.saved} saved to raw/injuries.`);
+    // NBA-44: the NBA's official injury report at or before each snapshot (free, public PDFs).
+    // Never blocks the run: a report that can't be fetched or read is retried on later runs.
+    try {
+      const official = await saveOfficialInjuryReports({ injuryDir: join(dataDir, 'raw', 'injuries'), nowMs, fetchImpl, log });
+      if (official.saved || official.failed) log(`Official injury reports: ${official.saved} saved, ${official.failed} not available yet.`);
+    } catch (error) { log(`Official injury reports skipped: ${error.message}`); }
     const snapshots = (existsSync(oddsDir) ? readdirSync(oddsDir) : []).filter(n => n.startsWith('odds-by-tournaments-')).sort();
     const latest = snapshots.at(-1) ?? null;
     if (latest === state.lastSnapshot && espn.imported === 0 && state.format === RUN_FORMAT) {
