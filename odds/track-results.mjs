@@ -28,6 +28,7 @@ import { readBetanoLines } from './betano-lines.mjs';
 import { fitBestModel, MODEL_VERSION } from './best-model.mjs';
 import { buildBoard } from './daily-board.mjs';
 import { SHADOWS, shadowHighlights, resultSummary, disagreementTable, formatShadowReport } from './shadow-boards.mjs';
+import { RACE, RACE_SINCE, raceChances, raceHighlights, recentreShifts, seasonValuesReader, raceSummary, formatRaceReport } from './shadow-race.mjs';
 import catalogueFile from '../functions/betano-catalogue.json' with { type: 'json' };
 
 const MARKET_STAT = {
@@ -203,6 +204,30 @@ export function shadowSummary(settled, shadowLines) {
   return { shadows, official, disagreement: disagreementTable(settled.filter(l => !l.closingOnly)) };
 }
 
+// The fields of a race highlight kept in results.json (the full line is in the frozen board).
+const RACE_HIGHLIGHT_FIELDS = ['day', 'board', 'shadow', 'prospective', 'modelVersion', 'key', 'gameDate', 'fixtureId', 'playerId', 'playerName',
+  'market', 'line', 'side', 'price', 'pOver', 'value', 'officialSide', 'officialHighlight', 'result', 'actual', 'profit', 'clv', 'overVotes', 'underVotes', 'voters'];
+const compactRaceHighlight = l => Object.fromEntries(RACE_HIGHLIGHT_FIELDS.filter(k => l[k] !== undefined).map(k => [k, l[k]]));
+
+// NBA-41: race boards next to the official board on the same days, prospective and
+// retrospective apart, plus the prediction-quality sections.
+export function raceBoards(settled, raceHighlightLines, raceLines) {
+  const asOfficial = l => ({ ...l, officialHighlight: true, officialSide: l.side });
+  const part = (lines, official, prospective) => {
+    const inPart = l => (l.day >= RACE_SINCE) === prospective;
+    const days = [...new Set(raceLines.filter(inPart).map(l => l.day))].sort();
+    return { days,
+      morning: resultSummary(official ? settled.filter(l => inPart(l) && !l.closingOnly && l.highlight).map(asOfficial) : lines.filter(l => inPart(l) && l.board === 'morning')),
+      closing: resultSummary(official ? settled.filter(l => inPart(l) && l.closingOnly).map(asOfficial) : lines.filter(l => inPart(l) && l.board === 'closing')) };
+  };
+  const boards = [{ id: 'R1', label: 'Race 1: official board (best-v2)', prospective: part(null, true, true), retrospective: part(null, true, false) },
+    ...RACE.map(rule => {
+      const lines = raceHighlightLines.filter(l => l.shadow === rule.id);
+      return { id: rule.id, label: rule.label, since: rule.since, prospective: part(lines, false, true), retrospective: part(lines, false, false) };
+    })];
+  return { since: RACE_SINCE, sections: raceSummary(raceLines), boards };
+}
+
 function log(...args) { console.log(...args); }
 
 export function run(argv) {
@@ -234,6 +259,9 @@ export function run(argv) {
     const readLines = name => readBetanoLines(JSON.parse(readFileSync(join(rawDir, name), 'utf8')), catalogueFile).lines;
     const settled = [];
     const shadowLines = [];   // NBA-35: shadow boards, kept apart from the official numbers
+    const raceLines = [];     // NBA-41: every contestant's chance on every frozen morning line
+    const raceHighlightLines = [];
+    const seasonValues = seasonValuesReader(store);
     const days = [];
     const boards = [];
     const boardsDir = join(values.tracking, 'boards');
@@ -291,6 +319,23 @@ export function run(argv) {
           prices: Object.fromEntries(decisions.lines.map(l => [l.key, { over: l.over, under: l.under }])),
           highlighted: decisions.lines.filter(l => l.highlight)
           .map(l => settled.find(x => x.board === 'morning' && x.key === l.key && x.gameDate === l.gameDate)) } });
+      // NBA-41 model race: point-in-time inputs only (lines settled on earlier slate days,
+      // games before each line's game date). Days before RACE_SINCE are a retrospective replay.
+      const shifts = recentreShifts(settled.filter(l => l.board === 'morning' && !l.closingOnly && l.day < day));
+      const chancesOf = l => raceChances(l, { shifts, seasonRows: seasonValues(l.playerId, l.gameDate) });
+      const prospective = day >= RACE_SINCE;
+      for (const l of settled.filter(x => x.day === day && x.board === 'morning' && !x.closingOnly)) {
+        const c = chancesOf(l);
+        if (!c) continue;
+        raceLines.push({ day, key: l.key, gameDate: l.gameDate, fixtureId: l.fixtureId, playerId: l.playerId, playerName: l.playerName,
+          market: l.market, line: l.line, over: l.over, under: l.under, modelVersion: decisions.modelVersion, prospective,
+          result: l.result, actual: l.actual, y: (l.result === 'win' || l.result === 'loss') && Number.isFinite(l.actual) ? (l.actual > l.line ? 1 : 0) : null,
+          p: c.p, shift: c.shift, seasonBase: c.seasonBase, voters: c.voters, overVotes: c.overVotes, underVotes: c.underVotes });
+      }
+      for (const rule of RACE) {
+        raceHighlightLines.push(...raceHighlights(decisions.lines, rule.id, chancesOf).map(l => ({ ...l, day, board: 'morning', prospective, modelVersion: decisions.modelVersion, ...settleLine(store, l, closingByKey) })));
+        if (separate) raceHighlightLines.push(...raceHighlights(last.lines, rule.id, chancesOf).map(l => ({ ...l, day, board: 'closing', prospective, modelVersion: last.modelVersion, ...settleLine(store, l, null) })));
+      }
       for (const rule of SHADOWS) {
         if (day < rule.since) continue;
         shadowLines.push(...shadowHighlights(decisions.lines, rule).map(l => ({ ...l, day, board: 'morning', ...settleLine(store, l, closingByKey) })));
@@ -300,12 +345,15 @@ export function run(argv) {
     }
     const summary = summarise(settled);
     const shadow = shadowSummary(settled, shadowLines);
-    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow);
+    const race = raceBoards(settled, raceHighlightLines, raceLines);
+    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow) + '\n' + formatRaceReport(race);
     writeFileSync(join(values.tracking, 'results.md'), report + '\n');
     writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary,
-      shadow: { shadows: shadow.shadows, official: shadow.official }, disagreement: shadow.disagreement, lines: settled, shadowLines }, null, 2));
+      shadow: { shadows: shadow.shadows, official: shadow.official }, disagreement: shadow.disagreement, lines: settled, shadowLines,
+      race: { since: race.since, sections: race.sections, boards: race.boards }, raceLines,
+      raceHighlightLines: raceHighlightLines.map(compactRaceHighlight) }, null, 2));
     log(report);
-    return { days, summary, settled, boards, shadow, shadowLines };
+    return { days, summary, settled, boards, shadow, shadowLines, race, raceLines, raceHighlightLines };
   } finally {
     store.close();
   }
