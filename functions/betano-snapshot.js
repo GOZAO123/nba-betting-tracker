@@ -12,6 +12,14 @@
 // Normally 4 OddsPapi requests a day (about 124 a month of the free 250); every request also
 // goes through the shared 6-a-day guard, which fails closed. A day without NBA games needs
 // no request at all. The slate day runs 06:00 to 06:00 Lisbon, matching the app's checklist.
+//
+// NBA-42 (owner, 16 Dec 2026): Betano first, bwin.pt as the automatic backup. The day's first
+// snapshot asks the preferred bookmaker (betano.pt). If it has open two-sided player lines in
+// at least half of the slate's games (ESPN's count), that response IS the snapshot and the
+// whole slate day is Betano. Otherwise (too few lines, an error, or an unreadable response)
+// the counts are kept as the day's bookmaker watch and the same tick asks bwin.pt, which then
+// serves the whole day. One bookmaker per day keeps morning and closing prices comparable and
+// the requests within the 6-a-day guard: 4 on a Betano day, 5 on a bwin.pt day.
 
 const zlib = require("node:zlib");
 const { BOOKMAKER, NBA_TOURNAMENT, readBetanoLines } = require("./betano-lines");
@@ -109,39 +117,47 @@ async function fetchBetanoOdds({ fetchImpl, apiKey, timeoutMs = 25000, bookmaker
   }
 }
 
-// One scheduled tick. Everything outside this file is passed in, so tests need no cloud.
-// NBA-42: once per game day, after the day's first saved snapshot, one request for the
-// bookmaker we left (Betano), keeping only counts: has OddsPapi got its NBA lines back?
-// Never blocks or undoes the snapshot; a used-up budget just skips it.
-async function watchBookmaker({ dayRef, day, nowMs, catalogue, reserve, apiKey, fetchImpl, bookmaker }) {
-  const at = new Date(nowMs).toISOString();
-  try {
-    await reserve(1);
-  } catch {
-    await dayRef.set({ bookmakerWatch: { bookmaker, at, ok: false, reason: "budget" } }, { merge: true });
-    return;
+const PREFERRED_MIN_SHARE = 0.5;   // NBA-42: the preferred bookmaker needs open lines in at least half of the slate's games
+
+// How many of the slate's games have at least one open two-sided player line.
+function openGames(lines, day) {
+  const ids = new Set();
+  for (const line of lines) {
+    if (line.active && line.marketActive && line.twoSided && slateDay(Date.parse(line.startTime)) === day) ids.add(line.fixtureId);
   }
-  const fetched = await fetchBetanoOdds({ fetchImpl, apiKey, bookmaker });
-  if (!fetched.ok) {
-    await dayRef.set({ bookmakerWatch: { bookmaker, at, ok: false, reason: fetched.status ? `HTTP ${fetched.status}` : fetched.reason } }, { merge: true });
-    return;
-  }
-  let lines = [];
-  let games = 0;
-  try {
-    const payload = JSON.parse(fetched.text);
-    lines = readBetanoLines(payload, catalogue, { bookmaker }).lines;
-    const fixtures = Array.isArray(payload) ? payload : payload?.data ?? [];
-    games = fixtures.filter(f => f?.bookmakerOdds?.[bookmaker] && slateDay(Date.parse(f.startTime)) === day).length;
-  } catch {
-    await dayRef.set({ bookmakerWatch: { bookmaker, at, ok: false, reason: "format" } }, { merge: true });
-    return;
-  }
-  const open = lines.filter(line => line.active && line.marketActive && line.twoSided).length;
-  await dayRef.set({ bookmakerWatch: { bookmaker, at, ok: true, games, lines: lines.length, openLines: open, responseBytes: Buffer.byteLength(fetched.text, "utf8") } }, { merge: true });
+  return ids.size;
 }
 
-async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetchImpl, serverTimestamp, afterSnapshot = null, watch = null }) {
+// Enough lines to use the preferred bookmaker for the day: open lines in at least half of the
+// slate's games (ESPN's count; at least 1 game).
+function enoughGames(open, espnGames) {
+  const needed = Math.max(1, Math.ceil((Number.isFinite(espnGames) && espnGames > 0 ? espnGames : 1) * PREFERRED_MIN_SHARE));
+  return open >= needed;
+}
+
+// NBA-42: read one bookmaker's response. Never throws: an unreadable response is reported
+// with its size and the kind of error (never the text, the URL or the key).
+function readResponse(fetched, catalogue, bookmaker, day) {
+  if (!fetched.ok) return { ok: false, reason: fetched.status ? `HTTP ${fetched.status}` : fetched.reason };
+  const responseBytes = Buffer.byteLength(fetched.text, "utf8");
+  let payload;
+  try { payload = JSON.parse(fetched.text); } catch {
+    return { ok: false, reason: "format", detail: "not JSON", responseBytes };
+  }
+  try {
+    const { lines, unknownMarketIds } = readBetanoLines(payload, catalogue, { bookmaker });
+    const fixtures = Array.isArray(payload) ? payload : payload?.data ?? [];
+    const games = fixtures.filter(f => f?.bookmakerOdds?.[bookmaker] && slateDay(Date.parse(f.startTime)) === day).length;
+    return { ok: true, text: fetched.text, lines, unknownMarketIds, games, openGames: openGames(lines, day), responseBytes };
+  } catch {
+    const shape = Array.isArray(payload) ? "array" : payload === null ? "null" : typeof payload;
+    const keys = payload && typeof payload === "object" && !Array.isArray(payload) ? Object.keys(payload).slice(0, 5).join(",") : null;
+    return { ok: false, reason: "format", detail: `unexpected ${shape}${keys ? ` (keys: ${keys})` : ""}`, responseBytes };
+  }
+}
+
+// One scheduled tick. Everything outside this file is passed in, so tests need no cloud.
+async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetchImpl, serverTimestamp, afterSnapshot = null, preferred = null, fallback = BOOKMAKER }) {
   const day = slateDay(nowMs);
   const dayRef = db.collection("betanoSnapshotDays").doc(day);
   // The slate's first tip-off from ESPN (free), stored once found. No games: nothing to do.
@@ -158,7 +174,7 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
     { merge: true });
   }
   // Claim the attempt in a transaction, so two overlapping ticks can't both call OddsPapi.
-  const kind = await db.runTransaction(async transaction => {
+  const claim = await db.runTransaction(async transaction => {
     const snap = await transaction.get(dayRef);
     const record = snap.exists ? snap.data() : null;
     const due = dueSnapshot(record, nowMs);
@@ -166,22 +182,45 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
     const attempts = { ...(record?.attempts ?? {}) };
     attempts[due] = (attempts[due] ?? 0) + 1;
     transaction.set(dayRef, { slateDay: day, attempts, updatedAt: serverTimestamp() }, { merge: true });
-    return due;
+    return { due, record: record ?? {} };
   });
-  if (!kind) return { slateDay: day, ran: false };
+  if (!claim) return { slateDay: day, ran: false };
+  const kind = claim.due;
+  const record = claim.record;
 
   const apiKey = getApiKey();
   if (!apiKey) {
     await dayRef.set({ lastError: { kind, reason: "missing key", at: new Date(nowMs).toISOString() } }, { merge: true });
     return { slateDay: day, ran: false, kind, error: "missing key" };
   }
-  await reserve(1);   // throws when the shared 6-a-day budget is used up: no request is sent
-  const fetched = await fetchBetanoOdds({ fetchImpl, apiKey });
   const takenAt = new Date(nowMs).toISOString();
-  if (!fetched.ok) {
-    const reason = fetched.status ? `HTTP ${fetched.status}` : fetched.reason;
-    await dayRef.set({ lastError: { kind, reason, at: takenAt } }, { merge: true });
-    return { slateDay: day, ran: true, kind, error: reason };
+  // The day's bookmaker: fixed by the day's first decision. A day that already has a snapshot
+  // from before this rule (no stored bookmaker) stays on the fallback.
+  const earlier = PRE_GAME.some(p => record[`${p.kind}At`]);
+  let bookmaker = record.bookmaker ?? (earlier || !preferred ? fallback : null);
+  let read = null;
+  if (!bookmaker) {
+    await reserve(1);   // throws when the shared 6-a-day budget is used up: no request is sent
+    const probe = readResponse(await fetchBetanoOdds({ fetchImpl, apiKey, bookmaker: preferred }), catalogue, preferred, day);
+    const use = probe.ok && enoughGames(probe.openGames, record.games);
+    const watch = probe.ok
+      ? { bookmaker: preferred, at: takenAt, ok: true, games: probe.games, openGames: probe.openGames, espnGames: record.games ?? null,
+        lines: probe.lines.length, openLines: probe.lines.filter(l => l.active && l.marketActive && l.twoSided).length,
+        responseBytes: probe.responseBytes, used: use }
+      : { bookmaker: preferred, at: takenAt, ok: false, reason: probe.reason, detail: probe.detail ?? null, responseBytes: probe.responseBytes ?? null, used: false };
+    bookmaker = use ? preferred : fallback;
+    await dayRef.set({ bookmaker, bookmakerWatch: watch }, { merge: true });
+    if (use) read = probe;
+  }
+  if (!read) {
+    await reserve(1);   // throws when the shared 6-a-day budget is used up: no request is sent
+    const fetched = await fetchBetanoOdds({ fetchImpl, apiKey, bookmaker });
+    if (!fetched.ok) {
+      const reason = fetched.status ? `HTTP ${fetched.status}` : fetched.reason;
+      await dayRef.set({ lastError: { kind, reason, at: takenAt } }, { merge: true });
+      return { slateDay: day, ran: true, kind, bookmaker, error: reason };
+    }
+    read = { fetched };
   }
 
   // The ESPN injury report as it stands now (free, no key). A failure here never blocks the
@@ -191,16 +230,24 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
     ? espn.injuries.map(i => ({ n: i.name, t: i.team, s: i.status, e: i.espnAthleteId, d: i.date }))
     : null;
 
-  const payload = JSON.parse(fetched.text);
-  const { lines, unknownMarketIds } = readBetanoLines(payload, catalogue);
+  let text;
+  let lines;
+  let unknownMarketIds;
+  if (read.fetched) {
+    text = read.fetched.text;
+    ({ lines, unknownMarketIds } = readBetanoLines(JSON.parse(text), catalogue, { bookmaker }));
+  } else {
+    text = read.text;
+    ({ lines, unknownMarketIds } = read);
+  }
   const fixtures = slateFixtures(lines, day);
   const id = `${day}-${kind}`;
-  const raw = zlib.gzipSync(Buffer.from(fetched.text, "utf8"));
+  const raw = zlib.gzipSync(Buffer.from(text, "utf8"));
   const rawStored = raw.length <= RAW_LIMIT_BYTES;
   const batch = db.batch();
   batch.set(db.collection("betanoSnapshots").doc(id), {
-    schemaVersion: 1, slateDay: day, kind, takenAt, bookmaker: BOOKMAKER, tournamentId: NBA_TOURNAMENT,
-    catalogueFetchedAt: catalogue.fetchedAt ?? null, responseBytes: Buffer.byteLength(fetched.text, "utf8"),
+    schemaVersion: 1, slateDay: day, kind, takenAt, bookmaker, tournamentId: NBA_TOURNAMENT,
+    catalogueFetchedAt: catalogue.fetchedAt ?? null, responseBytes: Buffer.byteLength(text, "utf8"),
     fixtures, lineCount: lines.length, openLineCount: lines.filter(line => line.active && line.marketActive && line.twoSided).length,
     unknownMarketIds: unknownMarketIds.slice(0, 200), unknownMarketCount: unknownMarketIds.length,
     lines: lines.map(compactLine), rawStored,
@@ -210,10 +257,7 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
   const update = { [`${kind}At`]: takenAt, [`${kind}Lines`]: lines.length, lastError: null };
   batch.set(dayRef, update, { merge: true });
   await batch.commit();
-  if (watch && !stored?.bookmakerWatch) {
-    await watchBookmaker({ dayRef, day, nowMs, catalogue, reserve, apiKey, fetchImpl, bookmaker: watch });
-  }
-  const result = { slateDay: day, ran: true, kind, fixtures: fixtures.length, lines: lines.length, unknownMarkets: unknownMarketIds.length, rawStored, injuries: injuries ? injuries.length : null };
+  const result = { slateDay: day, ran: true, kind, bookmaker, fixtures: fixtures.length, lines: lines.length, unknownMarkets: unknownMarketIds.length, rawStored, injuries: injuries ? injuries.length : null };
   // Only after the snapshot is safely saved: start the daily run (NBA-31). A failure here never
   // undoes the snapshot; the result is recorded on the day so it can be checked.
   if (afterSnapshot) {
@@ -228,5 +272,6 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
 
 module.exports = {
   PRE_GAME, SCHEDULE_RECHECK_MINUTES, MAX_ATTEMPTS_PER_KIND,
-  lisbonParts, slateDay, dueSnapshot, scheduleDue, slateFixtures, compactLine, fetchBetanoOdds, runSnapshotTick
+  lisbonParts, slateDay, dueSnapshot, scheduleDue, slateFixtures, compactLine, fetchBetanoOdds, runSnapshotTick,
+  openGames, enoughGames, readResponse, PREFERRED_MIN_SHARE
 };

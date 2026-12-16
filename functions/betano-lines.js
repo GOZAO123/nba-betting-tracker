@@ -20,7 +20,7 @@ const FAMILIES = Object.freeze({
   'Over Under Player Assists + Rebounds (incl. overtime)': 'RA',
   'Over Under Player Points + Assists + Rebounds (incl. overtime)': 'PRA'
 });
-const BOOKMAKER = 'bwin.pt';                          // the bookmaker the snapshots ask for
+const BOOKMAKER = 'bwin.pt';                          // the fallback bookmaker (NBA-42: Betano is asked first)
 const BOOKMAKERS = Object.freeze(['bwin.pt', 'betano.pt']);   // readable: current first, then history
 const NBA_TOURNAMENT = 132;
 
@@ -87,7 +87,7 @@ function readBetanoLines(oddsPayload, compact, { bookmaker = null } = {}) {
             fixtureId: String(fixture.fixtureId), startTime: fixture.startTime,
             participants: [fixture.participant1Id, fixture.participant2Id],
             oddspapiPlayerId: String(playerKey), playerName: displayName(entry.playerName),
-            market: def.market, line: def.line, over: null, under: null,
+            bookmaker: slug, market: def.market, line: def.line, over: null, under: null,
             active: true, changedAt: null, marketActive: market.marketActive !== false && book.suspended !== true
           };
           row[side] = entry.price;

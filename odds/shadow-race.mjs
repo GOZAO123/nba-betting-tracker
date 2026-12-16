@@ -46,13 +46,19 @@ export const CONTESTANT_LABELS = {
   R3: 'Race 3: 80% bookmaker', R4: 'Race 4: season average', R5: 'Race 5: average of 1–4', D: 'Shadow D (control)'
 };
 
-// Bookmaker periods. Prices up to 10 Dec are Betano, from 13 Dec bwin.pt (NBA-42). When the
-// snapshots switch back to Betano, add a period here from the switch day.
+// Bookmaker periods. Prices up to 10 Dec are Betano, from 13 Dec bwin.pt (NBA-42). Since
+// 16 Dec the day's bookmaker is chosen each day (Betano first, bwin.pt as the backup) and
+// frozen boards record it: a board's own bookmaker wins over the dates.
 export const PERIODS = [
   { id: 'betano-1', label: 'Betano (until 10 Dec)', from: '0000-00-00', to: '2026-12-10' },
-  { id: 'bwin', label: 'bwin.pt (from 13 Dec; PTS, REB, AST, 3PT only)', from: '2026-12-13', to: '9999-12-31' }
+  { id: 'bwin', label: 'bwin.pt (PTS, REB, AST, 3PT only)', from: '2026-12-13', to: '9999-12-31' },
+  { id: 'betano-2', label: 'Betano (back from the bwin.pt period; 8 markets)', from: null, to: null }
 ];
-export const periodOf = day => PERIODS.find(p => day >= p.from && day <= p.to)?.id ?? 'other';
+export const periodOf = (day, bookmaker = null) => {
+  if (bookmaker === 'bwin.pt') return 'bwin';
+  if (bookmaker === 'betano.pt') return day <= '2026-12-10' ? 'betano-1' : 'betano-2';
+  return PERIODS.find(p => p.from && day >= p.from && day <= p.to)?.id ?? 'other';
+};
 
 const noVigOver = l => (1 / l.over) / (1 / l.over + 1 / l.under);
 const clamp = (p, lo = 0.001, hi = 0.999) => Math.min(hi, Math.max(lo, p));
@@ -263,10 +269,11 @@ export function raceSummary(raceLines) {
   const sections = [];
   for (const prospective of [true, false]) {
     const part = raceLines.filter(l => l.prospective === prospective);
-    const keys = [...new Set(part.map(l => `${periodOf(l.day)}|${l.modelVersion}`))].sort();
+    const keyOf = l => `${periodOf(l.day, l.bookmaker)}|${l.modelVersion}`;
+    const keys = [...new Set(part.map(keyOf))].sort();
     for (const key of keys) {
       const [period, modelVersion] = key.split('|');
-      const lines = part.filter(l => `${periodOf(l.day)}|${l.modelVersion}` === key);
+      const lines = part.filter(l => keyOf(l) === key);
       sections.push({
         prospective, period, periodLabel: PERIODS.find(p => p.id === period)?.label ?? period, modelVersion,
         days: [...new Set(lines.map(l => l.day))].sort(), scoring: scoreContestants(lines), agreement: agreementTable(lines)
