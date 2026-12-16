@@ -32,8 +32,9 @@ export function boardToCheck(boards, nowMs) {
 
 export function alertText(board, games) {
   const at = new Date(Date.parse(board.snapshotTakenAt)).toLocaleString('en-GB', { timeZone: 'Europe/Lisbon', hour: '2-digit', minute: '2-digit' });
-  return `${board.slateDay}: ESPN lists ${games} NBA game${games === 1 ? '' : 's'}, but the ${bookmakerLines.BOOKMAKER} snapshot at ${at} Lisbon has 0 player lines. ` +
-    `OddsPapi is not delivering ${bookmakerLines.BOOKMAKER} odds for these games, so there is no board today.`;
+  const bookmaker = board.bookmaker ?? bookmakerLines.BOOKMAKER;   // NBA-42: the board's own bookmaker when known
+  return `${board.slateDay}: ESPN lists ${games} NBA game${games === 1 ? '' : 's'}, but the ${bookmaker} snapshot at ${at} Lisbon has 0 player lines. ` +
+    `OddsPapi is not delivering ${bookmaker} odds for these games, so there is no board today.`;
 }
 
 export async function healthCheck({ dataDir, nowMs = Date.now(), fetchImpl = fetch, log = console.log }) {

@@ -79,7 +79,7 @@ exports.betanoSnapshotTick = onSchedule(
         reserve: reserveDiagnosticRequests, getApiKey: () => oddsPapiKey.value(),
         fetchImpl: (...args) => fetch(...args), serverTimestamp: () => FieldValue.serverTimestamp(),
         afterSnapshot: () => startDailyRun({ fetchImpl: (...args) => fetch(...args), token: githubDispatchToken.value() }),
-        watch: "betano.pt"   // NBA-42: one request a game day, counts only: is Betano back on OddsPapi?
+        preferred: "betano.pt"   // NBA-42 (16 Dec): Betano first; bwin.pt for the day when Betano has too few lines
       });
       // Counts only: no key, URL, player names or prices in the logs.
       if (result.ran || result.error) console.info("Betano snapshot", result);

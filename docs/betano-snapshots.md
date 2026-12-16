@@ -6,6 +6,17 @@ Owner-approved on 8 December 2026 (NBA-19: morning + closing), changed on 12 Dec
 
 From 11 Dec 2026 OddsPapi had no Betano site at all for new NBA games (290 bookmakers listed for POR–ATL on 12 Dec, none of them Betano), while bwin.pt (also licensed in Portugal) had about 400 player prices per game. The owner switched the project to bwin.pt and holds an account there. The snapshots ask for `bwin.pt`; older files hold `betano.pt` data and are read with the bookmaker they contain (`BOOKMAKERS` in `functions/betano-lines.js`). File and collection names keep "betano" for continuity. Results up to 10 Dec are Betano prices, results from 13 Dec are bwin.pt prices. **Betano watch:** once per game day, right after the first saved snapshot, the function makes one extra request for `betano.pt` and stores only counts in `betanoSnapshotDays/<day>.bookmakerWatch` (games, lines, open lines). The daily run copies them to `tracking/bookmaker-watch.json` in the data repo. Normally 5 requests a game day (about 155 a month). bwin.pt's own rule (checked by the owner on 12 Dec): void if the player doesn't play, overtime counts, official stats. Settlement still follows the rule "a player who took the court counts as played, void only if he didn't play"; bwin.pt's own rule is to be confirmed by the owner.
 
+## Betano first, bwin.pt as the backup (NBA-42, 16 Dec 2026)
+
+Owner's decision on 16 Dec 2026: Betano offers 8 markets against bwin.pt's 4, so it comes first whenever OddsPapi has it. The **first snapshot of each slate day decides the bookmaker for the whole day**:
+
+* It asks `betano.pt`. If Betano has open two-sided player lines in **at least half of the slate's games** (ESPN's game count, rounded up, at least 1), that response *is* the snapshot. The day is Betano and the later snapshots ask Betano too: 4 requests.
+* Otherwise (too few games, an HTTP or network error, or a response that can't be read), the Betano counts are kept as the day's `bookmakerWatch`. The same tick then asks `bwin.pt`, and the day is bwin.pt: 5 requests.
+* The choice is stored as `betanoSnapshotDays/<day>.bookmaker`. A day that already had a snapshot before this rule was deployed stays on bwin.pt. One bookmaker per day keeps morning and closing prices comparable, and keeps the requests within the 6-a-day guard.
+* `bookmakerWatch` now also records `openGames`, `espnGames` and `used`. For an unreadable response it records `responseBytes` and the kind of problem (`not JSON` or the top-level keys), never the text.
+* Each snapshot document records its real `bookmaker`. Each newly frozen board in the data repo records `bookmaker` too, and the model race splits by it. Boards frozen before 16 Dec have no field and are dated: Betano up to 10 Dec, bwin.pt from 13 Dec.
+* Known limit: on a Betano day, a later snapshot that comes back empty stays empty (no switch mid-day). The health check then reports it.
+
 ## What runs
 
 `betanoSnapshotTick` (europe-west1) wakes every 15 minutes, Lisbon time. While the day has no stored first tip-off, it reads ESPN's free scoreboard (at most hourly) and stores the earliest game of the slate day that has not started (`firstTipoff`, `games`). It calls OddsPapi only when a snapshot is due:

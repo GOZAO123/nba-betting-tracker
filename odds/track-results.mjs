@@ -75,6 +75,7 @@ export function snapshotsBySlate(files) {
 export function decisionRecord(board, snapshot) {
   return {
     schemaVersion: 1, slateDay: snapshot.day, snapshotTakenAt: snapshot.decision.takenAt, createdAt: board.createdAt,
+    ...(snapshot.bookmaker ? { bookmaker: snapshot.bookmaker } : {}),   // NBA-42: from 16 Dec; older boards: by date
     modelVersion: board.modelVersion, fitSeason: board.fitSeason, modelWeight: board.modelWeight, minValue: board.minValue,
     injuryReport: board.injuryReport ? { entries: board.injuryReport.entries, out: board.injuryReport.out } : null,
     openLines: board.openLines, players: board.players, highlighted: board.highlighted, averageMargin: board.averageMargin,
@@ -273,8 +274,10 @@ export function run(argv) {
       if (!existsSync(file)) {
         const injuryFile = join(injuryDir, `snapshot-injuries-${stamp}.json`);
         const injuries = existsSync(injuryFile) ? JSON.parse(readFileSync(injuryFile, 'utf8')) : null;
-        const board = buildBoard(store, loadModel(), readLines(entry.name), { injuries });
-        writeFileSync(file, JSON.stringify(decisionRecord(board, { day: snap.day, decision: entry }), null, 2));
+        const lines = readLines(entry.name);
+        const board = buildBoard(store, loadModel(), lines, { injuries });
+        const bookmaker = lines.find(l => l.bookmaker)?.bookmaker ?? null;
+        writeFileSync(file, JSON.stringify(decisionRecord(board, { day: snap.day, decision: entry, bookmaker }), null, 2));
         log(`Froze the ${snap.day} board from ${entry.takenAt}: ${board.openLines} open lines, ${board.highlighted} highlighted.`);
       }
       return JSON.parse(readFileSync(file, 'utf8'));
@@ -328,7 +331,7 @@ export function run(argv) {
         const c = chancesOf(l);
         if (!c) continue;
         raceLines.push({ day, key: l.key, gameDate: l.gameDate, fixtureId: l.fixtureId, playerId: l.playerId, playerName: l.playerName,
-          market: l.market, line: l.line, over: l.over, under: l.under, modelVersion: decisions.modelVersion, prospective,
+          market: l.market, line: l.line, over: l.over, under: l.under, modelVersion: decisions.modelVersion, bookmaker: decisions.bookmaker ?? null, prospective,
           result: l.result, actual: l.actual, y: (l.result === 'win' || l.result === 'loss') && Number.isFinite(l.actual) ? (l.actual > l.line ? 1 : 0) : null,
           p: c.p, shift: c.shift, seasonBase: c.seasonBase, voters: c.voters, overVotes: c.overVotes, underVotes: c.underVotes });
       }

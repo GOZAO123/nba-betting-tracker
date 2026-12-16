@@ -16,12 +16,16 @@ test('the race is fixed to start on the first slate after the merge', () => {
   assert.equal(RACE_SINCE, '2026-12-17');
 });
 
-test('bookmaker periods: Betano until 10 Dec, bwin.pt from 13 Dec', () => {
+test('bookmaker periods: Betano until 10 Dec, bwin.pt from 13 Dec, then each board\'s own bookmaker', () => {
   assert.equal(periodOf('2026-12-08'), 'betano-1');
   assert.equal(periodOf('2026-12-10'), 'betano-1');
   assert.equal(periodOf('2026-12-13'), 'bwin');
   assert.equal(periodOf('2026-12-24'), 'bwin');
   assert.equal(periodOf('2026-12-11'), 'other');
+  // NBA-42: a board's own bookmaker wins over the dates.
+  assert.equal(periodOf('2026-12-17', 'betano.pt'), 'betano-2');
+  assert.equal(periodOf('2026-12-18', 'bwin.pt'), 'bwin');
+  assert.equal(periodOf('2026-12-08', 'betano.pt'), 'betano-1');
 });
 
 test('re-centring: shift = (over won − model chance) / (n + 100), capped at ±10 pts, per market', () => {
