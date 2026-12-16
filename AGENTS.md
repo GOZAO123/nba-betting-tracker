@@ -1,6 +1,6 @@
 # Guidance for AI assistants and contributors: NBA Betting Tracker
 
-A personal NBA player-prop **research assistant**. It forecasts player stats, scores Betano Portugal's lines, tracks results honestly, and can always recommend nothing. Bets are placed only by the owner, by hand. Nothing here promises profit.
+A personal NBA player-prop **research assistant**. It forecasts player stats, scores Portuguese bookmaker lines (Betano first, bwin.pt as the backup), tracks results honestly, and can always recommend nothing. Bets are placed only by the owner, by hand. Nothing here promises profit.
 
 This is an **existing, working application**. Make small, testable changes. Never restart, rewrite or reorganise it without a demonstrated need and the owner's approval.
 
@@ -18,7 +18,7 @@ This is an **existing, working application**. Make small, testable changes. Neve
 | Owner's PC | Clone at `F:\Documents\GitHub\nba-betting-tracker`. Its `data\` folder (SQLite store, models, local boards) is **not in Git**. One-click launchers in `F:\Documents\NBA Betting Tracker\Scripts`, each writing a `.log` next to itself. |
 
 ## How the system works today (Dec 2026)
-- **Snapshots:** the scheduled function `betanoSnapshotTick` takes 2 Betano snapshots a day through OddsPapi: morning from 11:00 Lisbon, and closing about 40 minutes before the first tip-off, with at most 2 attempts each. It saves the lines, the gzipped raw response and ESPN's injury report to Firestore (`betanoSnapshots`, `betanoSnapshotsRaw`, `betanoSnapshotDays`).
+- **Snapshots:** the scheduled function `betanoSnapshotTick` takes 4 pre-game snapshots a day through OddsPapi (NBA-40): 2h30, 1h30, 45 and 15 minutes before the first tip-off (from ESPN), with at most 2 attempts each. **Bookmaker (NBA-42, 16 Dec 2026):** the day's first snapshot asks `betano.pt`. If Betano has open lines in at least half of the slate's games, Betano serves the whole day (4 requests). Otherwise `bwin.pt` does (PTS, REB, AST, 3PT only; 5 requests). The choice is stored in `betanoSnapshotDays/<day>.bookmaker` and `bookmakerWatch`, and newly frozen boards record `bookmaker`. Price history: Betano until 10 Dec, bwin.pt 13–15 Dec, Betano-first from 16 Dec. Each snapshot saves the lines, the gzipped raw response and ESPN's injury report to Firestore (`betanoSnapshots`, `betanoSnapshotsRaw`, `betanoSnapshotDays`). File and collection names keep "betano" for continuity.
 - **Daily run:** right after each saved snapshot, the function starts `daily.yml` in `nba-betting-data` (`workflow_dispatch`, fine-grained token in the secret `GITHUB_DISPATCH_TOKEN`). The GitHub schedule stays as a fallback. The run (`cloud/daily-run.mjs`):
   1. rebuilds the store and adds new games from **ESPN** (NBA.com blocks cloud servers);
   2. copies the snapshots;
@@ -27,7 +27,8 @@ This is an **existing, working application**. Make small, testable changes. Neve
 
   Bump `RUN_FORMAT` in `cloud/daily-run.mjs` when a run should do one full pass after a code change.
 - **App:** three tabs: 🎯 Board, 📈 Results (finished highlights, profit/value/calibration charts; daily run writes `researchBoards/results` and `results-YYYY-MM`) and 🏀 NBA Games. The backend is one function, `betanoSnapshotTick`.
-- **Board:** every open Betano PT player line in PTS, REB, AST, 3PT, PR, PA, RA and PRA is scored by the tuned model (best-v2, fitted on 2025-26). Probability = 50% model + 50% Betano's margin-free price. Highlights need value of at least +3%, one per player and market, and never for role changes or uncertain or out injury status. The app's **🎯 Board** tab (first and default) shows boards per day, results and tracking. It is read-only.
+- **Board:** every open player line of the day's bookmaker in PTS, REB, AST, 3PT, PR, PA, RA and PRA (bwin.pt: the first four only) is scored by the tuned model (best-v2, fitted on 2025-26). Probability = 50% model + 50% the bookmaker's margin-free price. Highlights need value of at least +3%, one per player and market, and never for role changes or uncertain or out injury status. The app's **🎯 Board** tab (first and default) shows boards per day, results and tracking. It is read-only.
+- **Tracking only, never picks:** shadow board D and the disagreement table (NBA-35), the model race (NBA-41, `odds/shadow-race.mjs`, prospective from the 17 Dec slate) and the official board by bookmaker period for the 24 Dec review (NBA-40, `odds/bookmaker-split.mjs`). All are in `tracking/results.md` and `results.json` in nba-betting-data. Race models and scoring are fixed: a change is a new board with its own start date.
 
 ## Working method
 1. Read the Linear issue, the relevant code and recent commits on `main`.
@@ -52,7 +53,7 @@ This is an **existing, working application**. Make small, testable changes. Neve
 
 ## Cost and quota
 - **Budget is €0.** Anything that could cost money is raised with the owner first.
-- **OddsPapi:** free plan, 250 requests a month, server-enforced at most **6 upstream requests per UTC day**. The only automatic use is the approved 2 snapshots a day (NBA-19, approved 8 Dec 2026). Any other automatic or scheduled bookmaker collection needs new approval. Never use real OddsPapi requests as tests.
+- **OddsPapi:** free plan, 250 requests a month, server-enforced at most **6 upstream requests per UTC day**. The only automatic use is the approved pre-game snapshots: 4 a day (NBA-40, 12 Dec 2026), plus 1 on days when Betano falls back to bwin.pt (NBA-42, 16 Dec 2026). Any other automatic or scheduled bookmaker collection needs new approval. Never use real OddsPapi requests as tests.
 - GitHub Actions, Pages, Firebase free allowances, ESPN and NBA.com are the free services in use. Keep within them.
 
 ## Research integrity
