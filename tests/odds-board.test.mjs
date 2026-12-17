@@ -85,12 +85,20 @@ test('the board fits the model once, forecasts matched players and highlights at
     assert.ok(p >= 0 && p < 0.5);
     const { lines } = readBetanoLines(ODDS, compactCatalogue(CATALOGUE));
     const board = buildBoard(s, model, lines.map(l => ({ ...l, startTime: '2100-01-06T00:30:00.000Z' })), { minValue: -1 });
+    const bwin = buildBoard(s, model, lines.map(l => ({ ...l, bookmaker: 'bwin.pt', startTime: '2100-01-06T00:30:00.000Z' })), { minValue: -1 });
     s.close();
+    assert.equal(bwin.bookmaker, 'bwin.pt');
+    assert.ok(bwin.assumptions.some(a => a.includes("bwin.pt's margin-free price")));
+    assert.ok(!bwin.assumptions.some(a => a.includes('Betano')));
+    assert.match(formatBoard(bwin), /bwin\.pt NBA board/);
     assert.equal(board.openLines, 1);                 // the PRA line is closed
     assert.equal(board.players, 1);
     assert.equal(board.rows.filter(r => r.highlight).length, 1);
     assert.equal(board.rows[0].gameDate, '2100-01-05');
     assert.match(formatBoard(board), /Betano NBA board/);
+    // NBA-46: the board and its note name the bookmaker whose prices it uses.
+    assert.equal(board.bookmaker, lines[0].bookmaker);
+    assert.ok(board.assumptions.some(a => a.includes("Betano's margin-free price")));
     const row = board.rows[0];
     assert.ok(Math.abs(row.marketPOver - (1 / 1.8) / (1 / 1.8 + 1 / 1.95)) < 1e-12);
     assert.ok(Math.abs(row.pOver - (0.5 * row.modelPOver + 0.5 * row.marketPOver)) < 1e-12);
