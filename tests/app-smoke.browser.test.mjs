@@ -156,6 +156,21 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.getAttribute('#resultsTab .seg-b[data-g=m]', 'aria-pressed'), 'true');
       assert.match(await page.innerText('#resTiles'), /18\s+finished highlights/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Results tab fits the screen width');
+      // NBA-49: one night only, or all time.
+      const periods = await page.locator('#resPeriod option').allInnerTexts();
+      assert.equal(periods[0], 'All time');
+      assert.equal(periods.length, 4);
+      assert.match(periods[1], /09 Dec · \d✅ \d❌/);
+      await page.selectOption('#resPeriod', '2026-12-08');
+      assert.match(await page.innerText('#resTiles'), /^6\s+finished highlights/);
+      assert.equal(await page.locator('.res-item').count(), 6);
+      assert.match(await page.innerText('#resStatus'), /08 Dec only/);
+      assert.equal(await page.isVisible('#resDay'), false, 'the list\'s own day filter is hidden for one night');
+      assert.ok(await page.locator('#resCalib svg circle').count() >= 1);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'one night fits the screen width');
+      await page.selectOption('#resPeriod', '');
+      assert.match(await page.innerText('#resTiles'), /18\s+finished highlights/);
+      assert.equal(await page.isVisible('#resDay'), true);
 
       // NBA Games tab.
       await page.click('#tab-games');
