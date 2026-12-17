@@ -72,7 +72,9 @@ function readBetanoLines(oddsPayload, compact, { bookmaker = null } = {}) {
   const unknownMarkets = new Set();
   for (const fixture of fixtures) {
     const slug = bookmaker ?? BOOKMAKERS.find(b => fixture?.bookmakerOdds?.[b]);
-    const book = slug ? fixture.bookmakerOdds[slug] : null;
+    // NBA-47: a game listed without odds (no bookmakerOdds, or none for this bookmaker) is skipped;
+    // before, one such game made the whole reply unreadable.
+    const book = slug ? fixture?.bookmakerOdds?.[slug] ?? null : null;
     if (!book || fixture.statusId !== 0) continue;           // only games not started
     for (const [marketId, market] of Object.entries(book.markets ?? {})) {
       const def = compact.markets[marketId];
@@ -102,7 +104,7 @@ function readBetanoLines(oddsPayload, compact, { bookmaker = null } = {}) {
   const lines = [...rows.values()]
     .map(row => ({ ...row, twoSided: row.over !== null && row.under !== null,
       margin: row.over !== null && row.under !== null ? 1 / row.over + 1 / row.under - 1 : null }))
-    .sort((a, b) => a.startTime.localeCompare(b.startTime) || a.playerName.localeCompare(b.playerName) ||
+    .sort((a, b) => String(a.startTime ?? '').localeCompare(String(b.startTime ?? '')) || a.playerName.localeCompare(b.playerName) ||
       a.market.localeCompare(b.market) || a.line - b.line);
   return { lines, unknownMarketIds: [...unknownMarkets].sort() };
 }

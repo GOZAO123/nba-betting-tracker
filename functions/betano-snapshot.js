@@ -149,10 +149,12 @@ function readResponse(fetched, catalogue, bookmaker, day) {
     const fixtures = Array.isArray(payload) ? payload : payload?.data ?? [];
     const games = fixtures.filter(f => f?.bookmakerOdds?.[bookmaker] && slateDay(Date.parse(f.startTime)) === day).length;
     return { ok: true, text: fetched.text, lines, unknownMarketIds, games, openGames: openGames(lines, day), responseBytes };
-  } catch {
+  } catch (error) {
     const shape = Array.isArray(payload) ? "array" : payload === null ? "null" : typeof payload;
     const keys = payload && typeof payload === "object" && !Array.isArray(payload) ? Object.keys(payload).slice(0, 5).join(",") : null;
-    return { ok: false, reason: "format", detail: `unexpected ${shape}${keys ? ` (keys: ${keys})` : ""}`, responseBytes };
+    // NBA-47: the reader's own error (type and message, cut short), never the reply, URL or key.
+    const cause = error ? `${error.name}: ${String(error.message).replace(/https?:\S+/g, "<url>")}`.slice(0, 120) : null;
+    return { ok: false, reason: "format", detail: `unexpected ${shape}${keys ? ` (keys: ${keys})` : ""}`, cause, responseBytes };
   }
 }
 
@@ -207,7 +209,7 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
       ? { bookmaker: preferred, at: takenAt, ok: true, games: probe.games, openGames: probe.openGames, espnGames: record.games ?? null,
         lines: probe.lines.length, openLines: probe.lines.filter(l => l.active && l.marketActive && l.twoSided).length,
         responseBytes: probe.responseBytes, used: use }
-      : { bookmaker: preferred, at: takenAt, ok: false, reason: probe.reason, detail: probe.detail ?? null, responseBytes: probe.responseBytes ?? null, used: false };
+      : { bookmaker: preferred, at: takenAt, ok: false, reason: probe.reason, detail: probe.detail ?? null, cause: probe.cause ?? null, responseBytes: probe.responseBytes ?? null, used: false };
     bookmaker = use ? preferred : fallback;
     await dayRef.set({ bookmaker, bookmakerWatch: watch }, { merge: true });
     if (use) read = probe;

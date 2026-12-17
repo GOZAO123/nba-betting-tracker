@@ -314,6 +314,7 @@ test("NBA-42: too few Betano games, an error or an unreadable response means bwi
   withTipoff(odd);
   await runDay(odd);
   assert.equal(odd.db.docs.get("betanoSnapshotDays/2026-12-08").bookmakerWatch.detail, "unexpected object (keys: message,code)");
+  assert.match(odd.db.docs.get("betanoSnapshotDays/2026-12-08").bookmakerWatch.cause, /^Error: Unexpected odds format/);
 });
 
 test("NBA-42: a day that already had a snapshot before this rule stays on bwin.pt; the budget still applies", async () => {
@@ -341,4 +342,21 @@ test("NBA-42: half the games means at least half, rounded up, and at least one",
   assert.equal(enoughGames(1, 2), true);
   assert.equal(enoughGames(0, 0), false);
   assert.equal(enoughGames(1, undefined), true);
+});
+
+test("NBA-47: games listed without odds are skipped, not a reason to drop the whole reply", async () => {
+  const { readBetanoLines } = require("./betano-lines");
+  const noOdds = { fixtureId: "fx2", statusId: 0, startTime: "2026-12-09T01:00:00.000Z", participant1Id: 3, participant2Id: 4 };
+  const otherBook = { ...noOdds, fixtureId: "fx3", bookmakerOdds: { "bwin.pt": {} } };
+  const reply = [...ODDS, noOdds, otherBook, null];
+  assert.equal(readBetanoLines(reply, CATALOGUE, { bookmaker: "betano.pt" }).lines.length, 1);
+  assert.equal(readBetanoLines(reply, CATALOGUE, { bookmaker: "bwin.pt" }).lines.length, 0);
+  assert.equal(readBetanoLines(reply, CATALOGUE).lines.length, 1);
+
+  // The day's Betano check reads it: 1 of 2 ESPN games has open lines, so Betano serves the day.
+  const h = harness({ books: { "betano.pt": reply } });
+  withTipoff(h);
+  assert.deepEqual(await runDay(h), ["betano.pt", "betano.pt", "betano.pt", "betano.pt"]);
+  const watch = h.db.docs.get("betanoSnapshotDays/2026-12-08").bookmakerWatch;
+  assert.deepEqual([watch.ok, watch.used, watch.openGames, watch.espnGames], [true, true, 1, 2]);
 });

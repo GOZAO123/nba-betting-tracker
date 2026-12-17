@@ -15,6 +15,7 @@ Owner's decision on 16 Dec 2026: Betano offers 8 markets against bwin.pt's 4, so
 * The choice is stored as `betanoSnapshotDays/<day>.bookmaker`. A day that already had a snapshot before this rule was deployed stays on bwin.pt. One bookmaker per day keeps morning and closing prices comparable, and keeps the requests within the 6-a-day guard.
 * `bookmakerWatch` now also records `openGames`, `espnGames` and `used`. For an unreadable response it records `responseBytes` and the kind of problem (`not JSON` or the top-level keys), never the text.
 * Each snapshot document records its real `bookmaker`. Each newly frozen board in the data repo records `bookmaker` too, and the model race splits by it. Boards frozen before 16 Dec have no field and are dated: Betano up to 10 Dec, bwin.pt from 13 Dec.
+* NBA-47 (17 Dec 2026): a game listed in the reply without odds for the bookmaker is skipped. Before, one such game made the whole reply unreadable (`format`, `unexpected array` on 15 and 17 Dec), and the day fell back to bwin.pt. An unreadable reply now also records `cause`: the reader's error type and message, cut short, never the reply, URL or key.
 * Known limit: on a Betano day, a later snapshot that comes back empty stays empty (no switch mid-day). The health check then reports it.
 
 ## What runs
