@@ -26,3 +26,13 @@ test('the morning board itself has no morning price, and missing teams stay null
   const doc = dayDocument({ day: '2026-12-10', board, takenAt: '2026-12-10T11:00:00Z', lines, morning });
   assert.deepEqual([doc.rows[0].tm, doc.rows[0].op, doc.rows[0].mo], [null, null, null]);
 });
+
+test('NBA-46: the day document names the board\'s bookmaker, by the board or by date', () => {
+  const lines = [line({ key: 'a', g: 'F1', team: 1, p: 'Alpha' })];
+  const at = '2026-12-17T21:45:00Z';
+  assert.equal(dayDocument({ day: '2026-12-17', board: { ...board, bookmaker: 'bwin.pt' }, takenAt: at, lines }).bookmaker, 'bwin.pt');
+  assert.equal(dayDocument({ day: '2026-12-16', board: { ...board, bookmaker: 'betano.pt' }, takenAt: at, lines }).bookmaker, 'betano.pt');
+  assert.equal(dayDocument({ day: '2026-12-10', board, takenAt: at, lines }).bookmaker, 'betano.pt');
+  assert.equal(dayDocument({ day: '2026-12-14', board, takenAt: at, lines }).bookmaker, 'bwin.pt');
+  assert.equal(dayDocument({ day: '2026-12-20', board, takenAt: at, lines }).bookmaker, null);
+});

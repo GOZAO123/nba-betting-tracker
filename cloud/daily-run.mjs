@@ -43,6 +43,7 @@ import { accessToken } from './google-auth.mjs';
 import { firestore } from './firestore-rest.mjs';
 import { guardSnapshots } from './snapshot-guard.mjs';
 import snapshotTiming from '../functions/betano-snapshot.js';
+import { bookmakerOnDay } from '../odds/bookmaker-name.mjs';
 
 // NBA-42: tracking/bookmaker-watch.json, one entry per slate day: did OddsPapi have Betano lines?
 export function recordBookmakerWatch(dataDir, dayDoc, log = () => {}) {
@@ -162,6 +163,7 @@ export function dayDocument({ day, board, takenAt, lines, morning }, { teamAbbr 
   };
   return {
     schemaVersion: 2, day, snapshotTakenAt: takenAt, morningTakenAt: morning?.takenAt ?? null,
+    bookmaker: bookmakerOnDay(day, board.bookmaker ?? null),   // NBA-46: the app labels prices with it
     modelVersion: board.modelVersion, modelWeight: board.modelWeight, minValue: board.minValue,
     openLines: board.openLines ?? lines.length, players: board.players ?? null, highlighted: lines.filter(l => l.highlight).length,
     averageMargin: board.averageMargin ?? null, assumptions: board.assumptions ?? [], listedOut: board.listedOut ?? [],
@@ -237,7 +239,7 @@ export function boardDocument(board, snapshot) {
 
 // Bump when the run writes new or differently shaped tracking files or app documents:
 // the next run then does a full pass even without a new snapshot or game.
-export const RUN_FORMAT = 10;   // 10: pre-game spreads and the blowout table (NBA-45); 9: official NBA injury reports and the injury-report comparison (NBA-44); 8: minutes played and usual minutes on results (NBA-43); 7: model race (NBA-41) in results.md and results.json; 6: shadow board D and disagreement table in results.md (NBA-35); 5: Results tab documents; 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
+export const RUN_FORMAT = 11;   // 11: day documents carry the day's bookmaker (NBA-46); 10: pre-game spreads and the blowout table (NBA-45); 9: official NBA injury reports and the injury-report comparison (NBA-44); 8: minutes played and usual minutes on results (NBA-43); 7: model race (NBA-41) in results.md and results.json; 6: shadow board D and disagreement table in results.md (NBA-35); 5: Results tab documents; 4: data-quality report (NBA-13); 3: rows carry game, teams and morning price
 
 export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.now(), fetchImpl = fetch, log = console.log, fitSeason = FIT_SEASON }) {
   const token = await accessToken(serviceAccount, { fetchImpl });

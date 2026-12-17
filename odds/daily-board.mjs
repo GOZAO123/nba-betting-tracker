@@ -20,6 +20,7 @@ import { seasonEndingYear } from '../history/nba-stats-gamelog.mjs';
 import { compactCatalogue, readBetanoLines, normaliseName } from './betano-lines.mjs';
 import { fitBestModel, forecastUpcoming, MODEL_VERSION } from './best-model.mjs';
 import espn from '../functions/espn-injuries.js';
+import { bookmakerName } from './bookmaker-name.mjs';
 
 // Statuses that make the player's own minutes too uncertain to highlight.
 const UNCERTAIN = new Set(['doubtful', 'questionable', 'day-to-day']);
@@ -127,8 +128,9 @@ export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight =
     taken.add(key);
     row.highlight = true;
   }
+  const bookmaker = lines.find(l => l.bookmaker)?.bookmaker ?? null;   // NBA-46: label the board with its real bookmaker
   return {
-    schemaVersion: 1, modelVersion: model.modelVersion, fitSeason: model.fitSeason, minValue, modelWeight,
+    schemaVersion: 1, ...(bookmaker ? { bookmaker } : {}), modelVersion: model.modelVersion, fitSeason: model.fitSeason, minValue, modelWeight,
     createdAt: new Date().toISOString(),
     linesSeen: lines.length, openLines: open.length, players: matched.size,
     unmatchedPlayers: [...unmatched].sort(), highlighted: rows.filter(r => r.highlight).length,
@@ -141,7 +143,7 @@ export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight =
     assumptions: [injuries
         ? `ESPN injury report used${injuries.takenAt ? ` (fetched ${injuries.takenAt})` : ''}: players listed out are not scored; teammates are forecast knowing who is out. Late changes after the report are not known.`
         : 'No injury report given: forecasts use the model variant fitted without absence information.',
-      `Probabilities are ${Math.round(100 * modelWeight)}% model and ${Math.round(100 * (1 - modelWeight))}% Betano's margin-free price, until tracked results show how far the model can be trusted.`,
+      `Probabilities are ${Math.round(100 * modelWeight)}% model and ${Math.round(100 * (1 - modelWeight))}% ${bookmakerName(bookmaker)}'s margin-free price, until tracked results show how far the model can be trusted.`,
       'Model probabilities are calibrated on past seasons to about 1 percentage point; expected value has the same uncertainty.'],
     rows
   };
@@ -151,9 +153,9 @@ const pct = v => (v >= 0 ? '+' : '') + (100 * v).toFixed(1) + '%';
 export function formatBoard(board, { limit = 40 } = {}) {
   const lisbon = iso => new Date(iso).toLocaleString('en-GB', { timeZone: 'Europe/Lisbon', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   const lines = [
-    `# Betano NBA board (${new Date(board.createdAt).toLocaleString('en-GB', { timeZone: 'Europe/Lisbon' })} Lisbon)`,
+    `# ${board.bookmaker ? bookmakerName(board.bookmaker) : 'Bookmaker'} NBA board (${new Date(board.createdAt).toLocaleString('en-GB', { timeZone: 'Europe/Lisbon' })} Lisbon)`,
     '',
-    `${board.openLines} open lines for ${board.players} players. Average Betano margin ${(100 * board.averageMargin).toFixed(1)}%.`,
+    `${board.openLines} open lines for ${board.players} players. Average ${bookmakerName(board.bookmaker)} margin ${(100 * board.averageMargin).toFixed(1)}%.`,
     `Model ${board.modelVersion}, fitted on ${board.fitSeason - 1}-${String(board.fitSeason).slice(2)}.`,
     board.highlighted
       ? `**${board.highlighted} highlighted line(s)** (one per player and market, expected value of at least ${pct(board.minValue)}). Highlights are research candidates, not proven bets.`
