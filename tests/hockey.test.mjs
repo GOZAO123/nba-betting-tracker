@@ -114,3 +114,16 @@ test('backtest helpers: MoneyPuck parsing, starter choice, probabilities, calibr
   const c = bt.calibration(rows);
   assert.equal(c.reduce((s, b) => s + b.n, 0), 6);
 });
+
+test('NHL v1: expected-goals mix, MoneyPuck slimming and back-to-back adjustment', async () => {
+  const { slimMoneypuck } = await import('../hockey/daily-run.mjs');
+  const { NHL_V1 } = await import('../hockey/poisson-model.mjs');
+  const xg = slimMoneypuck('team,season,gameId,situation,xGoalsFor,xGoalsAgainst\nTBL,2024,2024020001,all,1,2\nTBL,2026,2026020001,all,3.5,2.5\nTBL,2026,2026020001,5on5,2,2\n', 2025);
+  assert.equal(xg.size, 1); assert.equal(xg.get('NHL-2026020001').TBL.xgf, 3.5);
+  const games = []; let t = Date.parse('2026-10-05T23:00:00Z');
+  for (let i = 0; i < 60; i++) games.push({ home: i % 2 ? 'A' : 'B', away: i % 2 ? 'B' : 'A', startMs: (t += 86_400_000), homeGoals: 3, awayGoals: 2, decidedIn: 'REG', xgHome: 3, xgAway: 2 });
+  const m = fitModel(games, t + 86_400_000, NHL_V1);
+  assert.equal(m.version, 'hockey-nhl-v1');
+  const fresh = predictGame(m, 'A', 'B'), tiredHome = predictGame(m, 'A', 'B', undefined, { home: -0.1, away: 0.1 });
+  assert.ok(tiredHome.regulation.home < fresh.regulation.home);
+});
