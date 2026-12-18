@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+// Hockey daily run (Hockey Tracker, NBA-50..54), for GitHub Actions in the private data repo.
+//
+//   node code/hockey/daily-run.mjs --data .
+//
+// Leagues: NHL, Liiga, DEL (free public sources, no keys, no bookmaker requests).
+// Each run:
+//   1. fetches the current season of each league (past seasons are fetched once and kept
+//      gzipped in raw/hockey/<league>/);
+//   2. fits hockey-poisson-v0 per league on finished games before now (regulation goals);
+//   3. freezes a forecast for every game of today's slate (06:00 Lisbon rollover) that has
+//      not started yet and is not frozen yet: tracking/hockey/forecasts-<day>.json.
+//      A frozen forecast is never changed;
+//   4. settles frozen forecasts against final scores and writes tracking/hockey/results.md
+//      and tracking/hockey/today.md.
+// Tracking only. Untested model: no edge is claimed until tracking shows one.
+
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { fetchNhlRange, fetchLiigaSeason, fetchDelSeason } from './sources.mjs';
+import { fitModel, predictGame, regulationScore, MODEL_VERSION } from './poisson-model.mjs';
+
+export const TOTAL_LINES = [4.5, 5.5, 6.5];
+const DAY_MS = 86_400_000;
+
+// ---------- time helpers (Europe/Lisbon, 24h, 06:00 rollover) ----------
+const lisbonParts = (ms) => Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+}).formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+export const lisbonTime = (ms) => { const p = lisbonParts(ms); return `${p.hour}:${p.minute}`; };
+export function slateDay(ms) {
+  const p = lisbonParts(ms);
+  const d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
+  if (+p.hour < 6) d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+// ---------- storage ----------
+const readJson = (f, fallback) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : fallback);
+const writeJson = (f, v) => writeFileSync(f, JSON.stringify(v, null, 1) + '\n');
+const readGz = (f) => JSON.parse(gunzipSync(readFileSync(f)).toString('utf8'));
+const writeGz = (f, v) => writeFileSync(f, gzipSync(JSON.stringify(v)));
+
+async function cachedOnce(file, fetcher) {
+  if (existsSync(file)) return readGz(file);
+  const games = await fetcher();
+  writeGz(file, games);
+  return games;
+}
+
+async function loadLeague(league, rawDir, now, log) {
+  const dir = join(rawDir, league);
+  mkdirSync(dir, { recursive: true });
+  const today = new Date(now).toISOString().slice(0, 10);
+  const soon = new Date(now + 3 * DAY_MS).toISOString().slice(0, 10);
+  let past = [], current = [];
+  if (league === 'NHL') {
+    past = await cachedOnce(join(dir, 'season-20252026.json.gz'), () => fetchNhlRange('2025-10-01', '2026-06-30'));
+    current = await fetchNhlRange('2026-10-01', soon);
+  } else if (league === 'Liiga') {
+    past = await cachedOnce(join(dir, 'season-2026.json.gz'), () => fetchLiigaSeason(2026));
+    current = await fetchLiigaSeason(2027);
+  } else if (league === 'DEL') {
+    current = await fetchDelSeason();
+  }
+  writeGz(join(dir, 'current.json.gz'), current);
+  log(`${league}: ${past.length} past + ${current.length} current-season games (to ${today})`);
+  return [...past, ...current];
+}
+
+// ---------- forecasts ----------
+function baselineFor(model) {
+  // League-average game: no team ratings, same home ice.
+  return predictGame({ ...model, att: { H: 0, A: 0 }, def: { H: 0, A: 0 } }, 'H', 'A', TOTAL_LINES);
+}
+
+export function freezeForecasts({ games, models, now, existing }) {
+  const day = slateDay(now);
+  const frozen = new Map((existing ?? []).map((f) => [f.id, f]));
+  const added = [];
+  for (const g of games) {
+    if (g.status !== 'scheduled' || !(g.startMs > now + 5 * 60_000)) continue;
+    if (slateDay(g.startMs) !== day || frozen.has(g.id)) continue;
+    if (g.league === 'DEL' && !g.startTimeKnown) continue;
+    const model = models[g.league];
+    const p = predictGame(model, g.home, g.away, TOTAL_LINES);
+    if (!p) continue;
+    const f = {
+      id: g.id, league: g.league, slateDay: day, start: new Date(g.startMs).toISOString(),
+      home: g.home, away: g.away, model: MODEL_VERSION, frozenAt: new Date(now).toISOString(),
+      trainedOnGames: model.games, expectedGoals: p.expectedGoals, regulation: p.regulation, over: p.over,
+      baseline: baselineFor(model),
+    };
+    frozen.set(g.id, f);
+    added.push(f);
+  }
+  return { day, forecasts: [...frozen.values()].sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id)), added };
+}
+
+export function settle(forecast, game) {
+  if (!game) return { state: 'pending' };
+  if (game.status === 'other') return { state: 'void' };
+  if (game.status !== 'final') return { state: 'pending' };
+  const r = regulationScore(game);
+  if (!r) return { state: 'void' };
+  const outcome = r.home > r.away ? 'home' : r.home === r.away ? 'draw' : 'away';
+  const total = r.home + r.away;
+  const score = (probs) => ({
+    logLoss: -Math.log(Math.max(probs[outcome], 1e-12)),
+    brier: ['home', 'draw', 'away'].reduce((s, k) => s + (probs[k] - (k === outcome ? 1 : 0)) ** 2, 0),
+  });
+  return { state: 'settled', regulation: r, outcome, total, model: score(forecast.regulation), baseline: score(forecast.baseline.regulation) };
+}
+
+// ---------- reports ----------
+const pct = (p) => `${(100 * p).toFixed(0)}%`;
+const fair = (p) => (p > 0 ? (1 / p).toFixed(2) : '–');
+
+export function todayMarkdown(day, forecasts, gamesById) {
+  const lines = [`# Hockey forecasts, slate ${day}`, '',
+    `Model ${MODEL_VERSION}, regulation time (60 min), the way Betano and bwin.pt settle 1X2 and total goals.`,
+    '**Untested model, tracking only, never picks.** Fair odds = 1 / model probability, with no bookmaker margin.', ''];
+  const leagues = [...new Set(forecasts.map((f) => f.league))];
+  if (!forecasts.length) lines.push('No games frozen for this slate yet.');
+  for (const lg of leagues) {
+    lines.push(`## ${lg}`, '', '| Lisbon | Game | 1 | X | 2 | fair 1 / X / 2 | xG total | Over 5.5 | Result (60 min) |', '|---|---|---|---|---|---|---|---|---|');
+    for (const f of forecasts.filter((x) => x.league === lg)) {
+      const g = gamesById.get(f.id);
+      const s = settle(f, g);
+      const res = s.state === 'settled' ? `${s.regulation.home}–${s.regulation.away}` : s.state;
+      lines.push(`| ${lisbonTime(Date.parse(f.start))} | ${f.home} – ${f.away} | ${pct(f.regulation.home)} | ${pct(f.regulation.draw)} | ${pct(f.regulation.away)} | ${fair(f.regulation.home)} / ${fair(f.regulation.draw)} / ${fair(f.regulation.away)} | ${f.expectedGoals.total.toFixed(2)} | ${pct(f.over[5.5])} | ${res} |`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+export function resultsMarkdown(allForecasts, gamesById) {
+  const rows = allForecasts.map((f) => ({ f, s: settle(f, gamesById.get(f.id)) }));
+  const settled = rows.filter((r) => r.s.state === 'settled');
+  const lines = ['# Hockey tracking results', '',
+    `Prospective: forecasts frozen before puck drop, never changed. Model ${MODEL_VERSION} vs a league-average baseline (same goals rate and home ice, no team ratings). Lower log loss / Brier is better. Small samples prove nothing.`, '',
+    `Frozen: ${rows.length}. Settled: ${settled.length}. Pending: ${rows.filter((r) => r.s.state === 'pending').length}. Void: ${rows.filter((r) => r.s.state === 'void').length}.`, ''];
+  const groups = [['All', settled], ...[...new Set(settled.map((r) => r.f.league))].map((lg) => [lg, settled.filter((r) => r.f.league === lg)])];
+  lines.push('| Group | Games | Log loss model | Log loss baseline | Brier model | Brier baseline | Draws (60 min) | Over 5.5 hit rate vs avg forecast |', '|---|---|---|---|---|---|---|---|');
+  for (const [name, rs] of groups) {
+    if (!rs.length) continue;
+    const avg = (fn) => rs.reduce((s, r) => s + fn(r), 0) / rs.length;
+    lines.push(`| ${name} | ${rs.length} | ${avg((r) => r.s.model.logLoss).toFixed(3)} | ${avg((r) => r.s.baseline.logLoss).toFixed(3)} | ${avg((r) => r.s.model.brier).toFixed(3)} | ${avg((r) => r.s.baseline.brier).toFixed(3)} | ${rs.filter((r) => r.s.outcome === 'draw').length} | ${pct(avg((r) => (r.s.total > 5.5 ? 1 : 0)))} vs ${pct(avg((r) => r.f.over[5.5]))} |`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+// ---------- main ----------
+export async function run({ data, now = Date.now(), leagues = ['NHL', 'Liiga', 'DEL'], log = console.log }) {
+  const rawDir = join(data, 'raw', 'hockey');
+  const trackDir = join(data, 'tracking', 'hockey');
+  mkdirSync(trackDir, { recursive: true });
+  const allGames = [];
+  const models = {};
+  for (const lg of leagues) {
+    try {
+      const games = await loadLeague(lg, rawDir, now, log);
+      allGames.push(...games);
+      models[lg] = fitModel(games, now);
+      log(`${lg}: model ${models[lg].ok ? `fitted on ${models[lg].games} games, home ice ${models[lg].home.toFixed(3)}` : `not fitted (${models[lg].reason})`}`);
+    } catch (e) {
+      log(`${lg}: skipped this run (${e.message})`);
+    }
+  }
+  const gamesById = new Map(allGames.map((g) => [g.id, g]));
+  const day = slateDay(now);
+  const file = join(trackDir, `forecasts-${day}.json`);
+  const { forecasts, added } = freezeForecasts({ games: allGames, models, now, existing: readJson(file, []) });
+  if (forecasts.length) writeJson(file, forecasts);
+  log(`Slate ${day}: ${added.length} new forecasts frozen, ${forecasts.length} in total.`);
+  writeFileSync(join(trackDir, 'today.md'), todayMarkdown(day, forecasts, gamesById) + '\n');
+  const all = readdirSync(trackDir).filter((f) => /^forecasts-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort()
+    .flatMap((f) => readJson(join(trackDir, f), []));
+  writeFileSync(join(trackDir, 'results.md'), resultsMarkdown(all, gamesById));
+  return { day, added: added.length, total: forecasts.length };
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const { values } = parseArgs({ options: { data: { type: 'string', default: '.' } } });
+  run({ data: values.data }).catch((e) => { console.error(e); process.exit(1); });
+}
