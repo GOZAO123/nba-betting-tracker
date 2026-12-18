@@ -11,7 +11,9 @@ import { gunzipSync } from 'node:zlib';
 
 const unzipB64 = (b64) => gunzipSync(Buffer.from(b64, 'base64')).toString('utf8');
 
-export async function copyHockeyOdds(db, dataDir, days, log = console.log) {
+export async function copyHockeyOdds(store, dataDir, days, log = console.log) {
+  // The REST client returns the raw document with the decoded fields in `.data`.
+  const db = { get: async (p) => (await store.get(p))?.data ?? null };
   const dir = join(dataDir, 'raw', 'hockey', 'odds');
   mkdirSync(dir, { recursive: true });
   const setup = await db.get('_internal/hockeyOddsSetup');
