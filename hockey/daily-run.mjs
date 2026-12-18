@@ -26,6 +26,7 @@ import { parseCsv, moneypuckXg } from './backtest.mjs';
 import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
 import { copyHockeyOdds } from './odds-copy.mjs';
+import { loadDayFixtures, matchFixtures, marginFree } from './prices.mjs';
 
 export const TOTAL_LINES = [4.5, 5.5, 6.5];
 const DAY_MS = 86_400_000;
@@ -145,7 +146,7 @@ export function freezeForecasts({ games, models, now, existing }) {
     if (!p) continue;
     const f = {
       id: g.id, league: g.league, slateDay: day, start: new Date(g.startMs).toISOString(),
-      home: g.home, away: g.away, model: model.version ?? MODEL_VERSION, backToBack: b2b, frozenAt: new Date(now).toISOString(),
+      home: g.home, away: g.away, homeName: g.homeName ?? null, awayName: g.awayName ?? null, model: model.version ?? MODEL_VERSION, backToBack: b2b, frozenAt: new Date(now).toISOString(),
       trainedOnGames: model.games, expectedGoals: p.expectedGoals, regulation: p.regulation, over: p.over,
       baseline: baselineFor(model),
     };
@@ -212,31 +213,35 @@ export function resultsMarkdown(allForecasts, gamesById) {
 // ---------- app document (users/{uid}/researchBoards/hockey, read-only in the app) ----------
 const r3 = (x) => Math.round(x * 1000) / 1000;
 
-export function summaryOf(forecasts, gamesById) {
+export function summaryOf(forecasts, gamesById, prices = {}) {
   const groups = {};
   for (const f of forecasts) {
     const s = settle(f, gamesById.get(f.id));
     if (s.state !== 'settled') continue;
     for (const key of ['All', f.league]) {
-      const g = (groups[key] ??= { n: 0, llModel: 0, llBase: 0, brModel: 0, brBase: 0, draws: 0, over55: 0, predOver55: 0 });
+      const g = (groups[key] ??= { n: 0, llModel: 0, llBase: 0, brModel: 0, brBase: 0, draws: 0, over55: 0, predOver55: 0, nBook: 0, llBook: 0, llModelB: 0 });
       g.n++; g.llModel += s.model.logLoss; g.llBase += s.baseline.logLoss; g.brModel += s.model.brier; g.brBase += s.baseline.brier;
+      const book = marginFree(prices?.[f.id]?.odds);
+      if (book) { g.nBook++; g.llBook += -Math.log(Math.max(book[s.outcome], 1e-12)); g.llModelB += s.model.logLoss; }
       g.draws += s.outcome === 'draw' ? 1 : 0; g.over55 += s.total > 5.5 ? 1 : 0; g.predOver55 += f.over[5.5];
     }
   }
   return Object.entries(groups).map(([group, g]) => ({
     group, n: g.n, llModel: r3(g.llModel / g.n), llBase: r3(g.llBase / g.n), brModel: r3(g.brModel / g.n), brBase: r3(g.brBase / g.n),
     draws: g.draws, over55: r3(g.over55 / g.n), predOver55: r3(g.predOver55 / g.n),
+    nBook: g.nBook, llBook: g.nBook ? r3(g.llBook / g.nBook) : null, llModelB: g.nBook ? r3(g.llModelB / g.nBook) : null,
   })).sort((a, b) => (a.group === 'All' ? -1 : b.group === 'All' ? 1 : a.group.localeCompare(b.group)));
 }
 
-export function appDocument(allForecasts, gamesById, now, keepDays = 14) {
+export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices = {}) {
   const days = [...new Set(allForecasts.map((f) => f.slateDay))].sort().reverse().slice(0, keepDays);
   return {
     schemaVersion: 1,
     updatedAt: new Date(now).toISOString(),
     model: `${NHL_V1.version} (NHL), ${MODEL_VERSION} (Liiga, DEL, CZ)`,
     leagues: ['NHL', 'Liiga', 'DEL', 'CZ'],
-    summary: summaryOf(allForecasts, gamesById),
+    bookmaker: 'Betano (OddsPapi, ~15:45 Lisbon)',
+    summary: summaryOf(allForecasts, gamesById, prices),
     days: days.map((day) => ({
       day,
       games: allForecasts.filter((f) => f.slateDay === day).map((f) => {
@@ -246,6 +251,7 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14) {
           p1: r3(f.regulation.home), px: r3(f.regulation.draw), p2: r3(f.regulation.away),
           xg: r3(f.expectedGoals.total), o45: r3(f.over[4.5]), o55: r3(f.over[5.5]), o65: r3(f.over[6.5]),
           state: s.state,
+          ...(prices[f.id] ? { book: prices[f.id].odds } : {}),
           ...(s.state === 'settled' ? { rh: s.regulation.home, ra: s.regulation.away, outcome: s.outcome } : {}),
         };
       }),
@@ -293,8 +299,25 @@ export async function run({ data, now = Date.now(), leagues = ['NHL', 'Liiga', '
       const back = [0, 1, 2, 3].map((d) => slateDay(now - d * DAY_MS));
       await copyHockeyOdds(db, data, back, log);
     } catch (e) { log(`Odds: not copied (${e.message}).`); }
+  }
+  // Betano prices matched to frozen forecasts, one file per slate day (first match kept).
+  const prices = {};
+  for (const f of readdirSync(trackDir).filter((x) => /^forecasts-\d{4}-\d{2}-\d{2}\.json$/.test(x))) {
+    const d = f.slice(10, 20);
+    const pf = join(trackDir, `prices-${d}.json`);
+    const known = readJson(pf, {});
+    const fixtures = loadDayFixtures(data, d);
+    if (fixtures.length) {
+      const matched = matchFixtures(readJson(join(trackDir, f), []), fixtures);
+      let added = 0;
+      for (const [id, x] of matched) if (!known[id]) { known[id] = { fixtureId: x.fixtureId, odds: x.odds, oddsHome: x.home, oddsAway: x.away }; added++; }
+      if (added) { writeJson(pf, known); log(`Prices ${d}: ${matched.size} of ${fixtures.length} Betano games matched (${added} new).`); }
+    }
+    Object.assign(prices, known);
+  }
+  if (serviceAccount) {
     try {
-      await writeAppDocument(appDocument(all, gamesById, now), serviceAccount);
+      await writeAppDocument(appDocument(all, gamesById, now, 14, prices), serviceAccount);
       log('App: hockey board written.');
     } catch (e) { log(`App: hockey board not written (${e.message}).`); }
   }
