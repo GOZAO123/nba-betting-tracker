@@ -7,3 +7,9 @@ Tracking only, never picks. Untested model until the backtest (NBA-53) and track
 - **Markets:** regular-time 1X2 and total goals (both Betano.pt and bwin.pt settle these on 60 minutes). Regulation score = final score for REG games; for OT/SO games both teams had min(home, away).
 - **Model `hockey-poisson-v0`** (`hockey/poisson-model.mjs`): team attack/defence + home ice, Poisson goals, time-decay half-life 90 days, ridge 40 towards league average, regulation draw scaled to the share of draws seen in training. Settings come from a quick walk-forward on 170 Liiga games (15 Oct–17 Dec 2026): log loss 1.053 vs 1.062 for the league-average baseline. That is a tiny, unproven difference.
 - **Daily run:** `hockey/daily-run.mjs` in `nba-betting-data` (`.github/workflows/hockey.yml`). Freezes a forecast per game of the slate (06:00 Lisbon rollover) before puck drop, never changes it, and settles it later. Output: `tracking/hockey/today.md`, `forecasts-<day>.json`, `results.md`.
+
+## Bookmaker odds (owner, 18 Dec 2026)
+
+- `functions/hockey-odds.js`, inside the same scheduled tick as the NBA snapshots. One-time setup (3 requests: tournaments, participants, markets for sport 15), then one `/v4/odds-by-tournaments` request a day between 15:45 and 16:25 Lisbon (2 attempts) for Betano's NHL, Liiga and DEL odds.
+- Daily limit 8 (was 6). Hockey uses only what is left after keeping 5 for the NBA, and at most 3 a day (`functions/oddspapi-budget.js`).
+- Stored: `_internal/hockeyOddsSetup` (league IDs), `_internal/hockeyParticipants`, `_internal/hockeyMarkets` (gzipped), `hockeyOddsSnapshots/<day>` (gzipped reply). The hockey run reads them, matches games and compares prices with the frozen forecasts (next step).

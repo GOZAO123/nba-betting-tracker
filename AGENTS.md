@@ -53,7 +53,7 @@ This is an **existing, working application**. Make small, testable changes. Neve
 
 ## Cost and quota
 - **Budget is €0.** Anything that could cost money is raised with the owner first.
-- **OddsPapi:** free plan, 250 requests a month, server-enforced at most **6 upstream requests per UTC day**. The only automatic use is the approved pre-game snapshots: 4 a day (NBA-40, 12 Dec 2026), plus 1 on days when Betano falls back to bwin.pt (NBA-42, 16 Dec 2026). Any other automatic or scheduled bookmaker collection needs new approval. Never use real OddsPapi requests as tests.
+- **OddsPapi:** free plan, 250 requests a month, server-enforced at most **8 upstream requests per UTC day** (raised from 6 by the owner on 18 Dec 2026, `functions/oddspapi-budget.js`). Approved automatic use: the NBA pre-game snapshots, 4 a day (NBA-40, 12 Dec 2026), plus 1 on days when Betano falls back to bwin.pt (NBA-42, 16 Dec 2026); and **hockey** (18 Dec 2026): a one-time setup of 3 requests, then 1 request a day at ~15:45 Lisbon with Betano's NHL, Liiga and DEL odds (`functions/hockey-odds.js`). Hockey may only use requests left after keeping 5 free for the NBA, and at most 3 a day. Any other automatic or scheduled bookmaker collection needs new approval. Never use real OddsPapi requests as tests.
 - GitHub Actions, Pages, Firebase free allowances, ESPN and NBA.com are the free services in use. Keep within them.
 
 ## Research integrity

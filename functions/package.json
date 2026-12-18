@@ -7,8 +7,8 @@
     "node": "22"
   },
   "scripts": {
-    "lint": "node --check index.js && node --check betano-lines.js && node --check betano-snapshot.js && node --check betano-snapshot.test.js && node --check espn-injuries.js && node --check espn-schedule.js && node --check github-dispatch.js && node --check github-dispatch.test.js",
-    "test": "node --test betano-snapshot.test.js github-dispatch.test.js"
+    "lint": "node --check index.js && node --check betano-lines.js && node --check betano-snapshot.js && node --check betano-snapshot.test.js && node --check espn-injuries.js && node --check espn-schedule.js && node --check github-dispatch.js && node --check github-dispatch.test.js && node --check hockey-odds.js && node --check hockey-odds.test.js && node --check oddspapi-budget.js",
+    "test": "node --test betano-snapshot.test.js github-dispatch.test.js hockey-odds.test.js"
   },
   "dependencies": {
     "firebase-admin": "14.5.1",
