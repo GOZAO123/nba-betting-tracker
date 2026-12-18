@@ -101,3 +101,16 @@ test('NHL box score goalie extraction keeps who started', async () => {
     awayTeam: { goalies: [{ playerId: 2, starter: true, toi: '40:00' }, { playerId: 3, starter: false, toi: '20:00' }] } } });
   assert.equal(g.home[0].starter, true); assert.equal(g.away.length, 2); assert.equal(g.homeSog, 30);
 });
+
+test('backtest helpers: MoneyPuck parsing, starter choice, probabilities, calibration', async () => {
+  const bt = await import('../hockey/backtest.mjs');
+  const xg = bt.moneypuckXg(bt.parseCsv('team,gameId,situation,xGoalsFor,xGoalsAgainst\nL.A,2023020001,all,3.1,2.2\nL.A,2023020001,5on5,2.0,1.5\nEDM,2023020001,all,2.2,3.1\n'));
+  assert.deepEqual(xg.get('NHL-2023020001').LAK, { xgf: 3.1, xga: 2.2 });
+  assert.equal(bt.starterOf([{ id: 1, toi: '10:00' }, { id: 2, toi: '50:00' }]).id, 2);
+  assert.equal(bt.starterOf([{ id: 1, starter: true, toi: '10:00' }, { id: 2, toi: '50:00' }]).id, 1);
+  const p = bt.probs(3.2, 2.8, 1.2);
+  assert.ok(Math.abs(p.home + p.draw + p.away - 1) < 1e-9 && p.home > p.away && p.over55 > 0 && p.over55 < 1);
+  const rows = [{ p: { home: 0.3, draw: 0.2, away: 0.5 }, outcome: 'home' }, { p: { home: 0.3, draw: 0.2, away: 0.5 }, outcome: 'away' }];
+  const c = bt.calibration(rows);
+  assert.equal(c.reduce((s, b) => s + b.n, 0), 6);
+});
