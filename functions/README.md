@@ -19,7 +19,7 @@ npm test
 ```
 
 ## Deploying
-Only when the owner runs a launcher Claude has prepared (running it is the approval), and only named functions:
+Only when the owner runs a launcher Claude has prepared (running it is the approval), and only named functions. `betanoSnapshotTick` also runs the hockey odds tick (`hockey-odds.js`, 18 Dec 2026):
 ```
 firebase deploy --only functions:betanoSnapshotTick --project nba-betting-tracker-3979d
 ```

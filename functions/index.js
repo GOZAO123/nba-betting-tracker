@@ -16,8 +16,9 @@ const oddsPapiKey = defineSecret("ODDSPAPI_API_KEY");
 // In-memory caches alone are not a spend guard: cloud instance restarts clear them.
 // Reserve the MAXIMUM requests a diagnostic might send before any outbound call.
 // The document is server-only and every increment is transactional across instances.
-const ODDSPAPI_REQUESTS_PER_UTC_DAY = 6;
-async function reserveDiagnosticRequests(amount) {
+const { ODDSPAPI_REQUESTS_PER_UTC_DAY, budgetAllows } = require("./oddspapi-budget");
+
+async function reserveDiagnosticRequests(amount, source = "nba") {
   if (!Number.isSafeInteger(amount) || amount < 1 || amount > 2) {
     throw new HttpsError("invalid-argument", "Invalid diagnostic request reservation.");
   }
@@ -33,7 +34,8 @@ async function reserveDiagnosticRequests(amount) {
         throw new HttpsError("failed-precondition", "Invalid API budget record; requests blocked.");
       }
       const reserved = sameDay ? previous.reserved : 0;
-      if (reserved + amount > ODDSPAPI_REQUESTS_PER_UTC_DAY) {
+      const hockey = sameDay && Number.isSafeInteger(previous.hockey) ? previous.hockey : 0;
+      if (!budgetAllows({ reserved, hockey }, source, amount)) {
         throw new HttpsError(
           "resource-exhausted",
           "Daily OddsPapi diagnostic safety limit reached. No external API request was made."
@@ -43,6 +45,7 @@ async function reserveDiagnosticRequests(amount) {
       transaction.set(ref, {
         utcDay,
         reserved: newReserved,
+        hockey: hockey + (source === "hockey" ? amount : 0),
         limit: ODDSPAPI_REQUESTS_PER_UTC_DAY,
         lastReservedAt: new Date().toISOString()
       });
@@ -63,6 +66,7 @@ async function reserveDiagnosticRequests(amount) {
 // NBA-31: right after a saved snapshot, start the GitHub daily run (GitHub's own schedule
 // drops runs). Fine-grained token, Actions: write on nba-betting-data only; never logged.
 const { runSnapshotTick } = require("./betano-snapshot");
+const { runHockeyOddsTick } = require("./hockey-odds");
 const { startDailyRun } = require("./github-dispatch");
 const githubDispatchToken = defineSecret("GITHUB_DISPATCH_TOKEN");
 const betanoCatalogue = require("./betano-catalogue.json");
@@ -86,5 +90,16 @@ exports.betanoSnapshotTick = onSchedule(
     } catch (error) {
       console.warn("Betano snapshot skipped", { reason: error instanceof HttpsError ? error.code : "error" });
     }
+    // Hockey odds (owner, 18 Dec 2026): one-time setup, then 1 request a day at ~15:45 Lisbon.
+    try {
+      const hockey = await runHockeyOddsTick({
+        db: getFirestore(), nowMs: Date.now(), reserve: (n) => reserveDiagnosticRequests(n, "hockey"),
+        getApiKey: () => oddsPapiKey.value(), fetchImpl: (...args) => fetch(...args), serverTimestamp: () => FieldValue.serverTimestamp()
+      });
+      if (hockey.ran || hockey.error) console.info("Hockey odds", hockey);
+    } catch (error) {
+      console.warn("Hockey odds skipped", { reason: error instanceof HttpsError ? error.code : "error" });
+    }
   }
 );
+
