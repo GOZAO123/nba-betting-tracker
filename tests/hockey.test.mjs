@@ -93,3 +93,11 @@ test('settlement fails closed', () => {
   const s = settle(f, { status: 'final', homeGoals: 3, awayGoals: 2, decidedIn: 'SO' });
   assert.equal(s.outcome, 'draw'); assert.equal(s.total, 4);
 });
+
+test('NHL box score goalie extraction keeps who started', async () => {
+  const { goaliesFromBoxscore } = await import('../hockey/backfill-nhl.mjs');
+  const g = goaliesFromBoxscore({ homeTeam: { sog: 30 }, awayTeam: { sog: 25 }, playerByGameStats: {
+    homeTeam: { goalies: [{ playerId: 1, name: { default: 'A. Goalie' }, starter: true, toi: '60:00', shotsAgainst: 25, saves: 23, goalsAgainst: 2 }] },
+    awayTeam: { goalies: [{ playerId: 2, starter: true, toi: '40:00' }, { playerId: 3, starter: false, toi: '20:00' }] } } });
+  assert.equal(g.home[0].starter, true); assert.equal(g.away.length, 2); assert.equal(g.homeSog, 30);
+});
