@@ -22,6 +22,8 @@ import { pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { fetchNhlRange, fetchLiigaSeason, fetchDelSeason } from './sources.mjs';
 import { fitModel, predictGame, regulationScore, MODEL_VERSION } from './poisson-model.mjs';
+import { accessToken } from '../cloud/google-auth.mjs';
+import { firestore } from '../cloud/firestore-rest.mjs';
 
 export const TOTAL_LINES = [4.5, 5.5, 6.5];
 const DAY_MS = 86_400_000;
@@ -154,8 +156,59 @@ export function resultsMarkdown(allForecasts, gamesById) {
   return lines.join('\n') + '\n';
 }
 
+// ---------- app document (users/{uid}/researchBoards/hockey, read-only in the app) ----------
+const r3 = (x) => Math.round(x * 1000) / 1000;
+
+export function summaryOf(forecasts, gamesById) {
+  const groups = {};
+  for (const f of forecasts) {
+    const s = settle(f, gamesById.get(f.id));
+    if (s.state !== 'settled') continue;
+    for (const key of ['All', f.league]) {
+      const g = (groups[key] ??= { n: 0, llModel: 0, llBase: 0, brModel: 0, brBase: 0, draws: 0, over55: 0, predOver55: 0 });
+      g.n++; g.llModel += s.model.logLoss; g.llBase += s.baseline.logLoss; g.brModel += s.model.brier; g.brBase += s.baseline.brier;
+      g.draws += s.outcome === 'draw' ? 1 : 0; g.over55 += s.total > 5.5 ? 1 : 0; g.predOver55 += f.over[5.5];
+    }
+  }
+  return Object.entries(groups).map(([group, g]) => ({
+    group, n: g.n, llModel: r3(g.llModel / g.n), llBase: r3(g.llBase / g.n), brModel: r3(g.brModel / g.n), brBase: r3(g.brBase / g.n),
+    draws: g.draws, over55: r3(g.over55 / g.n), predOver55: r3(g.predOver55 / g.n),
+  })).sort((a, b) => (a.group === 'All' ? -1 : b.group === 'All' ? 1 : a.group.localeCompare(b.group)));
+}
+
+export function appDocument(allForecasts, gamesById, now, keepDays = 14) {
+  const days = [...new Set(allForecasts.map((f) => f.slateDay))].sort().reverse().slice(0, keepDays);
+  return {
+    schemaVersion: 1,
+    updatedAt: new Date(now).toISOString(),
+    model: MODEL_VERSION,
+    leagues: ['NHL', 'Liiga', 'DEL'],
+    summary: summaryOf(allForecasts, gamesById),
+    days: days.map((day) => ({
+      day,
+      games: allForecasts.filter((f) => f.slateDay === day).map((f) => {
+        const s = settle(f, gamesById.get(f.id));
+        return {
+          league: f.league, start: f.start, home: f.home, away: f.away,
+          p1: r3(f.regulation.home), px: r3(f.regulation.draw), p2: r3(f.regulation.away),
+          xg: r3(f.expectedGoals.total), o45: r3(f.over[4.5]), o55: r3(f.over[5.5]), o65: r3(f.over[6.5]),
+          state: s.state,
+          ...(s.state === 'settled' ? { rh: s.regulation.home, ra: s.regulation.away, outcome: s.outcome } : {}),
+        };
+      }),
+    })),
+  };
+}
+
+export async function writeAppDocument(doc, serviceAccount, { fetchImpl = fetch } = {}) {
+  const db = firestore(await accessToken(serviceAccount, { fetchImpl }), { fetchImpl });
+  const uids = await db.listIds('users');
+  if (uids.length !== 1) throw new Error(`Expected exactly one app user, found ${uids.length}. Nothing written.`);
+  await db.set(`users/${uids[0]}/researchBoards/hockey`, doc);
+}
+
 // ---------- main ----------
-export async function run({ data, now = Date.now(), leagues = ['NHL', 'Liiga', 'DEL'], log = console.log }) {
+export async function run({ data, now = Date.now(), leagues = ['NHL', 'Liiga', 'DEL'], log = console.log, serviceAccount = null }) {
   const rawDir = join(data, 'raw', 'hockey');
   const trackDir = join(data, 'tracking', 'hockey');
   mkdirSync(trackDir, { recursive: true });
@@ -181,10 +234,17 @@ export async function run({ data, now = Date.now(), leagues = ['NHL', 'Liiga', '
   const all = readdirSync(trackDir).filter((f) => /^forecasts-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort()
     .flatMap((f) => readJson(join(trackDir, f), []));
   writeFileSync(join(trackDir, 'results.md'), resultsMarkdown(all, gamesById));
+  if (serviceAccount) {
+    try {
+      await writeAppDocument(appDocument(all, gamesById, now), serviceAccount);
+      log('App: hockey board written.');
+    } catch (e) { log(`App: hockey board not written (${e.message}).`); }
+  }
   return { day, added: added.length, total: forecasts.length };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const { values } = parseArgs({ options: { data: { type: 'string', default: '.' } } });
-  run({ data: values.data }).catch((e) => { console.error(e); process.exit(1); });
+  const key = process.env.FIREBASE_SERVICE_ACCOUNT;
+  run({ data: values.data, serviceAccount: key ? JSON.parse(key) : null }).catch((e) => { console.error(e); process.exit(1); });
 }
