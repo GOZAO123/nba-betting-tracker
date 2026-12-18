@@ -34,20 +34,27 @@ export function regulationScore(game) {
  * Fit the model on finished games played strictly before `asOf` (ms).
  * games: [{ home, away, startMs, homeGoals, awayGoals, decidedIn }]
  */
-export function fitModel(games, asOf, { halfLifeDays = 90, ridge = 40, iterations = 300 } = {}) {
+/** NHL settings chosen by the backtest (NBA-53, tuning seasons 2023-24 + 2024-25). */
+export const NHL_V1 = { version: 'hockey-nhl-v1', halfLifeDays: 250, ridge: 15, xgWeight: 0.5, b2b: 0.1 };
+
+export function fitModel(games, asOf, { halfLifeDays = 90, ridge = 40, iterations = 300, xgWeight = 0, version = MODEL_VERSION } = {}) {
   const rows = [];
   for (const g of games) {
     if (!(g.startMs < asOf)) continue;
     const r = regulationScore(g);
     if (!r) continue;
     const w = Math.pow(0.5, (asOf - g.startMs) / DAY_MS / halfLifeDays);
-    rows.push({ h: g.home, a: g.away, hg: r.home, ag: r.away, w });
+    // Fit targets: regulation goals, or a mix with expected goals when xgWeight > 0.
+    const useXg = xgWeight > 0 && Number.isFinite(g.xgHome) && Number.isFinite(g.xgAway);
+    rows.push({ h: g.home, a: g.away, hg: r.home, ag: r.away, w,
+      yh: useXg ? (1 - xgWeight) * r.home + xgWeight * g.xgHome : r.home,
+      ya: useXg ? (1 - xgWeight) * r.away + xgWeight * g.xgAway : r.away });
   }
   const teams = [...new Set(rows.flatMap((r) => [r.h, r.a]))].sort();
   const att = Object.fromEntries(teams.map((t) => [t, 0]));
   const def = Object.fromEntries(teams.map((t) => [t, 0]));
   let wSum = 0, gSum = 0, hgSum = 0, agSum = 0;
-  for (const r of rows) { wSum += r.w; gSum += r.w * (r.hg + r.ag); hgSum += r.w * r.hg; agSum += r.w * r.ag; }
+  for (const r of rows) { wSum += r.w; gSum += r.w * (r.yh + r.ya); hgSum += r.w * r.yh; agSum += r.w * r.ya; }
   if (rows.length < 20 || wSum === 0) return { ok: false, reason: 'too few finished games', games: rows.length };
   let mu = Math.log(Math.max(gSum / (2 * wSum), 0.1));
   let home = Math.log(Math.max(hgSum, 1e-6) / Math.max(agSum, 1e-6));
@@ -62,8 +69,8 @@ export function fitModel(games, asOf, { halfLifeDays = 90, ridge = 40, iteration
       for (const r of rows) {
         const lh = Math.exp(mu + home + att[r.h] - def[r.a]);
         const la = Math.exp(mu + att[r.a] - def[r.h]);
-        g1 += r.w * (r.hg - lh + r.ag - la); h1 += r.w * (lh + la);
-        g2 += r.w * (r.hg - lh); h2 += r.w * lh;
+        g1 += r.w * (r.yh - lh + r.ya - la); h1 += r.w * (lh + la);
+        g2 += r.w * (r.yh - lh); h2 += r.w * lh;
       }
       mu += step(g1, h1);
       home += step(g2 - 0.5 * home, h2 + 0.5);
@@ -74,13 +81,13 @@ export function fitModel(games, asOf, { halfLifeDays = 90, ridge = 40, iteration
         if (r.h === t) {
           const lh = Math.exp(mu + home + att[t] - def[r.a]);
           const la = Math.exp(mu + att[r.a] - def[t]);
-          ga += r.w * (r.hg - lh); ha += r.w * lh;
-          gd += -r.w * (r.ag - la); hd += r.w * la;
+          ga += r.w * (r.yh - lh); ha += r.w * lh;
+          gd += -r.w * (r.ya - la); hd += r.w * la;
         } else if (r.a === t) {
           const la = Math.exp(mu + att[t] - def[r.h]);
           const lh = Math.exp(mu + home + att[r.h] - def[t]);
-          ga += r.w * (r.ag - la); ha += r.w * la;
-          gd += -r.w * (r.hg - lh); hd += r.w * lh;
+          ga += r.w * (r.ya - la); ha += r.w * la;
+          gd += -r.w * (r.yh - lh); hd += r.w * lh;
         }
       }
       att[t] += step(ga, ha);
@@ -93,7 +100,7 @@ export function fitModel(games, asOf, { halfLifeDays = 90, ridge = 40, iteration
     mu += ma - md;
     if (maxStep < 1e-7) break;
   }
-  const model = { ok: true, version: MODEL_VERSION, mu, home, att, def, teams, games: rows.length, asOf, drawFactor: 1 };
+  const model = { ok: true, version, mu, home, att, def, teams, games: rows.length, asOf, drawFactor: 1 };
   // Regulation draws are more common in hockey than two independent Poisson counts say
   // (late-game play when tied). Scale the draw so that, on the training games, the
   // average predicted draw equals the weighted share of draws actually seen.
@@ -114,10 +121,11 @@ function poissonPmf(lambda, max) {
 }
 
 /** Regulation-time probabilities for one game. Returns null for an unknown team. */
-export function predictGame(model, homeTeam, awayTeam, totalLines = [4.5, 5.5, 6.5]) {
+/** adjust: shifts in log goals, e.g. back-to-back { home: -0.1, away: +0.1 }. */
+export function predictGame(model, homeTeam, awayTeam, totalLines = [4.5, 5.5, 6.5], adjust = { home: 0, away: 0 }) {
   if (!model?.ok || !(homeTeam in model.att) || !(awayTeam in model.att)) return null;
-  const lh = Math.exp(model.mu + model.home + model.att[homeTeam] - model.def[awayTeam]);
-  const la = Math.exp(model.mu + model.att[awayTeam] - model.def[homeTeam]);
+  const lh = Math.exp(model.mu + model.home + model.att[homeTeam] - model.def[awayTeam] + (adjust.home ?? 0));
+  const la = Math.exp(model.mu + model.att[awayTeam] - model.def[homeTeam] + (adjust.away ?? 0));
   const N = 15;
   const ph = poissonPmf(lh, N), pa = poissonPmf(la, N);
   let home = 0, draw = 0, away = 0; // eslint-disable-line prefer-const

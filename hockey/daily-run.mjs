@@ -21,7 +21,8 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { fetchNhlRange, fetchLiigaSeason, fetchDelSeason } from './sources.mjs';
-import { fitModel, predictGame, regulationScore, MODEL_VERSION } from './poisson-model.mjs';
+import { fitModel, predictGame, regulationScore, MODEL_VERSION, NHL_V1 } from './poisson-model.mjs';
+import { parseCsv, moneypuckXg } from './backtest.mjs';
 import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
 
@@ -53,6 +54,39 @@ async function cachedOnce(file, fetcher) {
   return games;
 }
 
+// MoneyPuck game-level expected goals (free for non-commercial use; credit MoneyPuck.com).
+// Downloaded at most once a day; only "all situations" rows of the last two seasons are kept.
+const MONEYPUCK_URL = 'https://moneypuck.com/moneypuck/playerData/careers/gameByGame/all_teams.csv';
+export function slimMoneypuck(text, minSeason) {
+  const lines = text.split(/\r?\n/);
+  const keep = [lines[0]];
+  const head = lines[0].split(','), si = head.indexOf('season'), sit = head.indexOf('situation');
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].includes(',all,')) continue;
+    const v = lines[i].split(',');
+    if (v[sit] === 'all' && Number(v[si]) >= minSeason) keep.push(lines[i]);
+  }
+  return moneypuckXg(parseCsv(keep.join('\n')));
+}
+
+async function loadNhlXg(dir, now, log) {
+  const file = join(dir, 'xg-live.json.gz');
+  const today = slateDay(now);
+  const cached = existsSync(file) ? readGz(file) : null;
+  if (cached?.day === today) return new Map(Object.entries(cached.xg));
+  try {
+    const r = await fetch(MONEYPUCK_URL, { headers: { 'user-agent': 'Mozilla/5.0 (personal research; low volume)' } });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const xg = slimMoneypuck(await r.text(), 2025);
+    writeGz(file, { day: today, xg: Object.fromEntries(xg) });
+    log(`NHL: MoneyPuck expected goals for ${xg.size} games`);
+    return xg;
+  } catch (e) {
+    log(`NHL: MoneyPuck not updated (${e.message}); using ${cached ? `the copy from ${cached.day}` : 'goals only'}`);
+    return cached ? new Map(Object.entries(cached.xg)) : new Map();
+  }
+}
+
 async function loadLeague(league, rawDir, now, log) {
   const dir = join(rawDir, league);
   mkdirSync(dir, { recursive: true });
@@ -70,7 +104,16 @@ async function loadLeague(league, rawDir, now, log) {
   }
   writeGz(join(dir, 'current.json.gz'), current);
   log(`${league}: ${past.length} past + ${current.length} current-season games (to ${today})`);
-  return [...past, ...current];
+  const all = [...past, ...current];
+  if (league === 'NHL') {
+    const xg = await loadNhlXg(dir, now, log);
+    for (const g of all) {
+      const x = xg.get(g.id);
+      g.xgHome = x?.[g.home]?.xgf ?? null;
+      g.xgAway = x?.[g.away]?.xgf ?? null;
+    }
+  }
+  return all;
 }
 
 // ---------- forecasts ----------
@@ -88,11 +131,17 @@ export function freezeForecasts({ games, models, now, existing }) {
     if (slateDay(g.startMs) !== day || frozen.has(g.id)) continue;
     if (g.league === 'DEL' && !g.startTimeKnown) continue;
     const model = models[g.league];
-    const p = predictGame(model, g.home, g.away, TOTAL_LINES);
+    // Back-to-back (NHL v1): a team that played within the last ~day and a half.
+    const tired = (team) => games.some((x) => x.league === g.league && x.id !== g.id && (x.home === team || x.away === team)
+      && x.startMs < g.startMs && g.startMs - x.startMs < 1.6 * DAY_MS);
+    const b2b = model.b2b ? { home: tired(g.home), away: tired(g.away) } : { home: false, away: false };
+    const k = model.b2b ?? 0;
+    const adjust = { home: (b2b.home ? -k : 0) + (b2b.away ? k : 0), away: (b2b.away ? -k : 0) + (b2b.home ? k : 0) };
+    const p = predictGame(model, g.home, g.away, TOTAL_LINES, adjust);
     if (!p) continue;
     const f = {
       id: g.id, league: g.league, slateDay: day, start: new Date(g.startMs).toISOString(),
-      home: g.home, away: g.away, model: MODEL_VERSION, frozenAt: new Date(now).toISOString(),
+      home: g.home, away: g.away, model: model.version ?? MODEL_VERSION, backToBack: b2b, frozenAt: new Date(now).toISOString(),
       trainedOnGames: model.games, expectedGoals: p.expectedGoals, regulation: p.regulation, over: p.over,
       baseline: baselineFor(model),
     };
@@ -123,7 +172,7 @@ const fair = (p) => (p > 0 ? (1 / p).toFixed(2) : '–');
 
 export function todayMarkdown(day, forecasts, gamesById) {
   const lines = [`# Hockey forecasts, slate ${day}`, '',
-    `Model ${MODEL_VERSION}, regulation time (60 min), the way Betano and bwin.pt settle 1X2 and total goals.`,
+    `Models: NHL ${NHL_V1.version} (backtested), Liiga and DEL ${MODEL_VERSION}. Regulation time (60 min), the way Betano and bwin.pt settle 1X2 and total goals.`,
     '**Untested model, tracking only, never picks.** Fair odds = 1 / model probability, with no bookmaker margin.', ''];
   const leagues = [...new Set(forecasts.map((f) => f.league))];
   if (!forecasts.length) lines.push('No games frozen for this slate yet.');
@@ -181,7 +230,7 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14) {
   return {
     schemaVersion: 1,
     updatedAt: new Date(now).toISOString(),
-    model: MODEL_VERSION,
+    model: `${NHL_V1.version} (NHL), ${MODEL_VERSION} (Liiga, DEL)`,
     leagues: ['NHL', 'Liiga', 'DEL'],
     summary: summaryOf(allForecasts, gamesById),
     days: days.map((day) => ({
@@ -218,7 +267,7 @@ export async function run({ data, now = Date.now(), leagues = ['NHL', 'Liiga', '
     try {
       const games = await loadLeague(lg, rawDir, now, log);
       allGames.push(...games);
-      models[lg] = fitModel(games, now);
+      models[lg] = lg === 'NHL' ? { ...fitModel(games, now, NHL_V1), b2b: NHL_V1.b2b } : fitModel(games, now);
       log(`${lg}: model ${models[lg].ok ? `fitted on ${models[lg].games} games, home ice ${models[lg].home.toFixed(3)}` : `not fitted (${models[lg].reason})`}`);
     } catch (e) {
       log(`${lg}: skipped this run (${e.message})`);
