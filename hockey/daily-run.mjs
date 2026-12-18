@@ -25,6 +25,7 @@ import { fitModel, predictGame, regulationScore, MODEL_VERSION, NHL_V1 } from '.
 import { parseCsv, moneypuckXg } from './backtest.mjs';
 import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
+import { copyHockeyOdds } from './odds-copy.mjs';
 
 export const TOTAL_LINES = [4.5, 5.5, 6.5];
 const DAY_MS = 86_400_000;
@@ -287,6 +288,11 @@ export async function run({ data, now = Date.now(), leagues = ['NHL', 'Liiga', '
     .flatMap((f) => readJson(join(trackDir, f), []));
   writeFileSync(join(trackDir, 'results.md'), resultsMarkdown(all, gamesById));
   if (serviceAccount) {
+    try {
+      const db = firestore(await accessToken(serviceAccount));
+      const back = [0, 1, 2, 3].map((d) => slateDay(now - d * DAY_MS));
+      await copyHockeyOdds(db, data, back, log);
+    } catch (e) { log(`Odds: not copied (${e.message}).`); }
     try {
       await writeAppDocument(appDocument(all, gamesById, now), serviceAccount);
       log('App: hockey board written.');
