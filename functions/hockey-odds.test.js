@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const zlib = require("node:zlib");
-const { pickTournaments, compactHockeyMarkets, inWindow, runHockeyOddsTick } = require("./hockey-odds");
+const { pickTournaments, compactHockeyMarkets, inWindow, runHockeyOddsTick, slimHistory, GROUPS } = require("./hockey-odds");
 const { budgetAllows, ODDSPAPI_REQUESTS_PER_UTC_DAY } = require("./oddspapi-budget");
 
 test("daily budget: 8 in total, hockey never takes the NBA's 5", () => {
@@ -79,12 +79,13 @@ test("setup takes one request per tick, then one snapshot a day inside the windo
   assert.deepEqual(db.docs.get("_internal/hockeyOddsSetup").tournaments, { NHL: 234, Liiga: 11, DEL: 21 });
   assert.equal((await runHockeyOddsTick({ ...base, nowMs: morning + 27e5 })).ran, false);   // outside the window: nothing
   const r = await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-19T15:45:00Z") });
-  assert.equal(r.fixtures, 1);
+  assert.equal(r.A.fixtures, 1); assert.equal(r.B.fixtures, 1);
   assert.equal((await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-19T16:00:00Z") })).ran, false);   // once a day
-  assert.equal(reserved, 4);
-  assert.equal(calls.at(-1), "/v4/odds-by-tournaments?234,11,21");
+  assert.equal(reserved, 5);   // 3 setup + 2 groups
+  assert.deepEqual(calls.slice(-2), ["/v4/odds-by-tournaments?234,134,225,237,236", "/v4/odds-by-tournaments?128,261,844,256,257"]);
   const snap = db.docs.get("hockeyOddsSnapshots/2026-12-19");
   assert.equal(JSON.parse(zlib.gunzipSync(snap.gzip).toString())[0].fixtureId, "f1");
+  assert.ok(db.docs.get("hockeyOddsSnapshots/2026-12-19-B").takenAt);
 });
 
 test("a failed snapshot is retried once in the window, then left", async () => {
@@ -95,5 +96,27 @@ test("a failed snapshot is retried once in the window, then left", async () => {
   await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-19T15:45:00Z") });
   await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-19T16:00:00Z") });
   await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-19T16:15:00Z") });
-  assert.equal(n, 2);
+  assert.equal(n, 4);   // 2 groups x 2 attempts
+});
+
+test("closing prices: next morning, free calls, only finished games, regulation markets only", async () => {
+  const db = fakeDb();
+  await db.doc("_internal/hockeyOddsSetup").set({ tournaments: { NHL: 234 }, participantsAt: "x", marketsAt: "x" });
+  const fixtures = [
+    { fixtureId: "f1", startTime: "2026-12-19T16:30:00Z", bookmakerOdds: { "betano.pt": {} } },
+    { fixtureId: "f2", startTime: "2026-12-19T17:00:00Z", bookmakerOdds: {} },   // no Betano: skipped
+  ];
+  await db.doc("hockeyOddsSnapshots/2026-12-19").set({ takenAt: "x", gzip: zlib.gzipSync(Buffer.from(JSON.stringify(fixtures))) });
+  const calls = [];
+  const history = { fixtureId: "f1", bookmakers: { "betano.pt": { markets: { 153: { outcomes: {} }, 1526: { outcomes: {} }, 999: { outcomes: {} } } } } };
+  const fetchImpl = async (url) => { calls.push(url.pathname); return { ok: true, text: async () => JSON.stringify(history) }; };
+  let reserved = 0;
+  const base = { db, reserve: async (n) => { reserved += n; }, getApiKey: () => "k", fetchImpl, serverTimestamp: () => "ts" };
+  const r = await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-20T09:00:00Z") });
+  assert.equal(r.closing, 1); assert.equal(reserved, 0); assert.deepEqual(calls, ["/v4/historical-odds"]);
+  const kept = JSON.parse(zlib.gunzipSync(db.docs.get("hockeyClosing/f1").gzip).toString());
+  assert.deepEqual(Object.keys(kept.markets).sort(), ["1526", "153"]);
+  assert.equal((await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-20T09:15:00Z") })).closing, 0);   // already stored
+  assert.deepEqual(Object.keys(GROUPS), ["A", "B"]);
+  assert.equal(slimHistory({ nothing: 1 }, "betano.pt"), null);
 });

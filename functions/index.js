@@ -74,7 +74,7 @@ exports.betanoSnapshotTick = onSchedule(
   {
     schedule: "*/15 * * * *", timeZone: "Europe/Lisbon",
     region: "europe-west1", secrets: [oddsPapiKey, githubDispatchToken], maxInstances: 1, concurrency: 1,
-    timeoutSeconds: 120, memory: "256MiB", retryCount: 0
+    timeoutSeconds: 300, memory: "256MiB", retryCount: 0
   },
   async () => {
     try {

@@ -13,3 +13,9 @@ Tracking only, never picks. Untested model until the backtest (NBA-53) and track
 - `functions/hockey-odds.js`, inside the same scheduled tick as the NBA snapshots. One-time setup (3 requests: tournaments, participants, markets for sport 15), then one `/v4/odds-by-tournaments` request a day between 15:45 and 16:25 Lisbon (2 attempts) for Betano's NHL, Liiga and DEL odds.
 - Daily limit 8 (was 6). Hockey uses only what is left after keeping 5 for the NBA, and at most 3 a day (`functions/oddspapi-budget.js`).
 - Stored: `_internal/hockeyOddsSetup` (league IDs), `_internal/hockeyParticipants`, `_internal/hockeyMarkets` (gzipped), `hockeyOddsSnapshots/<day>` (gzipped reply). The hockey run reads them, matches games and compares prices with the frozen forecasts (next step).
+
+### Update (18 Dec 2026, late)
+- 10 Betano leagues in 2 requests a day: A = NHL 234, Liiga 134, DEL 225, CZ 237, SK 236; B = National League 128, SHL 261, AHL 844, ICE Hockey League 256, Denmark 257. Stored as `hockeyOddsSnapshots/<day>` and `<day>-B`.
+- Markets used: 153 Regular Time Result (1/X/2); 1522/1524/1526/1528/1530 Total 4.5/5/5.5/6/6.5 for 60 minutes (151 and 15154+ include overtime: not used).
+- Closing prices: 09:00-14:00 Lisbon the next day, free `/v4/historical-odds` per finished game (3 s apart, max 25 per tick), only the markets above kept, in `hockeyClosing/<fixtureId>`.
+- Function timeout 120 -> 300 s for the closing-price ticks.
