@@ -1,7 +1,10 @@
 "use strict";
-// Hockey odds (Hockey Tracker, owner-approved 18 Dec 2026): ONE OddsPapi request a day, at
-// about 15:45 Lisbon (before the 16:30 Liiga games), with Betano's odds for NHL, Liiga and
-// DEL together (/v4/odds-by-tournaments takes up to 5 leagues per request).
+// Hockey odds (Hockey Tracker, owner-approved 18 Dec 2026): TWO OddsPapi requests a day, at
+// about 15:45 Lisbon (before the 16:30 Liiga games), with Betano's odds for 10 leagues
+// (/v4/odds-by-tournaments takes up to 5 leagues per request): NHL, Liiga, DEL, Czech and
+// Slovak Extraliga, then Swiss National League, SHL, AHL, ICE Hockey League, Denmark.
+// Closing prices: the morning after, /v4/historical-odds (free, no quota, settled games only,
+// one call per game, 3 s apart) keeps Betano's price history for the regulation 1X2 and totals.
 //
 // One-time setup, 3 requests, stored in Firestore and never repeated while present:
 //   /v4/tournaments?sportId=15   which IDs are NHL, Liiga and DEL
@@ -23,6 +26,16 @@ const LEAGUES = Object.freeze([
   { key: "DEL", country: /germany/i, name: /^del$/i },
 ]);
 const WINDOW = Object.freeze({ fromMinute: 15 * 60 + 45, untilMinute: 16 * 60 + 25 });   // Lisbon clock
+// IDs from the one-time /v4/tournaments lookup (18 Dec 2026, stored in _internal/hockeyOddsSetup).
+const GROUPS = Object.freeze({
+  A: Object.freeze({ NHL: 234, Liiga: 134, DEL: 225, CZ: 237, SK: 236 }),
+  B: Object.freeze({ NLA: 128, SHL: 261, AHL: 844, ICEHL: 256, DK: 257 }),
+});
+// Regulation (60 min) markets from the catalogue: 153 = Regular Time Result (1/X/2);
+// 1522-1531 = Total 4.5 / 5 / 5.5 / 6 / 6.5 for the 60 minutes.
+const CLOSING_MARKETS = Object.freeze(["153", "1522", "1524", "1526", "1528", "1530"]);
+const CLOSING_WINDOW = Object.freeze({ fromMinute: 9 * 60, untilMinute: 14 * 60 });
+const CLOSING_PER_TICK = 25;
 const MAX_ATTEMPTS = 2;
 const RAW_LIMIT_BYTES = 900 * 1024;
 
@@ -114,34 +127,90 @@ async function runHockeyOddsTick({ db, nowMs, reserve, getApiKey, fetchImpl, ser
     return { ran: true, setup: "markets" };
   }
 
-  // The daily snapshot.
+  // Closing prices for yesterday's games (free calls), in the morning window.
+  if (inClockWindow(nowMs, CLOSING_WINDOW)) return runClosing({ db, nowMs, apiKey, fetchImpl, bookmaker });
+
+  // The daily snapshot: one request per league group, each with its own record and 2 attempts.
   if (!inWindow(nowMs)) return { ran: false };
   const day = slateDay(nowMs);
-  const dayRef = db.collection("hockeyOddsSnapshots").doc(day);
-  const claim = await db.runTransaction(async transaction => {
-    const snap = await transaction.get(dayRef);
-    const rec = snap.exists ? snap.data() : {};
-    if (rec.takenAt || (rec.attempts ?? 0) >= MAX_ATTEMPTS) return false;
-    transaction.set(dayRef, { slateDay: day, attempts: (rec.attempts ?? 0) + 1, updatedAt: serverTimestamp() }, { merge: true });
-    return true;
-  });
-  if (!claim) return { ran: false, slateDay: day };
-  const ids = Object.entries(setup.tournaments).filter(([, id]) => Number.isFinite(id));
-  if (!ids.length) return { ran: false, slateDay: day, error: "no tournaments" };
-  await reserve(1);
-  const r = await getText({ fetchImpl, path: "/v4/odds-by-tournaments",
-    params: { tournamentIds: ids.map(([, id]) => id).join(","), bookmaker, oddsFormat: "decimal", language: "en" }, apiKey });
-  const takenAt = new Date(nowMs).toISOString();
-  if (!r.ok) {
-    await dayRef.set({ lastError: { reason: r.status ? `HTTP ${r.status}` : r.reason, at: takenAt } }, { merge: true });
-    return { ran: true, slateDay: day, error: r.status ?? r.reason };
+  const results = {};
+  for (const [group, leagues] of Object.entries(GROUPS)) {
+    const dayRef = db.collection("hockeyOddsSnapshots").doc(group === "A" ? day : `${day}-${group}`);
+    const claim = await db.runTransaction(async transaction => {
+      const snap = await transaction.get(dayRef);
+      const rec = snap.exists ? snap.data() : {};
+      if (rec.takenAt || (rec.attempts ?? 0) >= MAX_ATTEMPTS) return false;
+      transaction.set(dayRef, { slateDay: day, group, attempts: (rec.attempts ?? 0) + 1, updatedAt: serverTimestamp() }, { merge: true });
+      return true;
+    });
+    if (!claim) continue;
+    await reserve(1);
+    const r = await getText({ fetchImpl, path: "/v4/odds-by-tournaments",
+      params: { tournamentIds: Object.values(leagues).join(","), bookmaker, oddsFormat: "decimal", language: "en" }, apiKey });
+    const takenAt = new Date(nowMs).toISOString();
+    if (!r.ok) {
+      await dayRef.set({ lastError: { reason: r.status ? `HTTP ${r.status}` : r.reason, at: takenAt } }, { merge: true });
+      results[group] = { error: r.status ?? r.reason };
+      continue;
+    }
+    const raw = zlib.gzipSync(Buffer.from(r.text, "utf8"));
+    let fixtures = null;
+    try { const p = JSON.parse(r.text); fixtures = (Array.isArray(p) ? p : p?.data ?? []).length; } catch { fixtures = null; }
+    const rawStored = raw.length <= RAW_LIMIT_BYTES;
+    await dayRef.set({ takenAt, bookmaker, tournaments: { ...leagues }, fixtures, responseBytes: Buffer.byteLength(r.text),
+      rawStored, ...(rawStored ? { gzip: raw } : {}), lastError: null }, { merge: true });
+    results[group] = { fixtures, rawStored };
+    await new Promise(res => setTimeout(res, 600));   // OddsPapi: at least 0.5 s between calls
   }
-  const raw = zlib.gzipSync(Buffer.from(r.text, "utf8"));
-  let fixtures = null;
-  try { const p = JSON.parse(r.text); fixtures = (Array.isArray(p) ? p : p?.data ?? []).length; } catch { fixtures = null; }
-  await dayRef.set({ takenAt, bookmaker, tournaments: Object.fromEntries(ids), fixtures, responseBytes: Buffer.byteLength(r.text),
-    rawStored: raw.length <= RAW_LIMIT_BYTES, ...(raw.length <= RAW_LIMIT_BYTES ? { gzip: raw } : {}), lastError: null }, { merge: true });
-  return { ran: true, slateDay: day, fixtures, rawStored: raw.length <= RAW_LIMIT_BYTES };
+  return { ran: Object.keys(results).length > 0, slateDay: day, ...results };
 }
 
-module.exports = { HOCKEY_SPORT, LEAGUES, WINDOW, pickTournaments, compactHockeyMarkets, inWindow, runHockeyOddsTick };
+function inClockWindow(nowMs, w) {
+  const { hour, minute } = lisbonParts(nowMs);
+  const m = hour * 60 + minute;
+  return m >= w.fromMinute && m < w.untilMinute;
+}
+
+/** Keep only the regulation 1X2 and totals of one bookmaker from a historical-odds reply. */
+function slimHistory(payload, bookmaker) {
+  const book = payload?.bookmakers?.[bookmaker] ?? payload?.data?.bookmakers?.[bookmaker];
+  if (!book?.markets) return null;
+  const markets = {};
+  for (const id of CLOSING_MARKETS) if (book.markets[id]) markets[id] = book.markets[id];
+  return { fixtureId: payload.fixtureId ?? payload?.data?.fixtureId ?? null, bookmaker, markets };
+}
+
+async function runClosing({ db, nowMs, apiKey, fetchImpl, bookmaker }) {
+  const yesterday = slateDay(nowMs - 24 * 3600 * 1000);
+  const done = [];
+  for (const docId of [yesterday, `${yesterday}-B`]) {
+    const snap = await db.collection("hockeyOddsSnapshots").doc(docId).get();
+    const rec = snap.exists ? snap.data() : null;
+    if (!rec?.gzip) continue;
+    let fixtures = [];
+    try {
+      const text = zlib.gunzipSync(Buffer.from(rec.gzip)).toString("utf8");
+      const p = JSON.parse(text);
+      fixtures = (Array.isArray(p) ? p : p?.data ?? []).filter(f => f?.bookmakerOdds?.[bookmaker]);
+    } catch { fixtures = []; }
+    for (const f of fixtures) {
+      if (done.length >= CLOSING_PER_TICK) break;
+      if (!(Date.parse(f.startTime) < nowMs - 4 * 3600 * 1000)) continue;
+      const ref = db.collection("hockeyClosing").doc(String(f.fixtureId));
+      const have = await ref.get();
+      if (have.exists && (have.data().stored || (have.data().attempts ?? 0) >= 2)) continue;
+      // Free endpoint: no reserve(); OddsPapi asks for 3 s between calls.
+      const r = await getText({ fetchImpl, path: "/v4/historical-odds", params: { fixtureId: f.fixtureId, bookmakers: bookmaker }, apiKey });
+      const attempts = (have.exists ? have.data().attempts ?? 0 : 0) + 1;
+      let slim = null;
+      if (r.ok) { try { slim = slimHistory(JSON.parse(r.text), bookmaker); } catch { slim = null; } }
+      await ref.set({ slateDay: yesterday, fixtureId: String(f.fixtureId), attempts, at: new Date(nowMs).toISOString(),
+        stored: !!slim, ...(slim ? { gzip: zlib.gzipSync(Buffer.from(JSON.stringify(slim), "utf8")) } : { error: r.ok ? "unreadable" : (r.status ? `HTTP ${r.status}` : r.reason) }) }, { merge: true });
+      done.push(f.fixtureId);
+      await new Promise(res => setTimeout(res, 3100));
+    }
+  }
+  return { ran: done.length > 0, closing: done.length };
+}
+
+module.exports = { HOCKEY_SPORT, LEAGUES, WINDOW, GROUPS, CLOSING_MARKETS, pickTournaments, compactHockeyMarkets, inWindow, slimHistory, runHockeyOddsTick };
