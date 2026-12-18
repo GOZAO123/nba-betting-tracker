@@ -152,12 +152,22 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(await page.locator('.hk-card').first().innerText(), /Team A – Team B[\s\S]*50%[\s\S]*fair 2\.00[\s\S]*60 min: 4–2/);
       assert.equal(await page.locator('.hk-p.hit').count(), 1, 'the real 60-minute outcome is marked');
       assert.match(await page.locator('.hk-card').first().innerText(), /Betano 2\.10 · \+5%/, 'Betano price and value vs the model');
-      assert.match(await page.innerText('#hkTracking'), /1\.050 \/ 1\.040 \(1\)/);
-      assert.match(await page.innerText('#hkTracking'), /All\s+1\s+1\.050 \/ 1\.060/);
       await page.selectOption('#hkLeague', 'NHL');
       assert.equal(await page.locator('.hk-card').count(), 1);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey tab fits the screen width');
+      // Results tab: NBA props by default; the Hockey sub-tab shows the hockey record.
       await page.click('#tab-results');
+      assert.equal(await page.isVisible('#resNba'), true);
+      await page.click('.res-sport .seg-b[data-sport="hockey"]');
+      assert.equal(await page.isVisible('#resHockey'), true);
+      assert.equal(await page.isVisible('#resNba'), false);
+      assert.match(await page.innerText('#hkTracking'), /1\.050 \/ 1\.040 \(1\)/);
+      assert.match(await page.innerText('#hkTracking'), /All\s+1\s+1\.050 \/ 1\.060/);
+      assert.match(await page.innerText('#hkrTiles'), /Finished games\s+1[\s\S]*1 \(100%\)[\s\S]*\+1\.10u on 1/);
+      assert.match(await page.innerText('#hkrGames'), /Team A – Team B[\s\S]*4–2[\s\S]*1 @ 2\.10 ✓/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey results fit the screen width');
+      await page.click('.res-sport .seg-b[data-sport="nba"]');
+      assert.equal(await page.isVisible('#resNba'), true);
       assert.ok(await page.locator('#resBreak .rb-row.small').count() >= 1, 'small samples are faded');
       assert.match(await page.innerText('#resStack'), /All highlights[\s\S]*Max 2 per player[\s\S]*Max 1 per player[\s\S]*Players with 2 or more/);
       assert.match(await page.innerText('#resStack'), /3 stacks of 2\+ settled highlights: 0 all won, 0 all lost, 3 split/);
