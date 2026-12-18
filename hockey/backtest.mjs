@@ -249,12 +249,15 @@ export function bootstrapDiff(a, b, reps = 1000, seed = 1) {
 }
 
 // ---------- search ----------
+// Grid v2 (18 Dec): a first trial on partial data put the best settings at the edge of
+// the v1 grid (long half-life, low ridge, highest b2b) and showed goalie 0.5+ hurting,
+// so the grid moved to cover those edges. Tuning seasons only; the holdout is untouched.
 export const GRID = {
-  halfLife: [60, 120, 250],
-  ridge: [15, 40, 100],
-  xgWeight: [0, 0.5, 1],
-  goalie: [0, 0.5, 1, 1.5],
-  b2b: [0, 0.04, 0.08],
+  halfLife: [120, 250, 400],
+  ridge: [5, 15, 40],
+  xgWeight: [0.25, 0.5, 0.75],
+  goalie: [0, 0.25, 0.5, 1],
+  b2b: [0, 0.06, 0.1, 0.14],
 };
 
 const SPLITS = {
