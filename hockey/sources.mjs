@@ -1,0 +1,170 @@
+// Free hockey game sources (Hockey Tracker, NBA-51/52/54). Read-only, no keys.
+//
+// Every parser returns the same record:
+//   { league, id, startMs, home, away, homeGoals, awayGoals, decidedIn, status }
+// decidedIn: 'REG' | 'OT' | 'SO' | null (unknown or not finished)
+// status:    'final' | 'scheduled' | 'live' | 'other'
+//
+// NHL:   api-web.nhle.com (undocumented NHL.com service). /v1/schedule/<date> gives a
+//        whole week with scores and how each game ended.
+// Liiga: liiga.fi/api/v2/games (undocumented liiga.fi service), one call per season.
+
+const UA = 'Mozilla/5.0 (personal research; low volume)';
+
+export async function getJson(url, { fetchImpl = fetch, retries = 2 } = {}) {
+  let last;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      const r = await fetchImpl(url, { headers: { 'user-agent': UA, accept: 'application/json' } });
+      if (r.ok) return await r.json();
+      last = new Error(`HTTP ${r.status} for ${url}`);
+      if (r.status < 500 && r.status !== 429) break;
+    } catch (e) { last = e; }
+    await new Promise((res) => setTimeout(res, 1500 * (i + 1)));
+  }
+  throw last;
+}
+
+// ---------- NHL ----------
+
+const NHL_PERIOD = { REG: 'REG', OT: 'OT', SO: 'SO' };
+
+export function parseNhlGame(g) {
+  if (![2, 3].includes(g.gameType)) return null; // regular season and playoffs only
+  const state = g.gameState;
+  const status = state === 'OFF' || state === 'FINAL' ? 'final'
+    : state === 'FUT' || state === 'PRE' ? 'scheduled'
+    : state === 'LIVE' || state === 'CRIT' ? 'live' : 'other';
+  const finished = status === 'final';
+  return {
+    league: 'NHL',
+    id: `NHL-${g.id}`,
+    startMs: Date.parse(g.startTimeUTC),
+    home: g.homeTeam?.abbrev,
+    away: g.awayTeam?.abbrev,
+    homeGoals: finished ? g.homeTeam?.score ?? null : null,
+    awayGoals: finished ? g.awayTeam?.score ?? null : null,
+    decidedIn: finished ? NHL_PERIOD[g.gameOutcome?.lastPeriodType] ?? null : null,
+    status: g.gameScheduleState && g.gameScheduleState !== 'OK' ? 'other' : status,
+  };
+}
+
+/** All NHL games from `fromDate` (YYYY-MM-DD) up to `toDate`, a week per request. */
+export async function fetchNhlRange(fromDate, toDate, opts = {}) {
+  const out = new Map();
+  let date = fromDate;
+  for (let guard = 0; guard < 80 && date && date <= toDate; guard++) {
+    const d = await getJson(`https://api-web.nhle.com/v1/schedule/${date}`, opts);
+    for (const day of d.gameWeek ?? []) for (const g of day.games ?? []) {
+      const p = parseNhlGame(g);
+      if (p) out.set(p.id, p);
+    }
+    if (!d.nextStartDate || d.nextStartDate <= date) break;
+    date = d.nextStartDate;
+    await new Promise((res) => setTimeout(res, 400));
+  }
+  return [...out.values()];
+}
+
+// ---------- Liiga ----------
+
+const LIIGA_END = {
+  ENDED_DURING_REGULAR_GAME_TIME: 'REG',
+  ENDED_DURING_EXTENDED_GAME_TIME: 'OT',
+  ENDED_DURING_WINNING_SHOT_COMPETITION: 'SO',
+};
+
+export function parseLiigaGame(g, tournament = 'runkosarja') {
+  const status = g.ended ? 'final' : g.started ? 'live' : 'scheduled';
+  const finished = status === 'final';
+  return {
+    league: 'Liiga',
+    id: `Liiga-${g.season}-${tournament}-${g.id}`,
+    startMs: Date.parse(g.start),
+    home: g.homeTeam?.teamName,
+    away: g.awayTeam?.teamName,
+    homeGoals: finished ? g.homeTeam?.goals ?? null : null,
+    awayGoals: finished ? g.awayTeam?.goals ?? null : null,
+    decidedIn: finished ? LIIGA_END[g.finishedType] ?? null : null,
+    status,
+  };
+}
+
+/** season = the year the season ends (2027 = 2026-27). */
+export async function fetchLiigaSeason(season, tournament = 'runkosarja', opts = {}) {
+  const d = await getJson(`https://liiga.fi/api/v2/games?tournament=${tournament}&season=${season}`, opts);
+  return (Array.isArray(d) ? d : []).map((g) => parseLiigaGame(g, tournament)).filter((g) => g.home && g.away);
+}
+
+// ---------- DEL (Germany) ----------
+// penny-del.org has no public JSON; each team's season page (/teams/<slug>/spielplan)
+// lists every game of that team: date (+ time when not yet played), home and away
+// team, final score and "(OT)" / "(SO)". One page per team, 14 requests a run.
+
+const decodeHtml = (s) => s.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;/g, "'").replace(/&quot;/g, '"');
+const stripTags = (s) => decodeHtml(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+/** Berlin wall-clock time -> UTC ms (CET/CEST by the EU rule: last Sunday of March/October, 01:00 UTC). */
+export function berlinToUtcMs(y, mo, d, h, mi) {
+  const lastSunday = (month) => { const t = new Date(Date.UTC(y, month, 31)); while (t.getUTCMonth() !== month) t.setUTCDate(t.getUTCDate() - 1); t.setUTCDate(t.getUTCDate() - t.getUTCDay()); return t; };
+  const guess = Date.UTC(y, mo - 1, d, h - 1, mi); // CET first
+  const dstStart = lastSunday(2).getTime() + 3_600_000; // 01:00 UTC
+  const dstEnd = lastSunday(9).getTime() + 3_600_000;
+  return guess >= dstStart && guess < dstEnd ? guess - 3_600_000 : guess;
+}
+
+export function delTeamSlugs(html) {
+  return [...new Set([...html.matchAll(/href="\/teams\/([a-z0-9-]+)\/(?:uebersicht|spielplan)"/g)].map((m) => m[1]))].sort();
+}
+
+export function parseDelTeamPage(html) {
+  const out = [];
+  for (const m of html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
+    const row = m[1];
+    const dateCell = row.match(/<td class="team-result__date"[^>]*>([\s\S]*?)<\/td>/);
+    if (!dateCell) continue;
+    const dt = stripTags(dateCell[1]).match(/(\d{2})\.(\d{2})\.(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
+    if (!dt) continue;
+    const names = [...row.matchAll(/<h6 class="team-meta__name[^"]*">([\s\S]*?)<\/h6>/g)].map((x) => stripTags(x[1]));
+    if (names.length < 2) continue;
+    const scores = [...row.matchAll(/<span class="team-result__score[^"]*">\s*(\d+)\s*<\/span>/g)].map((x) => Number(x[1]));
+    const vsText = stripTags(row.match(/<td class="team-result__vs"[^>]*>([\s\S]*?)<\/td>/)?.[1] ?? '');
+    const tag = vsText.match(/\((OT|SO)\)/)?.[1];
+    const [, dd, mm, yyyy, hh, mi] = dt;
+    const hasTime = hh !== undefined;
+    const startMs = berlinToUtcMs(+yyyy, +mm, +dd, hasTime ? +hh : 19, hasTime ? +mi : 30);
+    const finished = scores.length === 2;
+    out.push({
+      league: 'DEL',
+      id: `DEL-${yyyy}${mm}${dd}-${names[0]}-${names[1]}`,
+      startMs,
+      startTimeKnown: hasTime,
+      home: names[0],
+      away: names[1],
+      homeGoals: finished ? scores[0] : null,
+      awayGoals: finished ? scores[1] : null,
+      decidedIn: finished ? (tag ?? 'REG') : null,
+      status: finished ? 'final' : 'scheduled',
+    });
+  }
+  return out;
+}
+
+async function getText(url, { fetchImpl = fetch } = {}) {
+  const r = await fetchImpl(url, { headers: { 'user-agent': UA, accept: 'text/html' } });
+  if (!r.ok) throw new Error(`HTTP ${r.status} for ${url}`);
+  return r.text();
+}
+
+export async function fetchDelSeason(opts = {}) {
+  const slugs = delTeamSlugs(await getText('https://www.penny-del.org/spiele', opts));
+  const games = new Map();
+  for (const slug of slugs) {
+    for (const g of parseDelTeamPage(await getText(`https://www.penny-del.org/teams/${slug}/spielplan`, opts))) {
+      const prev = games.get(g.id);
+      if (!prev || (g.startTimeKnown && !prev.startTimeKnown)) games.set(g.id, g);
+    }
+    await new Promise((res) => setTimeout(res, 800));
+  }
+  return [...games.values()];
+}

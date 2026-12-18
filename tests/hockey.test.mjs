@@ -1,0 +1,95 @@
+// Hockey Tracker (NBA-50..54): parsers, regulation scores, model and freezing. Synthetic data only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { regulationScore, fitModel, predictGame } from '../hockey/poisson-model.mjs';
+import { parseNhlGame, parseLiigaGame, parseDelTeamPage, berlinToUtcMs } from '../hockey/sources.mjs';
+import { slateDay, freezeForecasts, settle } from '../hockey/daily-run.mjs';
+
+test('regulation score: OT and SO games were tied after 60 minutes', () => {
+  assert.deepEqual(regulationScore({ homeGoals: 3, awayGoals: 2, decidedIn: 'REG' }), { home: 3, away: 2 });
+  assert.deepEqual(regulationScore({ homeGoals: 3, awayGoals: 2, decidedIn: 'OT' }), { home: 2, away: 2 });
+  assert.deepEqual(regulationScore({ homeGoals: 1, awayGoals: 2, decidedIn: 'SO' }), { home: 1, away: 1 });
+  assert.equal(regulationScore({ homeGoals: 5, awayGoals: 2, decidedIn: 'OT' }), null); // contradictory
+  assert.equal(regulationScore({ homeGoals: 3, awayGoals: 2, decidedIn: null }), null);
+});
+
+test('NHL and Liiga parsers', () => {
+  const n = parseNhlGame({ id: 1, gameType: 2, gameState: 'OFF', gameScheduleState: 'OK', startTimeUTC: '2026-12-18T00:00:00Z',
+    homeTeam: { abbrev: 'AAA', score: 4 }, awayTeam: { abbrev: 'BBB', score: 3 }, gameOutcome: { lastPeriodType: 'SO' } });
+  assert.equal(n.decidedIn, 'SO'); assert.equal(n.status, 'final'); assert.equal(n.home, 'AAA');
+  assert.equal(parseNhlGame({ id: 2, gameType: 1 }), null); // preseason
+  const l = parseLiigaGame({ id: 5, season: 2027, start: '2026-12-18T16:30:00Z', ended: true, started: true,
+    finishedType: 'ENDED_DURING_EXTENDED_GAME_TIME', homeTeam: { teamName: 'X', goals: 2 }, awayTeam: { teamName: 'Y', goals: 3 } });
+  assert.equal(l.decidedIn, 'OT'); assert.deepEqual(regulationScore(l), { home: 2, away: 2 });
+});
+
+test('DEL team page parser and Berlin time', () => {
+  const row = (date, h, a, score) => `<tr><td class="team-result__date">${date}</td><td class="team-result__vs">
+    <h6 class="team-meta__name">${h}</h6><h6 class="team-meta__name">${a}</h6>${score}</td></tr>`;
+  const html = row('06.12.2026', 'Team A', 'Team B', '<span class="team-result__score team-result__score--win">5</span> - <span class="team-result__score ">4</span> (OT)')
+    + row('18.12.2026 19:30', 'Team B', 'Team C', '');
+  const [g1, g2] = parseDelTeamPage(html);
+  assert.equal(g1.decidedIn, 'OT'); assert.equal(g1.homeGoals, 5);
+  assert.equal(g2.status, 'scheduled'); assert.equal(new Date(g2.startMs).toISOString(), '2026-12-18T18:30:00.000Z');
+  assert.equal(new Date(berlinToUtcMs(2026, 7, 1, 19, 30)).toISOString(), '2026-07-01T17:30:00.000Z'); // summer time
+});
+
+test('slate day rolls over at 06:00 Lisbon', () => {
+  assert.equal(slateDay(Date.parse('2026-12-19T00:30:00Z')), '2026-12-18');
+  assert.equal(slateDay(Date.parse('2026-12-19T06:30:00Z')), '2026-12-19');
+});
+
+function synthetic() {
+  // Deterministic league: team S scores more, team W less.
+  const teams = ['S', 'M1', 'M2', 'W'];
+  const strength = { S: 0.4, M1: 0, M2: 0, W: -0.4 };
+  const games = []; let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const pois = (lam) => { let k = 0, p = Math.exp(-lam), s = p; const u = rnd(); while (u > s) { k++; p *= lam / k; s += p; } return k; };
+  let t = Date.parse('2026-10-01T18:00:00Z');
+  for (let r = 0; r < 30; r++) for (const h of teams) for (const a of teams) if (h !== a) {
+    const hg = pois(Math.exp(1 + 0.1 + strength[h] - strength[a])), ag = pois(Math.exp(1 + strength[a] - strength[h]));
+    games.push({ id: `g${games.length}`, league: 'T', home: h, away: a, startMs: (t += 3600_000), homeGoals: hg, awayGoals: ag, decidedIn: 'REG', status: 'final' });
+  }
+  return games;
+}
+
+test('model ranks a strong team above a weak one and probabilities add up', () => {
+  const games = synthetic();
+  const m = fitModel(games, Date.parse('2027-06-01'));
+  assert.ok(m.ok);
+  assert.ok(m.att.S > m.att.W);
+  const p = predictGame(m, 'S', 'W');
+  const sum = p.regulation.home + p.regulation.draw + p.regulation.away;
+  assert.ok(Math.abs(sum - 1) < 1e-9);
+  assert.ok(p.regulation.home > p.regulation.away);
+  assert.ok(p.over[4.5] > p.over[5.5] && p.over[5.5] > p.over[6.5]);
+  assert.equal(predictGame(m, 'S', 'Unknown'), null);
+});
+
+test('freezing only takes unstarted games of the slate and never rewrites a frozen one', () => {
+  const games = synthetic();
+  const now = Date.parse('2027-06-01T10:00:00Z');
+  const models = { T: fitModel(games, now) };
+  const upcoming = [
+    { id: 'u1', league: 'T', home: 'S', away: 'W', startMs: Date.parse('2027-06-01T17:00:00Z'), status: 'scheduled' },
+    { id: 'u2', league: 'T', home: 'M1', away: 'M2', startMs: Date.parse('2027-06-01T09:00:00Z'), status: 'scheduled' }, // already started
+    { id: 'u3', league: 'T', home: 'M1', away: 'W', startMs: Date.parse('2027-06-02T17:00:00Z'), status: 'scheduled' }, // next slate
+  ];
+  const first = freezeForecasts({ games: upcoming, models, now, existing: [] });
+  assert.deepEqual(first.added.map((f) => f.id), ['u1']);
+  const tampered = { ...first.forecasts[0], regulation: { home: 1, draw: 0, away: 0 } };
+  const second = freezeForecasts({ games: upcoming, models, now: now + 3600_000, existing: [tampered] });
+  assert.equal(second.added.length, 0);
+  assert.equal(second.forecasts[0].regulation.home, 1);
+});
+
+test('settlement fails closed', () => {
+  const f = { regulation: { home: 0.5, draw: 0.2, away: 0.3 }, baseline: { regulation: { home: 0.4, draw: 0.2, away: 0.4 } } };
+  assert.equal(settle(f, undefined).state, 'pending');
+  assert.equal(settle(f, { status: 'scheduled' }).state, 'pending');
+  assert.equal(settle(f, { status: 'other' }).state, 'void');
+  assert.equal(settle(f, { status: 'final', homeGoals: 4, awayGoals: 1, decidedIn: 'OT' }).state, 'void');
+  const s = settle(f, { status: 'final', homeGoals: 3, awayGoals: 2, decidedIn: 'SO' });
+  assert.equal(s.outcome, 'draw'); assert.equal(s.total, 4);
+});
