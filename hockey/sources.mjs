@@ -168,3 +168,57 @@ export async function fetchDelSeason(opts = {}) {
   }
   return [...games.values()];
 }
+
+// ---------- Czech Extraliga (hokej.cz) ----------
+// hokej.cz has no public JSON; its match list filtered by team shows that team's whole season
+// (14 pages a run). Each finished game lists the score of every period ("1:0, 2:1, 0:0 - 1:0"),
+// so regulation goals are the sum of the first three periods, exactly.
+export const CZ_TEAMS_2026 = ['1721', '18', '89', '5', '12', '22', '11', '24', '8', '917', '823', '7', '1711', '828'];
+
+export function parseCzPage(html) {
+  const out = [];
+  for (const m of html.matchAll(/<div class="match-infoContainer">([\s\S]*?)<\/div>\s*<div class="match-tabsContainer">/g)) {
+    const block = m[1];
+    const id = block.match(/href="\/zapas\/(\d+)"/)?.[1];
+    const names = [...block.matchAll(/<h3 class="shortName">([^<]+)<\/h3>/g)].map((x) => decodeHtml(x[1]).trim());
+    const dt = block.match(/(\d{1,2})\. (\d{1,2})\. (\d{4}) • (\d{2}):(\d{2})/);
+    if (!id || names.length < 2 || !dt) continue;
+    const future = /match-score future-match/.test(block);
+    const scores = [...block.matchAll(/<div class="match-score">\s*(\d+)\s*<\/div>/g)].map((x) => Number(x[1]));
+    const periodsText = [...block.matchAll(/<p class="match-date__result">\s*([^<]*?)\s*<\/p>/g)].map((x) => x[1]).find((t) => /\d+:\d+/.test(t)) ?? '';
+    const [regText, extraText] = periodsText.split(' - ');
+    const periods = (regText ?? '').split(',').map((p) => p.trim().match(/^(\d+):(\d+)$/)).filter(Boolean).map((p) => [Number(p[1]), Number(p[2])]);
+    const label = [...block.matchAll(/<p class="match-date__result">\s*([^<]*?)\s*<\/p>/g)].map((x) => x[1]).join(' ');
+    const finished = !future && scores.length === 2 && /Konec|Po prodlou|nájezd/i.test(label);
+    let regHome = null, regAway = null, decidedIn = null;
+    if (finished && periods.length === 3) {
+      regHome = periods.reduce((s, p) => s + p[0], 0);
+      regAway = periods.reduce((s, p) => s + p[1], 0);
+      decidedIn = regHome !== regAway ? 'REG' : /nájezd/i.test(label) ? 'SO' : 'OT';
+    }
+    const [, d, mo, y, h, mi] = dt;
+    out.push({
+      league: 'CZ', id: `CZ-${id}`, startMs: berlinToUtcMs(+y, +mo, +d, +h, +mi), startTimeKnown: true,
+      home: names[0], away: names[1],
+      homeGoals: finished ? scores[0] : null, awayGoals: finished ? scores[1] : null,
+      regHome, regAway, decidedIn: finished ? decidedIn : null,
+      status: finished ? (decidedIn ? 'final' : 'other') : future ? 'scheduled' : 'live',
+    });
+  }
+  return out;
+}
+
+/** season = the year the season starts (2026 = 2026-27). competition 7562 = Tipsport extraliga 2026-27; 0 = all. */
+export async function fetchCzSeason(season, { competition = season === 2026 ? 7562 : 0, teams = CZ_TEAMS_2026, ...opts } = {}) {
+  const games = new Map();
+  for (const t of teams) {
+    const url = `https://www.hokej.cz/tipsport-extraliga/zapasy?matchList-filter-season=${season}&matchList-filter-competition=${competition}&matchList-filter-team=${t}`;
+    for (const g of parseCzPage(await getText(url, opts))) games.set(g.id, g);
+    await new Promise((res) => setTimeout(res, 800));
+  }
+  // Other competitions (e.g. Champions League) are dropped: both teams must be league teams.
+  const all = [...games.values()];
+  const count = new Map();
+  for (const g of all) for (const t of [g.home, g.away]) count.set(t, (count.get(t) ?? 0) + 1);
+  return all.filter((g) => (count.get(g.home) ?? 0) >= 20 && (count.get(g.away) ?? 0) >= 20);
+}
