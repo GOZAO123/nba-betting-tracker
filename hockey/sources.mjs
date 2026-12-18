@@ -9,7 +9,23 @@
 //        whole week with scores and how each game ended.
 // Liiga: liiga.fi/api/v2/games (undocumented liiga.fi service), one call per season.
 
+import { execFile } from 'node:child_process';
+
 const UA = 'Mozilla/5.0 (personal research; low volume)';
+
+/** Plain curl download (some sites refuse Node's own HTTP client but serve curl). */
+export function curlText(url, { timeoutS = 30 } = {}) {
+  return new Promise((resolve, reject) => {
+    execFile('curl', ['-sS', '-L', '--compressed', '-m', String(timeoutS), '-A', UA, '-w', '\n%{http_code}', url],
+      { maxBuffer: 20 * 1024 * 1024 }, (err, stdout) => {
+        if (err) return reject(new Error(`curl failed for ${url}`));
+        const cut = stdout.lastIndexOf('\n');
+        const code = Number(stdout.slice(cut + 1));
+        if (code !== 200) return reject(new Error(`HTTP ${code} for ${url}`));
+        resolve(stdout.slice(0, cut));
+      });
+  });
+}
 
 export async function getJson(url, { fetchImpl = fetch, retries = 2 } = {}) {
   let last;
@@ -213,7 +229,7 @@ export async function fetchCzSeason(season, { competition = season === 2026 ? 75
   const games = new Map();
   for (const t of teams) {
     const url = `https://www.hokej.cz/tipsport-extraliga/zapasy?matchList-filter-season=${season}&matchList-filter-competition=${competition}&matchList-filter-team=${t}`;
-    for (const g of parseCzPage(await getText(url, opts))) games.set(g.id, g);
+    for (const g of parseCzPage(opts.fetchImpl ? await getText(url, opts) : await curlText(url))) games.set(g.id, g);
     await new Promise((res) => setTimeout(res, 800));
   }
   // Other competitions (e.g. Champions League) are dropped: both teams must be league teams.
