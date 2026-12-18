@@ -28,7 +28,7 @@ export async function copyHockeyOdds(store, dataDir, days, log = console.log) {
     if (p?.gzip) writeFileSync(join(dir, 'participants.json'), JSON.stringify(JSON.parse(unzipB64(p.gzip))) + '\n');
   }
   let copied = 0;
-  for (const day of days) {
+  for (const day of days.flatMap((d) => [d, `${d}-B`])) {
     const f = join(dir, `snapshot-${day}.json.gz`);
     if (existsSync(f)) continue;
     const s = await db.get(`hockeyOddsSnapshots/${day}`);

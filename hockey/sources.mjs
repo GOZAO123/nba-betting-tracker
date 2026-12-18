@@ -58,6 +58,8 @@ export function parseNhlGame(g) {
     startMs: Date.parse(g.startTimeUTC),
     home: g.homeTeam?.abbrev,
     away: g.awayTeam?.abbrev,
+    homeName: [g.homeTeam?.placeName?.default, g.homeTeam?.commonName?.default ?? g.homeTeam?.name?.default].filter(Boolean).join(' ') || null,
+    awayName: [g.awayTeam?.placeName?.default, g.awayTeam?.commonName?.default ?? g.awayTeam?.name?.default].filter(Boolean).join(' ') || null,
     homeGoals: finished ? g.homeTeam?.score ?? null : null,
     awayGoals: finished ? g.awayTeam?.score ?? null : null,
     decidedIn: finished ? NHL_PERIOD[g.gameOutcome?.lastPeriodType] ?? null : null,

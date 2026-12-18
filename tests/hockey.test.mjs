@@ -147,3 +147,27 @@ test('Czech Extraliga: period scores give the exact 60-minute result', async () 
   assert.equal(fut.status, 'scheduled');
   assert.equal(new Date(reg.startMs).toISOString(), '2026-12-03T16:30:00.000Z');
 });
+
+test('Betano prices: regulation markets read, fixtures matched only when unique', async () => {
+  const { readFixtures, matchFixtures, marginFree, nameMatch } = await import('../hockey/prices.mjs');
+  const book = (p1, px, p2) => ({ 'betano.pt': { markets: { 153: { outcomes: { 153: { players: { 0: { price: p1 } } }, 154: { players: { 0: { price: px } } }, 155: { players: { 0: { price: p2 } } } } },
+    1526: { outcomes: { 1526: { players: { 0: { price: 1.9 } } }, 1527: { players: { 0: { price: 1.85 } } } } } } } });
+  const participants = { 1: 'Adler Mannheim', 2: 'Lowen Frankfurt', 3: 'Red Bull Munich', 4: 'Iserlohn Roosters', 9: 'Somebody' };
+  const fx = readFixtures([
+    { fixtureId: 'a', tournamentId: 225, startTime: '2026-12-18T18:30:00Z', participant1Id: 1, participant2Id: 2, bookmakerOdds: book(1.5, 4.5, 5) },
+    { fixtureId: 'b', tournamentId: 225, startTime: '2026-12-18T18:30:00Z', participant1Id: 4, participant2Id: 3, bookmakerOdds: book(3, 4, 2) },
+    { fixtureId: 'c', tournamentId: 999, startTime: '2026-12-18T18:30:00Z', participant1Id: 9, participant2Id: 9, bookmakerOdds: book(2, 3, 4) },
+  ], participants);
+  assert.equal(fx.length, 2); assert.equal(fx[0].odds.p1, 1.5); assert.equal(fx[0].odds.u55, 1.85);
+  assert.ok(nameMatch('Löwen Frankfurt', 'Lowen Frankfurt') > 0);
+  assert.ok(nameMatch('EHC Red Bull München', 'Red Bull Munich') > 0);
+  const forecasts = [
+    { id: 'm', league: 'DEL', start: '2026-12-18T18:30:00Z', home: 'Adler Mannheim', away: 'Löwen Frankfurt' },
+    { id: 'i', league: 'DEL', start: '2026-12-18T18:30:00Z', home: 'Iserlohn Roosters', away: 'EHC Red Bull München' },
+    { id: 'x', league: 'DEL', start: '2026-12-18T18:30:00Z', home: 'Unknown A', away: 'Unknown B' },
+  ];
+  const m = matchFixtures(forecasts, fx);
+  assert.equal(m.get('m').fixtureId, 'a'); assert.equal(m.get('i').fixtureId, 'b'); assert.equal(m.has('x'), false);
+  const mf = marginFree({ p1: 2, px: 4, p2: 4 });
+  assert.ok(Math.abs(mf.home + mf.draw + mf.away - 1) < 1e-9 && mf.margin === 0);
+});
