@@ -27,6 +27,12 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
   [`users/U1/researchBoards/${DAY}`]: boardDoc,
   [`users/U1/researchBoards/tracking`]: { schemaVersion: 1, updatedAt: '2026-12-10T23:21:00Z', days: [DAY], summary: {} },
   // Results tab: 3 nights x 2 boards x 6 finished highlights (two on 'Tester 0': a stack), plus calibration counts.
+  // Hockey tab: one synthetic slate, one finished game.
+  [`users/U1/researchBoards/hockey`]: { schemaVersion: 1, updatedAt: '2026-12-10T10:00:00Z', model: 'hockey-poisson-v0', leagues: ['NHL', 'Liiga', 'DEL'],
+    summary: [{ group: 'All', n: 1, llModel: 1.05, llBase: 1.06, brModel: 0.6, brBase: 0.61, draws: 0, over55: 1, predOver55: 0.5 }],
+    days: [{ day: DAY, games: [
+      { league: 'Liiga', start: `${DAY}T16:30:00Z`, home: 'Team A', away: 'Team B', p1: 0.5, px: 0.21, p2: 0.29, xg: 5.3, o45: 0.6, o55: 0.44, o65: 0.28, state: 'settled', rh: 4, ra: 2, outcome: 'home' },
+      { league: 'NHL', start: `${DAY}T23:30:00Z`, home: 'AAA', away: 'BBB', p1: 0.4, px: 0.23, p2: 0.37, xg: 6.1, o45: 0.7, o55: 0.55, o65: 0.38, state: 'pending' }] }] },
   [`users/U1/researchBoards/results`]: { schemaVersion: 1, updatedAt: '2026-12-10T08:00:00Z', months: ['2026-12'],
     days: ['2026-12-07', '2026-12-08', '2026-12-09'].map(d => ({ d, calib: Array.from({ length: 10 }, (_, i) => (i >= 4 && i <= 6 ? [20, 20 * (i / 10 + 0.05), 10 + i] : [0, 0, 0])) })) },
   [`users/U1/researchBoards/results-2026-12`]: { schemaVersion: 1, month: '2026-12', rows: ['2026-12-07', '2026-12-08', '2026-12-09'].flatMap((d, di) =>
@@ -90,7 +96,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       const { page, errors } = await openApp(browser, { viewport });
       await page.waitForSelector('.game-head', { timeout: 10000 });
       assert.equal(await page.isVisible('#login'), false, 'login hidden when signed in');
-      assert.deepEqual(await page.locator('.tabs [role=tab]').allInnerTexts(), ['🎯 Board', '📈 Results', '🏀 NBA Games']);
+      assert.deepEqual(await page.locator('.tabs [role=tab]').allInnerTexts(), ['🎯 Board', '📈 Results', '🏒 Hockey', '🏀 NBA Games']);
       assert.match(await page.innerText('#boardStatus'), /Betano prices from/);
       // Phones open in Mobile view by default; wider screens keep the 800 px Wide view.
       assert.match(await page.getAttribute('meta[name=viewport]', 'content'), viewport.width < 600 ? /width=device-width/ : /width=800/);
@@ -138,6 +144,18 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.ok(await page.locator('#resCalib svg circle').count() >= 3);
       assert.match(await page.innerText('#resBreak'), /MARKET[\s\S]*SIDE[\s\S]*VALUE/);
       assert.ok(await page.locator('#resBreak .rb-row .rb-mid').count() >= 3, 'breakdown bars grow from a centre line');
+
+      // Hockey tab: cards per league, 60-minute result, tracking table, fits the screen.
+      await page.click('#tab-hockey');
+      await page.waitForSelector('.hk-card', { timeout: 10000 });
+      assert.equal(await page.locator('.hk-card').count(), 2);
+      assert.match(await page.locator('.hk-card').first().innerText(), /Team A – Team B[\s\S]*50%[\s\S]*fair 2\.00[\s\S]*60 min: 4–2/);
+      assert.equal(await page.locator('.hk-p.hit').count(), 1, 'the real 60-minute outcome is marked');
+      assert.match(await page.innerText('#hkTracking'), /All\s+1\s+1\.050 \/ 1\.060/);
+      await page.selectOption('#hkLeague', 'NHL');
+      assert.equal(await page.locator('.hk-card').count(), 1);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey tab fits the screen width');
+      await page.click('#tab-results');
       assert.ok(await page.locator('#resBreak .rb-row.small').count() >= 1, 'small samples are faded');
       assert.match(await page.innerText('#resStack'), /All highlights[\s\S]*Max 2 per player[\s\S]*Max 1 per player[\s\S]*Players with 2 or more/);
       assert.match(await page.innerText('#resStack'), /3 stacks of 2\+ settled highlights: 0 all won, 0 all lost, 3 split/);
