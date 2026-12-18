@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { fetchNhlRange, fetchLiigaSeason, fetchDelSeason } from './sources.mjs';
+import { fetchNhlRange, fetchLiigaSeason, fetchDelSeason, fetchCzSeason } from './sources.mjs';
 import { fitModel, predictGame, regulationScore, MODEL_VERSION, NHL_V1 } from './poisson-model.mjs';
 import { parseCsv, moneypuckXg } from './backtest.mjs';
 import { accessToken } from '../cloud/google-auth.mjs';
@@ -101,6 +101,9 @@ async function loadLeague(league, rawDir, now, log) {
     current = await fetchLiigaSeason(2027);
   } else if (league === 'DEL') {
     current = await fetchDelSeason();
+  } else if (league === 'CZ') {
+    past = await cachedOnce(join(dir, 'season-2025.json.gz'), () => fetchCzSeason(2025));
+    current = await fetchCzSeason(2026);
   }
   writeGz(join(dir, 'current.json.gz'), current);
   log(`${league}: ${past.length} past + ${current.length} current-season games (to ${today})`);
@@ -172,7 +175,7 @@ const fair = (p) => (p > 0 ? (1 / p).toFixed(2) : '–');
 
 export function todayMarkdown(day, forecasts, gamesById) {
   const lines = [`# Hockey forecasts, slate ${day}`, '',
-    `Models: NHL ${NHL_V1.version} (backtested), Liiga and DEL ${MODEL_VERSION}. Regulation time (60 min), the way Betano and bwin.pt settle 1X2 and total goals.`,
+    `Models: NHL ${NHL_V1.version} (backtested), Liiga, DEL and Czech Extraliga ${MODEL_VERSION}. Regulation time (60 min), the way Betano and bwin.pt settle 1X2 and total goals.`,
     '**Untested model, tracking only, never picks.** Fair odds = 1 / model probability, with no bookmaker margin.', ''];
   const leagues = [...new Set(forecasts.map((f) => f.league))];
   if (!forecasts.length) lines.push('No games frozen for this slate yet.');
@@ -230,8 +233,8 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14) {
   return {
     schemaVersion: 1,
     updatedAt: new Date(now).toISOString(),
-    model: `${NHL_V1.version} (NHL), ${MODEL_VERSION} (Liiga, DEL)`,
-    leagues: ['NHL', 'Liiga', 'DEL'],
+    model: `${NHL_V1.version} (NHL), ${MODEL_VERSION} (Liiga, DEL, CZ)`,
+    leagues: ['NHL', 'Liiga', 'DEL', 'CZ'],
     summary: summaryOf(allForecasts, gamesById),
     days: days.map((day) => ({
       day,
@@ -257,7 +260,7 @@ export async function writeAppDocument(doc, serviceAccount, { fetchImpl = fetch 
 }
 
 // ---------- main ----------
-export async function run({ data, now = Date.now(), leagues = ['NHL', 'Liiga', 'DEL'], log = console.log, serviceAccount = null }) {
+export async function run({ data, now = Date.now(), leagues = ['NHL', 'Liiga', 'DEL', 'CZ'], log = console.log, serviceAccount = null }) {
   const rawDir = join(data, 'raw', 'hockey');
   const trackDir = join(data, 'tracking', 'hockey');
   mkdirSync(trackDir, { recursive: true });

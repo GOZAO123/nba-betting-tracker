@@ -20,6 +20,8 @@ const DAY_MS = 86_400_000;
  *  decided after 60 minutes was tied at min(home, away) after regulation. */
 export function regulationScore(game) {
   const { homeGoals: h, awayGoals: a, decidedIn } = game;
+  // Sources with period scores (Czech Extraliga) give the 60-minute score directly.
+  if (Number.isInteger(game.regHome) && Number.isInteger(game.regAway) && decidedIn) return { home: game.regHome, away: game.regAway };
   if (!Number.isInteger(h) || !Number.isInteger(a)) return null;
   if (decidedIn === 'REG') return { home: h, away: a };
   if (decidedIn === 'OT' || decidedIn === 'SO') {

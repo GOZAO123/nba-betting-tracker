@@ -127,3 +127,23 @@ test('NHL v1: expected-goals mix, MoneyPuck slimming and back-to-back adjustment
   const fresh = predictGame(m, 'A', 'B'), tiredHome = predictGame(m, 'A', 'B', undefined, { home: -0.1, away: 0.1 });
   assert.ok(tiredHome.regulation.home < fresh.regulation.home);
 });
+
+test('Czech Extraliga: period scores give the exact 60-minute result', async () => {
+  const { parseCzPage } = await import('../hockey/sources.mjs');
+  const game = (id, home, away, scoreH, scoreA, label, periods, when, future = false) => `<div class="match-infoContainer">
+    <a href="/zapas/${id}" class="match-team"><h3 class="shortName">${home}</h3></a>
+    <a href="/zapas/${id}" class="match-scoreContainer"><div class="match-score${future ? ' future-match' : ''}">${scoreH}</div>
+      <div class="match-date"><p class="match-date__result">${label}</p><p class="match-date__result">${periods}</p><p class="match-date__time">${when} • 17:30</p></div>
+      <div class="match-score${future ? ' future-match' : ''}">${scoreA}</div></a>
+    <a href="/zapas/${id}" class="match-team"><h3 class="shortName">${away}</h3></a></div>
+    <div class="match-tabsContainer">`;
+  const html = game(1, 'A', 'B', 3, 2, 'Po prodloužení', '1:0, 0:1, 1:1 - 1:0', '2. 12. 2026')
+    + game(2, 'C', 'D', 4, 1, 'Konec', '2:0, 1:1, 1:0', '3. 12. 2026')
+    + game(3, 'E', 'F', 0, 0, '', '', '20. 12. 2026', true);
+  const [ot, reg, fut] = parseCzPage(html);
+  assert.deepEqual([ot.regHome, ot.regAway, ot.decidedIn, ot.homeGoals], [2, 2, 'OT', 3]);
+  assert.deepEqual(regulationScore(ot), { home: 2, away: 2 });
+  assert.deepEqual([reg.regHome, reg.regAway, reg.decidedIn], [4, 1, 'REG']);
+  assert.equal(fut.status, 'scheduled');
+  assert.equal(new Date(reg.startMs).toISOString(), '2026-12-03T16:30:00.000Z');
+});
