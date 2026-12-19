@@ -26,7 +26,9 @@ import { parseCsv, moneypuckXg } from './backtest.mjs';
 import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
 import { copyHockeyOdds } from './odds-copy.mjs';
-import { loadDayFixtures, matchFixtures, marginFree } from './prices.mjs';
+import { loadDayFixtures, loadAllFixtures, matchFixtures, marginFree } from './prices.mjs';
+import { updateTasr, tasrGames, parseOfficial, checkOfficial, skGames, OFFICIAL_PAGES } from './sk-tasr.mjs';
+import { curlText } from './sources.mjs';
 
 export const TOTAL_LINES = [4.5, 5.5, 6.5];
 const DAY_MS = 86_400_000;
@@ -89,7 +91,27 @@ async function loadNhlXg(dir, now, log) {
   }
 }
 
-export const LEAGUES = Object.freeze(['NHL', 'Liiga', 'DEL', 'CZ', 'SHL', 'ICEHL', 'DK']);
+export const LEAGUES = Object.freeze(['NHL', 'Liiga', 'DEL', 'CZ', 'SHL', 'ICEHL', 'DK', 'SK']);
+export const SK_BACKFILL_TO = Date.parse('2025-09-01T00:00:00Z'); // 2025-26 and 2026-27 seasons
+
+/** Slovak Extraliga: TASR results (cached, see sk-tasr.mjs) + Betano fixtures as the schedule. */
+async function loadSk(dir, now, log, { backfill = false } = {}) {
+  const file = join(dir, 'tasr.json.gz');
+  let cache = existsSync(file) ? readGz(file) : null;
+  // While the one-time back-fill workflow is filling the cache, the daily run only reads it.
+  if (backfill || cache?.backfillDone) {
+    cache = await updateTasr(cache ?? {}, { now, backfillTo: SK_BACKFILL_TO, budgetMs: backfill ? 100 * 60_000 : 0, log, save: (c) => writeGz(file, c) });
+    writeGz(file, cache);
+  } else log('SK: waiting for the one-time TASR back-fill; using the cache as it is');
+  const games = tasrGames(cache?.results ?? []);
+  let official = [];
+  for (const url of OFFICIAL_PAGES) {
+    try { official = official.concat(parseOfficial(await curlText(url))); } catch (e) { log(`SK: official page not read (${e.message})`); }
+  }
+  const { checked, disagree } = checkOfficial(games, official);
+  log(`SK: ${games.length} TASR games; official club pages checked ${checked}, disagreed ${disagree}`);
+  return skGames(games, loadAllFixtures(join(dir, '..', '..', '..'), 'SK'), now);
+}
 
 async function loadLeague(league, rawDir, now, log) {
   const dir = join(rawDir, league);
@@ -111,6 +133,8 @@ async function loadLeague(league, rawDir, now, log) {
   } else if (league === 'ICEHL' || league === 'DK') {
     past = await cachedOnce(join(dir, 'season-2025.json.gz'), () => fetchEspSeason(league, 2025));
     current = await fetchEspSeason(league, 2026);
+  } else if (league === 'SK') {
+    return loadSk(dir, now, log);
   } else if (league === 'SHL') {
     past = await cachedOnce(join(dir, 'season-2025.json.gz'), () => fetchShlSeason(2025));
     current = await fetchShlSeason(2026);
@@ -246,7 +270,7 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices 
   return {
     schemaVersion: 1,
     updatedAt: new Date(now).toISOString(),
-    model: `${NHL_V1.version} (NHL), ${MODEL_VERSION} (Liiga, DEL, CZ, SHL, ICEHL, DK)`,
+    model: `${NHL_V1.version} (NHL), ${MODEL_VERSION} (Liiga, DEL, CZ, SHL, ICEHL, DK, SK)`,
     leagues: LEAGUES,
     bookmaker: 'Betano (OddsPapi, ~15:45 Lisbon)',
     summary: summaryOf(allForecasts, gamesById, prices),
@@ -279,6 +303,14 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
   const rawDir = join(data, 'raw', 'hockey');
   const trackDir = join(data, 'tracking', 'hockey');
   mkdirSync(trackDir, { recursive: true });
+  // Betano snapshots first: the Slovak schedule comes from them.
+  if (serviceAccount) {
+    try {
+      const db = firestore(await accessToken(serviceAccount));
+      const back = [0, 1, 2, 3].map((d) => slateDay(now - d * DAY_MS));
+      await copyHockeyOdds(db, data, back, log);
+    } catch (e) { log(`Odds: not copied (${e.message}).`); }
+  }
   const allGames = [];
   const models = {};
   for (const lg of leagues) {
@@ -301,13 +333,6 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
   const all = readdirSync(trackDir).filter((f) => /^forecasts-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort()
     .flatMap((f) => readJson(join(trackDir, f), []));
   writeFileSync(join(trackDir, 'results.md'), resultsMarkdown(all, gamesById));
-  if (serviceAccount) {
-    try {
-      const db = firestore(await accessToken(serviceAccount));
-      const back = [0, 1, 2, 3].map((d) => slateDay(now - d * DAY_MS));
-      await copyHockeyOdds(db, data, back, log);
-    } catch (e) { log(`Odds: not copied (${e.message}).`); }
-  }
   // Betano prices matched to frozen forecasts, one file per slate day (first match kept).
   const prices = {};
   for (const f of readdirSync(trackDir).filter((x) => /^forecasts-\d{4}-\d{2}-\d{2}\.json$/.test(x))) {
@@ -332,8 +357,20 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
   return { day, added: added.length, total: forecasts.length };
 }
 
+/** One-time Slovak back-fill (hockey-sk-backfill.yml): fills raw/hockey/SK/tasr.json.gz. */
+export async function skBackfill({ data, now = Date.now(), log = console.log }) {
+  const dir = join(data, 'raw', 'hockey', 'SK');
+  mkdirSync(dir, { recursive: true });
+  const games = await loadSk(dir, now, log, { backfill: true });
+  log(`SK: ${games.filter((g) => g.status === 'final').length} settled games, ${games.filter((g) => g.status === 'other').length} not usable`);
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const { values } = parseArgs({ options: { data: { type: 'string', default: '.' } } });
+  const { values } = parseArgs({ options: { data: { type: 'string', default: '.' }, 'sk-backfill': { type: 'boolean', default: false } } });
+  if (values['sk-backfill']) {
+    skBackfill({ data: values.data }).catch((e) => { console.error(e); process.exit(1); });
+  } else {
   const key = process.env.FIREBASE_SERVICE_ACCOUNT;
   run({ data: values.data, serviceAccount: key ? JSON.parse(key) : null }).catch((e) => { console.error(e); process.exit(1); });
+  }
 }
