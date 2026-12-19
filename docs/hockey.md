@@ -19,4 +19,4 @@ Tracking only, never picks. Untested model until the backtest (NBA-53) and track
 - Markets used: 153 Regular Time Result (1/X/2); 1522/1524/1526/1528/1530 Total 4.5/5/5.5/6/6.5 for 60 minutes (151 and 15154+ include overtime: not used).
 - Closing prices: 09:00-14:00 Lisbon the next day, free `/v4/historical-odds` per finished game (3 s apart, max 25 per tick), only the markets above kept, in `hockeyClosing/<fixtureId>`.
 - Function timeout 120 -> 300 s for the closing-price ticks.
-- 19 Dec (owner): weekend snapshot window 12:00-12:40 Lisbon (Saturday Liiga at 15:00, Sunday DEL from ~13:00); weekdays stay 15:45-16:25. Closing prices moved to 07:00-11:30 so they never overlap a snapshot window.
+- 19 Dec (owner): snapshot window moved to 12:00-12:40 Lisbon every day (weekend Liiga 15:00, SHL 14:00, Sunday DEL ~13:00). Closing prices moved to 07:00-11:30 so they never overlap the snapshot window.

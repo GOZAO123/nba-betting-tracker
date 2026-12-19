@@ -1,6 +1,6 @@
 "use strict";
 // Hockey odds (Hockey Tracker, owner-approved 18 Dec 2026): TWO OddsPapi requests a day, at
-// about 15:45 Lisbon (before the 16:30 Liiga games), with Betano's odds for 10 leagues
+// 12:00 Lisbon (before the earliest games), with Betano's odds for 10 leagues
 // (/v4/odds-by-tournaments takes up to 5 leagues per request): NHL, Liiga, DEL, Czech and
 // Slovak Extraliga, then Swiss National League, SHL, AHL, ICE Hockey League, Denmark.
 // Closing prices: the morning after, /v4/historical-odds (free, no quota, settled games only,
@@ -25,10 +25,9 @@ const LEAGUES = Object.freeze([
   { key: "Liiga", country: /finland/i, name: /^liiga$/i },
   { key: "DEL", country: /germany/i, name: /^del$/i },
 ]);
-// Lisbon clock. Weekdays 15:45 (Liiga 16:30); Saturday and Sunday 12:00, because weekend
-// games start earlier (Liiga 15:00 on Saturday, DEL from about 13:00 on Sunday). Owner, 19 Dec.
-const WINDOW = Object.freeze({ fromMinute: 15 * 60 + 45, untilMinute: 16 * 60 + 25 });
-const WEEKEND_WINDOW = Object.freeze({ fromMinute: 12 * 60, untilMinute: 12 * 60 + 40 });
+// Lisbon clock: every day at 12:00 (owner, 19 Dec 2026), before the earliest games
+// (weekend Liiga 15:00, SHL 14:00, Sunday DEL from about 13:00).
+const WINDOW = Object.freeze({ fromMinute: 12 * 60, untilMinute: 12 * 60 + 40 });
 // IDs from the one-time /v4/tournaments lookup (18 Dec 2026, stored in _internal/hockeyOddsSetup).
 const GROUPS = Object.freeze({
   A: Object.freeze({ NHL: 234, Liiga: 134, DEL: 225, CZ: 237, SK: 236 }),
@@ -85,16 +84,10 @@ function compactHockeyMarkets(list) {
   return out;
 }
 
-function isWeekend(nowMs) {
-  const wd = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", weekday: "short" }).format(new Date(nowMs));
-  return wd === "Sat" || wd === "Sun";
-}
-
 function inWindow(nowMs) {
   const { hour, minute } = lisbonParts(nowMs);
   const m = hour * 60 + minute;
-  const w = isWeekend(nowMs) ? WEEKEND_WINDOW : WINDOW;
-  return m >= w.fromMinute && m < w.untilMinute;
+  return m >= WINDOW.fromMinute && m < WINDOW.untilMinute;
 }
 
 async function runHockeyOddsTick({ db, nowMs, reserve, getApiKey, fetchImpl, serverTimestamp, bookmaker = "betano.pt" }) {
@@ -222,4 +215,4 @@ async function runClosing({ db, nowMs, apiKey, fetchImpl, bookmaker }) {
   return { ran: done.length > 0, closing: done.length };
 }
 
-module.exports = { HOCKEY_SPORT, LEAGUES, WINDOW, WEEKEND_WINDOW, GROUPS, CLOSING_MARKETS, pickTournaments, compactHockeyMarkets, inWindow, slimHistory, runHockeyOddsTick };
+module.exports = { HOCKEY_SPORT, LEAGUES, WINDOW, GROUPS, CLOSING_MARKETS, pickTournaments, compactHockeyMarkets, inWindow, slimHistory, runHockeyOddsTick };

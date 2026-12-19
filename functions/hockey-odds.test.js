@@ -41,14 +41,13 @@ test("market catalogue keeps ice-hockey team markets only", () => {
   assert.deepEqual(Object.keys(c), ["1"]); assert.equal(c["1"].p, "regulartime"); assert.deepEqual(c["1"].o, [["1", "1"]]);
 });
 
-test("daily window: weekdays 15:45-16:25, weekends 12:00-12:40 Lisbon", () => {
-  assert.equal(inWindow(Date.parse("2026-12-18T15:44:00Z")), false);   // Friday
-  assert.equal(inWindow(Date.parse("2026-12-18T15:45:00Z")), true);
-  assert.equal(inWindow(Date.parse("2026-12-18T16:25:00Z")), false);
-  assert.equal(inWindow(Date.parse("2026-12-19T12:00:00Z")), true);    // Saturday
-  assert.equal(inWindow(Date.parse("2026-12-19T15:45:00Z")), false);
-  assert.equal(inWindow(Date.parse("2026-12-20T12:30:00Z")), true);    // Sunday
-  assert.equal(inWindow(Date.parse("2027-04-08T14:50:00Z")), true);    // Thursday 15:50 Lisbon summer time
+test("daily window is 12:00 to 12:40 Lisbon, every day", () => {
+  assert.equal(inWindow(Date.parse("2026-12-18T11:59:00Z")), false);
+  assert.equal(inWindow(Date.parse("2026-12-18T12:00:00Z")), true);    // Friday
+  assert.equal(inWindow(Date.parse("2026-12-19T12:30:00Z")), true);    // Saturday
+  assert.equal(inWindow(Date.parse("2026-12-19T12:40:00Z")), false);
+  assert.equal(inWindow(Date.parse("2026-12-18T15:45:00Z")), false);
+  assert.equal(inWindow(Date.parse("2027-04-08T11:10:00Z")), true);    // 12:10 Lisbon summer time
 });
 
 function fakeDb() {
@@ -75,15 +74,15 @@ test("setup takes one request per tick, then one snapshot a day inside the windo
   };
   const fetchImpl = async (url) => { calls.push(url.pathname + (url.searchParams.get("tournamentIds") ? `?${url.searchParams.get("tournamentIds")}` : "")); return { ok: true, text: async () => JSON.stringify(replies[url.pathname]) }; };
   const base = { db, reserve: async (n) => { reserved += n; }, getApiKey: () => "k", fetchImpl, serverTimestamp: () => "ts" };
-  const morning = Date.parse("2026-12-18T12:00:00Z");
+  const morning = Date.parse("2026-12-18T09:00:00Z");
   assert.equal((await runHockeyOddsTick({ ...base, nowMs: morning })).setup, "tournaments");
   assert.equal((await runHockeyOddsTick({ ...base, nowMs: morning + 9e5 })).setup, "participants");
   assert.equal((await runHockeyOddsTick({ ...base, nowMs: morning + 18e5 })).setup, "markets");
   assert.deepEqual(db.docs.get("_internal/hockeyOddsSetup").tournaments, { NHL: 234, Liiga: 11, DEL: 21 });
   assert.equal((await runHockeyOddsTick({ ...base, nowMs: morning + 27e5 })).ran, false);   // outside the window: nothing
-  const r = await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T15:45:00Z") });
+  const r = await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T12:05:00Z") });
   assert.equal(r.A.fixtures, 1); assert.equal(r.B.fixtures, 1);
-  assert.equal((await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T16:00:00Z") })).ran, false);   // once a day
+  assert.equal((await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T12:20:00Z") })).ran, false);   // once a day
   assert.equal(reserved, 5);   // 3 setup + 2 groups
   assert.deepEqual(calls.slice(-2), ["/v4/odds-by-tournaments?234,134,225,237,236", "/v4/odds-by-tournaments?128,261,844,256,257"]);
   const snap = db.docs.get("hockeyOddsSnapshots/2026-12-18");
@@ -96,9 +95,9 @@ test("a failed snapshot is retried once in the window, then left", async () => {
   await db.doc("_internal/hockeyOddsSetup").set({ tournaments: { NHL: 234 }, participantsAt: "x", marketsAt: "x" });
   let n = 0;
   const base = { db, reserve: async () => {}, getApiKey: () => "k", fetchImpl: async () => { n++; return { ok: false, status: 500 }; }, serverTimestamp: () => "ts" };
-  await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T15:45:00Z") });
-  await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T16:00:00Z") });
-  await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T16:15:00Z") });
+  await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T12:05:00Z") });
+  await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T12:20:00Z") });
+  await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-18T12:35:00Z") });
   assert.equal(n, 4);   // 2 groups x 2 attempts
 });
 
