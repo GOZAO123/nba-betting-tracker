@@ -26,3 +26,12 @@ test("never throws, never returns the token, and sends nothing without a token",
   assert.deepEqual(failed, { ok: false, reason: "network" });
   assert.ok(!JSON.stringify(failed).includes("SYNTHETIC-TOKEN"));
 });
+
+test("hockey run uses the same token and its own workflow", async () => {
+  const { HOCKEY_DISPATCH_URL, startHockeyRun } = require("./github-dispatch");
+  const calls = [];
+  const r = await startHockeyRun({ token: "SYNTHETIC-TOKEN", fetchImpl: async (url) => { calls.push(url); return { status: 204 }; } });
+  assert.equal(r.ok, true);
+  assert.equal(calls[0], HOCKEY_DISPATCH_URL);
+  assert.match(HOCKEY_DISPATCH_URL, /nba-betting-data\/actions\/workflows\/hockey\.yml\/dispatches$/);
+});

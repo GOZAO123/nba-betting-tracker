@@ -67,7 +67,7 @@ async function reserveDiagnosticRequests(amount, source = "nba") {
 // drops runs). Fine-grained token, Actions: write on nba-betting-data only; never logged.
 const { runSnapshotTick } = require("./betano-snapshot");
 const { runHockeyOddsTick } = require("./hockey-odds");
-const { startDailyRun } = require("./github-dispatch");
+const { startDailyRun, startHockeyRun } = require("./github-dispatch");
 const githubDispatchToken = defineSecret("GITHUB_DISPATCH_TOKEN");
 const betanoCatalogue = require("./betano-catalogue.json");
 exports.betanoSnapshotTick = onSchedule(
@@ -94,9 +94,10 @@ exports.betanoSnapshotTick = onSchedule(
     try {
       const hockey = await runHockeyOddsTick({
         db: getFirestore(), nowMs: Date.now(), reserve: (n) => reserveDiagnosticRequests(n, "hockey"),
-        getApiKey: () => oddsPapiKey.value(), fetchImpl: (...args) => fetch(...args), serverTimestamp: () => FieldValue.serverTimestamp()
+        getApiKey: () => oddsPapiKey.value(), fetchImpl: (...args) => fetch(...args), serverTimestamp: () => FieldValue.serverTimestamp(),
+        startRun: () => startHockeyRun({ fetchImpl: (...args) => fetch(...args), token: githubDispatchToken.value() })
       });
-      if (hockey.ran || hockey.error) console.info("Hockey odds", hockey);
+      if (hockey.ran || hockey.error || hockey.slotRun) console.info("Hockey odds", hockey);
     } catch (error) {
       console.warn("Hockey odds skipped", { reason: error instanceof HttpsError ? error.code : "error" });
     }

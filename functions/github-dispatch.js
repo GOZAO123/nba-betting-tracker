@@ -5,14 +5,25 @@
 // Actions: write on nba-betting-data; it is never logged or returned.
 
 const DISPATCH_URL = "https://api.github.com/repos/GOZAO123/nba-betting-data/actions/workflows/daily.yml/dispatches";
+// Hockey Tracker (19 Dec 2026): the hockey run (hockey.yml) is started the same way, because
+// GitHub's schedule delayed it by hours. Same token (Actions: write on nba-betting-data).
+const HOCKEY_DISPATCH_URL = "https://api.github.com/repos/GOZAO123/nba-betting-data/actions/workflows/hockey.yml/dispatches";
 
-// Never throws: a failed start only means the GitHub schedule picks the snapshot up later.
-async function startDailyRun({ fetchImpl, token, timeoutMs = 10000 }) {
+async function startDailyRun(options) {
+  return startWorkflowRun({ ...options, url: DISPATCH_URL });
+}
+
+async function startHockeyRun(options) {
+  return startWorkflowRun({ ...options, url: HOCKEY_DISPATCH_URL });
+}
+
+// Never throws: a failed start only means the GitHub schedule picks the work up later.
+async function startWorkflowRun({ fetchImpl, token, url, timeoutMs = 10000 }) {
   if (!token) return { ok: false, reason: "missing token" };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(DISPATCH_URL, {
+    const response = await fetchImpl(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -33,4 +44,4 @@ async function startDailyRun({ fetchImpl, token, timeoutMs = 10000 }) {
   }
 }
 
-module.exports = { DISPATCH_URL, startDailyRun };
+module.exports = { DISPATCH_URL, HOCKEY_DISPATCH_URL, startDailyRun, startHockeyRun };

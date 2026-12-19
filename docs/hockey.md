@@ -20,3 +20,4 @@ Tracking only, never picks. Untested model until the backtest (NBA-53) and track
 - Closing prices: 09:00-14:00 Lisbon the next day, free `/v4/historical-odds` per finished game (3 s apart, max 25 per tick), only the markets above kept, in `hockeyClosing/<fixtureId>`.
 - Function timeout 120 -> 300 s for the closing-price ticks.
 - 19 Dec (owner): snapshot window moved to 12:00-12:40 Lisbon every day (weekend Liiga 15:00, SHL 14:00, Sunday DEL ~13:00). Closing prices moved to 07:00-11:30 so they never overlap the snapshot window.
+- 19 Dec (owner): the function starts the hockey run itself (`startHockeyRun`, same GitHub token as the NBA run): right after each saved hockey snapshot, and once in each daily slot 06:30, 12:45 and 22:30 Lisbon (state in `_internal/hockeyRunSlots`). GitHub's own schedule stays as a fallback; it started runs hours late.
