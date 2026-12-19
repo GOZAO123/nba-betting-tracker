@@ -152,30 +152,25 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(await page.innerText('#resBreak'), /MARKET[\s\S]*SIDE[\s\S]*VALUE/);
       assert.ok(await page.locator('#resBreak .rb-row .rb-mid').count() >= 3, 'breakdown bars grow from a centre line');
 
-      // Hockey tab (board look): summary panel, highlights grouped by game, all lines in a table.
+      // Hockey tab (design 19 Dec): one list of game cards, highlights marked in place.
       await page.click('#tab-hockey');
-      await page.waitForSelector('#hkHighlights .pline', { timeout: 10000 });
-      assert.equal(await page.locator('#hkHighlights .pline').count(), 2);
+      await page.waitForSelector('.hk2-card', { timeout: 10000 });
+      assert.equal(await page.locator('.hk2-card').count(), 2);
       assert.match(await page.innerText('#hkSummary'), /2\s+games[\s\S]*2\s+highlights[\s\S]*1 \/ 1\s+won \/ lost/);
-      assert.match(await page.innerText('#hkHighlights'), /Team A[\s\S]*Team B[\s\S]*60 min 4–2[\s\S]*1 · Team A win\s+2\.10[\s\S]*Value \+5%[\s\S]*★ model’s pick[\s\S]*won[\s\S]*Under 5\.5 goals\s+1\.85[\s\S]*lost/);
-      assert.equal(await page.isVisible('#hkGames'), false, 'All games view hidden until chosen');
-      await page.click('.hk-views .seg-b[data-hkview="all"]');
-      assert.equal(await page.isVisible('#hkHighlights'), false);
-      assert.equal(await page.locator('.hk-card').count(), 2);
-      assert.match(await page.locator('.hk-card').first().innerText(), /Team A – Team B[\s\S]*50%[\s\S]*fair 2\.00[\s\S]*60 min: 4–2/);
-      assert.equal(await page.locator('.hk-p.hit').count(), 1, 'the real 60-minute outcome is marked');
-      assert.equal(await page.locator('.hk-p.miss').count(), 2, 'the other outcomes fade');
-      assert.match(await page.innerText('.hk-p.hit'), /✓ Result 4–2/);
-      assert.match(await page.locator('.hk-card').first().innerText(), /Betano 2\.10 · \+5%/);
-      assert.match(await page.locator('.hk-card').first().innerText(), /Coin flip[\s\S]*Slight[\s\S]*Clear[\s\S]*▲ Team A \+21/);
-      assert.equal(await page.locator('.hk-card').first().locator('.hk-p.r0').count(), 1, 'favourite box gets the strongest tint');
+      const hkFirst = page.locator('.hk2-card').first();
+      assert.match(await hkFirst.innerText(), /★ HIGHLIGHT · 1 Team A @ 2\.10 · Under 5\.5 @ 1\.85/);
+      assert.match(await hkFirst.innerText(), /Team A 50%[\s\S]*X 21%[\s\S]*Team B 29%[\s\S]*Team A by 21 points · clear favourite/);
+      assert.match(await hkFirst.innerText(), /1 · fair 2\.00\s+2\.10 ▲[\s\S]*✓ Result 4–2/);
+      assert.equal(await hkFirst.locator('.hk2-box.r0').count(), 1, 'favourite box gets the strongest tint');
+      assert.equal(await hkFirst.locator('.hk2-box.miss').count(), 2, 'the other outcomes fade');
+      assert.match(await hkFirst.innerText(), /6 goals in 60 min[\s\S]*Over 4\.5[\s\S]*60% ✓[\s\S]*Over 5\.5 ★ under[\s\S]*44% ✓/);
+      assert.equal(await page.locator('.hk2-card.hl').count(), 1);
       assert.equal(await page.locator('.hk-under').count(), 0, 'no underdog badge when the model agrees with Betano');
-      await page.click('.hk-views .seg-b[data-hkview="hl"]');
-      await page.click('#hkControls .mchip:has-text("Total goals")');
-      assert.equal(await page.locator('#hkHighlights .pline').count(), 1);
+      await page.click('#hkOnlyHl');
+      assert.equal(await page.locator('.hk2-card').count(), 1, 'Highlights only');
+      await page.click('#hkOnlyHl');
       await page.selectOption('#hkLeague', 'NHL');
-      assert.match(await page.innerText('#hkHighlights'), /No line reached/);
-      assert.equal(await page.locator('.hk-card').count(), 1, 'league filter applies to All games too');
+      assert.equal(await page.locator('.hk2-card').count(), 1, 'league filter');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey tab fits the screen width');
       // Results tab: NBA props by default; the Hockey sub-tab shows the hockey record.
       await page.click('#tab-results');
