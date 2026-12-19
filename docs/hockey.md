@@ -22,3 +22,12 @@ Tracking only, never picks. Untested model until the backtest (NBA-53) and track
 - Function timeout 120 -> 300 s for the closing-price ticks.
 - 19 Dec (owner): snapshot window moved to 12:00-12:40 Lisbon every day (weekend Liiga 15:00, SHL 14:00, Sunday DEL ~13:00). Closing prices moved to 07:00-11:30 so they never overlap the snapshot window.
 - 19 Dec (owner): the function starts the hockey run itself (`startHockeyRun`, same GitHub token as the NBA run): right after each saved hockey snapshot, and once in each daily slot 06:30, 12:45 and 22:30 Lisbon (state in `_internal/hockeyRunSlots`). GitHub's own schedule stays as a fallback; it started runs hours late.
+
+## App board and highlights (19 Dec 2026)
+
+The 🏒 Hockey tab looks like the NBA board: a summary panel, **Highlighted** lines grouped by game, and **All games** (every line in a table). Lines per game: 1X2 after 60 minutes and total goals over/under 4.5, 5.5 and 6.5 (`hockey/lines.mjs`).
+
+- **Highlight rule hk-hl-v1 (owner, 19 Dec):** value ≥ +3% at Betano (value = model chance × price − 1), at most one 1X2 and one total-goals highlight per game (best value of each). The chance is the model's own: no blend with Betano yet.
+- A price counts only if its snapshot was taken before puck drop (`takenAt` in `prices-<day>.json`), or it is one of the owner's 18 Dec screenshots.
+- The app document adds `lines` per game, `history` (every highlight, with profit at 1u) and `calib` (calibration bins). 📈 Results → 🏒 Hockey shows tiles, profit over time with the luck band, calibration, breakdowns by league / market / value, and the finished highlights.
+- ★ marks the model's most likely 1X2 outcome in cards and the table (owner, 18 Dec), whether or not it is a highlight.
