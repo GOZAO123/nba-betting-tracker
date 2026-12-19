@@ -122,3 +122,22 @@ test("closing prices: next morning, free calls, only finished games, regulation 
   assert.deepEqual(Object.keys(GROUPS), ["A", "B"]);
   assert.equal(slimHistory({ nothing: 1 }, "betano.pt"), null);
 });
+
+test("hockey run: started once per daily slot, and right after a saved snapshot", async () => {
+  const { maybeStartHockeyRun, RUN_SLOTS } = require("./hockey-odds");
+  const db = fakeDb();
+  let starts = 0;
+  const startRun = async () => { starts++; return { ok: true, status: 204 }; };
+  assert.deepEqual(RUN_SLOTS, [390, 765, 1350]);
+  assert.equal((await maybeStartHockeyRun({ db, nowMs: Date.parse("2026-12-19T06:20:00Z"), startRun })).started, false);   // before 06:30
+  assert.equal((await maybeStartHockeyRun({ db, nowMs: Date.parse("2026-12-19T06:30:00Z"), startRun })).started, true);
+  assert.equal((await maybeStartHockeyRun({ db, nowMs: Date.parse("2026-12-19T06:45:00Z"), startRun })).started, false);   // once
+  assert.equal((await maybeStartHockeyRun({ db, nowMs: Date.parse("2026-12-19T22:31:00Z"), startRun })).started, true);
+  assert.equal((await maybeStartHockeyRun({ db, nowMs: Date.parse("2026-12-20T06:30:00Z"), startRun })).started, true);    // next day
+  assert.equal(starts, 3);
+  // After a saved snapshot the run starts at once.
+  await db.doc("_internal/hockeyOddsSetup").set({ tournaments: { NHL: 234 }, participantsAt: "x", marketsAt: "x" });
+  const fetchImpl = async () => ({ ok: true, text: async () => JSON.stringify([{ fixtureId: "f" }]) });
+  const r = await runHockeyOddsTick({ db, nowMs: Date.parse("2026-12-19T12:05:00Z"), reserve: async () => {}, getApiKey: () => "k", fetchImpl, serverTimestamp: () => "ts", startRun });
+  assert.equal(r.runStarted, true); assert.equal(starts, 4);
+});

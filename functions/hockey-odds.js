@@ -38,6 +38,11 @@ const GROUPS = Object.freeze({
 const CLOSING_MARKETS = Object.freeze(["153", "1522", "1524", "1526", "1528", "1530"]);
 const CLOSING_WINDOW = Object.freeze({ fromMinute: 7 * 60, untilMinute: 11 * 60 + 30 });   // before any snapshot window
 const CLOSING_PER_TICK = 25;
+// Hockey run starts (GitHub's own schedule is hours late). Lisbon minutes; each slot starts the
+// run once a day, within the hour after it: 06:30 settles the night's NHL games and freezes the
+// day's forecasts, 12:45 is a backup for the start right after the snapshot, 22:30 settles the
+// European evening games.
+const RUN_SLOTS = Object.freeze([6 * 60 + 30, 12 * 60 + 45, 22 * 60 + 30]);
 const MAX_ATTEMPTS = 2;
 const RAW_LIMIT_BYTES = 900 * 1024;
 
@@ -90,7 +95,39 @@ function inWindow(nowMs) {
   return m >= WINDOW.fromMinute && m < WINDOW.untilMinute;
 }
 
-async function runHockeyOddsTick({ db, nowMs, reserve, getApiKey, fetchImpl, serverTimestamp, bookmaker = "betano.pt" }) {
+/** Start the hockey run in its daily slots, once each (state in _internal/hockeyRunSlots). */
+async function maybeStartHockeyRun({ db, nowMs, startRun }) {
+  if (!startRun) return { started: false };
+  const { hour, minute } = lisbonParts(nowMs);
+  const m = hour * 60 + minute;
+  const slot = RUN_SLOTS.find(s => m >= s && m < s + 60);
+  if (slot === undefined) return { started: false };
+  const day = slateDay(nowMs);
+  const key = `${day}@${slot}`;
+  const ref = db.doc("_internal/hockeyRunSlots");
+  const claimed = await db.runTransaction(async transaction => {
+    const snap = await transaction.get(ref);
+    const done = snap.exists ? snap.data().done ?? [] : [];
+    if (done.includes(key)) return false;
+    transaction.set(ref, { done: [...done, key].slice(-20) }, { merge: true });
+    return true;
+  });
+  if (!claimed) return { started: false };
+  const result = await startRun();
+  return { started: !!result?.ok, slot: key, status: result?.status ?? result?.reason ?? null };
+}
+
+async function runHockeyOddsTick({ db, nowMs, reserve, getApiKey, fetchImpl, serverTimestamp, bookmaker = "betano.pt", startRun = null }) {
+  const runStart = await maybeStartHockeyRun({ db, nowMs, startRun });
+  const result = await runHockeyOddsTickInner({ db, nowMs, reserve, getApiKey, fetchImpl, serverTimestamp, bookmaker });
+  // Right after a snapshot is saved, start the hockey run so prices reach the app before puck drop.
+  const saved = Object.values(result).some(r => r && typeof r === "object" && Number.isFinite(r.fixtures));
+  if (saved && startRun) result.runStarted = (await startRun())?.ok ?? false;
+  if (runStart.slot) result.slotRun = runStart;
+  return result;
+}
+
+async function runHockeyOddsTickInner({ db, nowMs, reserve, getApiKey, fetchImpl, serverTimestamp, bookmaker }) {
   const setupRef = db.doc("_internal/hockeyOddsSetup");
   const setupSnap = await setupRef.get();
   const setup = setupSnap.exists ? setupSnap.data() : {};
@@ -215,4 +252,4 @@ async function runClosing({ db, nowMs, apiKey, fetchImpl, bookmaker }) {
   return { ran: done.length > 0, closing: done.length };
 }
 
-module.exports = { HOCKEY_SPORT, LEAGUES, WINDOW, GROUPS, CLOSING_MARKETS, pickTournaments, compactHockeyMarkets, inWindow, slimHistory, runHockeyOddsTick };
+module.exports = { HOCKEY_SPORT, LEAGUES, WINDOW, GROUPS, RUN_SLOTS, maybeStartHockeyRun, CLOSING_MARKETS, pickTournaments, compactHockeyMarkets, inWindow, slimHistory, runHockeyOddsTick };
