@@ -31,8 +31,15 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
   [`users/U1/researchBoards/hockey`]: { schemaVersion: 1, updatedAt: '2026-12-10T10:00:00Z', model: 'hockey-poisson-v0', leagues: ['NHL', 'Liiga', 'DEL'],
     summary: [{ group: 'All', n: 1, llModel: 1.05, llBase: 1.06, brModel: 0.6, brBase: 0.61, draws: 0, over55: 1, predOver55: 0.5, nBook: 1, llModelB: 1.05, llBook: 1.04 }],
     days: [{ day: DAY, games: [
-      { league: 'Liiga', start: `${DAY}T16:30:00Z`, home: 'Team A', away: 'Team B', p1: 0.5, px: 0.21, p2: 0.29, xg: 5.3, o45: 0.6, o55: 0.44, o65: 0.28, state: 'settled', rh: 4, ra: 2, outcome: 'home', book: { p1: 2.1, px: 4.1, p2: 3.2, o55: 1.9, u55: 1.85 } },
-      { league: 'NHL', start: `${DAY}T23:30:00Z`, home: 'AAA', away: 'BBB', p1: 0.4, px: 0.23, p2: 0.37, xg: 6.1, o45: 0.7, o55: 0.55, o65: 0.38, state: 'pending' }] }] },
+      { league: 'Liiga', start: `${DAY}T16:30:00Z`, home: 'Team A', away: 'Team B', p1: 0.5, px: 0.21, p2: 0.29, xg: 5.3, o45: 0.6, o55: 0.44, o65: 0.28, state: 'settled', rh: 4, ra: 2, outcome: 'home', book: { p1: 2.1, px: 4.1, p2: 3.2, o55: 1.9, u55: 1.85 },
+        lines: [{ mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, hl: 1, res: 'win' }, { mk: '1X2', sel: 'X', p: 0.21, o: 4.1, v: -0.139, res: 'loss' }, { mk: '1X2', sel: '2', p: 0.29, o: 3.2, v: -0.072, res: 'loss' },
+          { mk: 'TOT', sel: 'O', ln: 5.5, p: 0.44, o: 1.9, v: -0.164, res: 'win' }, { mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, hl: 1, res: 'loss' }] },
+      { league: 'NHL', start: `${DAY}T23:30:00Z`, home: 'AAA', away: 'BBB', p1: 0.4, px: 0.23, p2: 0.37, xg: 6.1, o45: 0.7, o55: 0.55, o65: 0.38, state: 'pending',
+        lines: [{ mk: '1X2', sel: '1', p: 0.4 }, { mk: '1X2', sel: 'X', p: 0.23 }, { mk: '1X2', sel: '2', p: 0.37 }] }] }],
+    hlRule: { version: 'hk-hl-v1', minValue: 0.03 },
+    history: [{ d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, res: 'win', pf: 1.1 },
+      { d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, res: 'loss', pf: -1 }],
+    calib: { all: Array.from({ length: 10 }, (_, i) => (i === 4 ? [3, 1.4, 2] : [0, 0, 0])), hl: Array.from({ length: 10 }, (_, i) => (i === 5 ? [2, 1.06, 1] : [0, 0, 0])) } },
   [`users/U1/researchBoards/results`]: { schemaVersion: 1, updatedAt: '2026-12-10T08:00:00Z', months: ['2026-12'],
     days: ['2026-12-07', '2026-12-08', '2026-12-09'].map(d => ({ d, calib: Array.from({ length: 10 }, (_, i) => (i >= 4 && i <= 6 ? [20, 20 * (i / 10 + 0.05), 10 + i] : [0, 0, 0])) })) },
   [`users/U1/researchBoards/results-2026-12`]: { schemaVersion: 1, month: '2026-12', rows: ['2026-12-07', '2026-12-08', '2026-12-09'].flatMap((d, di) =>
@@ -145,15 +152,18 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(await page.innerText('#resBreak'), /MARKET[\s\S]*SIDE[\s\S]*VALUE/);
       assert.ok(await page.locator('#resBreak .rb-row .rb-mid').count() >= 3, 'breakdown bars grow from a centre line');
 
-      // Hockey tab: cards per league, 60-minute result, tracking table, fits the screen.
+      // Hockey tab (board look): summary panel, highlights grouped by game, all lines in a table.
       await page.click('#tab-hockey');
-      await page.waitForSelector('.hk-card', { timeout: 10000 });
-      assert.equal(await page.locator('.hk-card').count(), 2);
-      assert.match(await page.locator('.hk-card').first().innerText(), /Team A – Team B[\s\S]*50%[\s\S]*fair 2\.00[\s\S]*60 min: 4–2/);
-      assert.equal(await page.locator('.hk-p.hit').count(), 1, 'the real 60-minute outcome is marked');
-      assert.match(await page.locator('.hk-card').first().innerText(), /Betano 2\.10 · \+5%/, 'Betano price and value vs the model');
+      await page.waitForSelector('#hkHighlights .pline', { timeout: 10000 });
+      assert.equal(await page.locator('#hkHighlights .pline').count(), 2);
+      assert.match(await page.innerText('#hkSummary'), /2\s+games[\s\S]*2\s+highlights[\s\S]*1 \/ 1\s+won \/ lost/);
+      assert.match(await page.innerText('#hkHighlights'), /Team A[\s\S]*Team B[\s\S]*60 min 4–2[\s\S]*1 · Team A win\s+2\.10[\s\S]*Value \+5%[\s\S]*★ model’s pick[\s\S]*won[\s\S]*Under 5\.5 goals\s+1\.85[\s\S]*lost/);
+      assert.equal(await page.locator('#hkRows tr').count(), 8, 'every line of both games in the table');
+      assert.equal(await page.locator('#hkRows tr.hl').count(), 2);
+      await page.click('#hkControls .mchip:has-text("Total goals")');
+      assert.equal(await page.locator('#hkHighlights .pline').count(), 1);
       await page.selectOption('#hkLeague', 'NHL');
-      assert.equal(await page.locator('.hk-card').count(), 1);
+      assert.match(await page.innerText('#hkHighlights'), /No line reached/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey tab fits the screen width');
       // Results tab: NBA props by default; the Hockey sub-tab shows the hockey record.
       await page.click('#tab-results');
@@ -163,16 +173,23 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.isVisible('#resNba'), false);
       assert.match(await page.innerText('#hkTracking'), /1\.050 \/ 1\.040 \(1\)/);
       assert.match(await page.innerText('#hkTracking'), /All\s+1\s+1\.050 \/ 1\.060/);
-      assert.match(await page.innerText('#hkrTiles'), /Finished games\s+1[\s\S]*1 \(100%\)[\s\S]*\+1\.10u on 1/);
-      assert.match(await page.innerText('#hkrGames'), /Team A – Team B[\s\S]*4–2[\s\S]*1 @ 2\.10 ✓/);
+      assert.match(await page.innerText('#hkrTiles'), /2\s+finished highlights[\s\S]*1 \/ 1\s+won \/ lost[\s\S]*\+0\.10u/);
+      assert.equal(await page.locator('#hkrProfit svg .line-c').count(), 1, 'profit line');
+      assert.equal(await page.locator('#hkrCalib svg .cal-hl').count(), 1, 'calibration dots');
+      assert.match(await page.innerText('#hkrBreak'), /LEAGUE[\s\S]*Liiga[\s\S]*MARKET[\s\S]*Home[\s\S]*Under[\s\S]*VALUE/);
+      assert.equal(await page.locator('#hkrList .res-item').count(), 2);
+      await page.selectOption('#hkrResult', 'win');
+      assert.equal(await page.locator('#hkrList .res-item').count(), 1);
+      assert.match(await page.innerText('#hkrList'), /1 · Team A win @ 2\.10[\s\S]*\+1\.10u/);
+      assert.match(await page.locator('#hkrGames').innerHTML(), /Team A – Team B[\s\S]*4–2/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey results fit the screen width');
       await page.click('.res-sport .seg-b[data-sport="nba"]');
       assert.equal(await page.isVisible('#resNba'), true);
       assert.ok(await page.locator('#resBreak .rb-row.small').count() >= 1, 'small samples are faded');
       assert.match(await page.innerText('#resStack'), /All highlights[\s\S]*Max 2 per player[\s\S]*Max 1 per player[\s\S]*Players with 2 or more/);
       assert.match(await page.innerText('#resStack'), /3 stacks of 2\+ settled highlights: 0 all won, 0 all lost, 3 split/);
-      assert.equal(await page.locator('.res-item').count(), 18);
-      assert.match(await page.locator('.res-item').first().innerText(), /(Over|Under) 10\.5 [A-Z]+[\s\S]*Tester/);
+      assert.equal(await page.locator('#resList .res-item').count(), 18);
+      assert.match(await page.locator('#resList .res-item').first().innerText(), /(Over|Under) 10\.5 [A-Z]+[\s\S]*Tester/);
       assert.match(await page.innerText('#resTiles'), /profit, 1u each/);
       // NBA-43: minutes played vs usual minutes; a change of 5+ is marked; voids show none.
       assert.equal(await page.locator('.res-item .ri-min').count(), 15);
@@ -180,7 +197,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(await page.locator('.res-item .ri-min').allInnerTexts().then(t => t.join('|')), /37 min · usual 26 \(\+11\)/);
       assert.equal(await page.locator('#resTiles .rtile svg.spark').count(), 4, 'a trend line in each tile (3 nights)');
       await page.selectOption('#resResult', 'void');
-      assert.equal(await page.locator('.res-item').count(), 3);
+      assert.equal(await page.locator('#resList .res-item').count(), 3);
       await page.selectOption('#resResult', '');
       await page.click('#resultsTab .seg-b[data-g=m]');
       assert.equal(await page.getAttribute('#resultsTab .seg-b[data-g=m]', 'aria-pressed'), 'true');
@@ -193,7 +210,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(periods[1], /09 Dec · \d✅ \d❌/);
       await page.selectOption('#resPeriod', '2026-12-08');
       assert.match(await page.innerText('#resTiles'), /^6\s+finished highlights/);
-      assert.equal(await page.locator('.res-item').count(), 6);
+      assert.equal(await page.locator('#resList .res-item').count(), 6);
       assert.match(await page.innerText('#resStatus'), /08 Dec only/);
       assert.equal(await page.isVisible('#resDay'), false, 'the list\'s own day filter is hidden for one night');
       assert.ok(await page.locator('#resCalib svg circle').count() >= 1);

@@ -27,6 +27,8 @@ import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
 import { copyHockeyOdds } from './odds-copy.mjs';
 import { loadDayFixtures, loadAllFixtures, matchFixtures, marginFree } from './prices.mjs';
+import { settle } from './settle.mjs';
+import { gameLines, trackingOf, HL_RULE } from './lines.mjs';
 import { updateTasr, tasrGames, parseOfficial, checkOfficial, skGames, skLeagueGames, OFFICIAL_PAGES } from './sk-tasr.mjs';
 import { curlText } from './sources.mjs';
 
@@ -91,6 +93,7 @@ async function loadNhlXg(dir, now, log) {
   }
 }
 
+export { settle };
 export const LEAGUES = Object.freeze(['NHL', 'Liiga', 'DEL', 'CZ', 'SHL', 'ICEHL', 'DK', 'SK']);
 export const SK_BACKFILL_TO = Date.parse('2025-09-01T00:00:00Z'); // 2025-26 and 2026-27 seasons
 
@@ -188,20 +191,6 @@ export function freezeForecasts({ games, models, now, existing }) {
   return { day, forecasts: [...frozen.values()].sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id)), added };
 }
 
-export function settle(forecast, game) {
-  if (!game) return { state: 'pending' };
-  if (game.status === 'other') return { state: 'void' };
-  if (game.status !== 'final') return { state: 'pending' };
-  const r = regulationScore(game);
-  if (!r) return { state: 'void' };
-  const outcome = r.home > r.away ? 'home' : r.home === r.away ? 'draw' : 'away';
-  const total = r.home + r.away;
-  const score = (probs) => ({
-    logLoss: -Math.log(Math.max(probs[outcome], 1e-12)),
-    brier: ['home', 'draw', 'away'].reduce((s, k) => s + (probs[k] - (k === outcome ? 1 : 0)) ** 2, 0),
-  });
-  return { state: 'settled', regulation: r, outcome, total, model: score(forecast.regulation), baseline: score(forecast.baseline.regulation) };
-}
 
 // ---------- reports ----------
 const pct = (p) => `${(100 * p).toFixed(0)}%`;
@@ -272,8 +261,10 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices 
     updatedAt: new Date(now).toISOString(),
     model: `${NHL_V1.version} (NHL), ${MODEL_VERSION} (Liiga, DEL, CZ, SHL, ICEHL, DK, SK)`,
     leagues: LEAGUES,
-    bookmaker: 'Betano (OddsPapi, ~15:45 Lisbon)',
+    bookmaker: 'Betano (OddsPapi, 12:00 Lisbon)',
+    hlRule: { ...HL_RULE, text: 'Value of at least +3% at Betano (model chance × price − 1); at most one 1X2 and one total-goals highlight per game.' },
     summary: summaryOf(allForecasts, gamesById, prices),
+    ...trackingOf(allForecasts, gamesById, prices),
     days: days.map((day) => ({
       day,
       games: allForecasts.filter((f) => f.slateDay === day).map((f) => {
@@ -284,6 +275,7 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices 
           xg: r3(f.expectedGoals.total), o45: r3(f.over[4.5]), o55: r3(f.over[5.5]), o65: r3(f.over[6.5]),
           state: s.state,
           ...(prices[f.id] ? { book: prices[f.id].odds } : {}),
+          lines: gameLines(f, prices[f.id], gamesById.get(f.id)).lines,
           ...(s.state === 'settled' ? { rh: s.regulation.home, ra: s.regulation.away, outcome: s.outcome } : {}),
         };
       }),
@@ -340,12 +332,19 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
     const pf = join(trackDir, `prices-${d}.json`);
     const known = readJson(pf, {});
     const fixtures = loadDayFixtures(data, d);
+    // When the day's snapshot was taken: a price only counts for a game that started after it.
+    const takenAt = ['', '-B'].map((x) => readJson(join(data, 'raw', 'hockey', 'odds', `snapshot-${d}${x}.meta.json`), {}).takenAt)
+      .filter(Boolean).sort().at(-1);
+    let changed = 0;
+    for (const x of Object.values(known)) if (!x.source && !x.takenAt && takenAt) { x.takenAt = takenAt; changed++; }
     if (fixtures.length) {
       const matched = matchFixtures(readJson(join(trackDir, f), []), fixtures);
       let added = 0;
-      for (const [id, x] of matched) if (!known[id]) { known[id] = { fixtureId: x.fixtureId, odds: x.odds, oddsHome: x.home, oddsAway: x.away }; added++; }
-      if (added) { writeJson(pf, known); log(`Prices ${d}: ${matched.size} of ${fixtures.length} Betano games matched (${added} new).`); }
+      for (const [id, x] of matched) if (!known[id]) { known[id] = { fixtureId: x.fixtureId, odds: x.odds, oddsHome: x.home, oddsAway: x.away, ...(takenAt ? { takenAt } : {}) }; added++; }
+      if (added) log(`Prices ${d}: ${matched.size} of ${fixtures.length} Betano games matched (${added} new).`);
+      changed += added;
     }
+    if (changed) writeJson(pf, known);
     Object.assign(prices, known);
   }
   if (serviceAccount) {
