@@ -1,6 +1,6 @@
 "use strict";
 // Hockey odds (Hockey Tracker, owner-approved 18 Dec 2026): TWO OddsPapi requests a day, at
-// about 15:45 Lisbon (before the 16:30 Liiga games), with Betano's odds for 10 leagues
+// 12:00 Lisbon (before the earliest games), with Betano's odds for 10 leagues
 // (/v4/odds-by-tournaments takes up to 5 leagues per request): NHL, Liiga, DEL, Czech and
 // Slovak Extraliga, then Swiss National League, SHL, AHL, ICE Hockey League, Denmark.
 // Closing prices: the morning after, /v4/historical-odds (free, no quota, settled games only,
@@ -25,7 +25,9 @@ const LEAGUES = Object.freeze([
   { key: "Liiga", country: /finland/i, name: /^liiga$/i },
   { key: "DEL", country: /germany/i, name: /^del$/i },
 ]);
-const WINDOW = Object.freeze({ fromMinute: 15 * 60 + 45, untilMinute: 16 * 60 + 25 });   // Lisbon clock
+// Lisbon clock: every day at 12:00 (owner, 19 Dec 2026), before the earliest games
+// (weekend Liiga 15:00, SHL 14:00, Sunday DEL from about 13:00).
+const WINDOW = Object.freeze({ fromMinute: 12 * 60, untilMinute: 12 * 60 + 40 });
 // IDs from the one-time /v4/tournaments lookup (18 Dec 2026, stored in _internal/hockeyOddsSetup).
 const GROUPS = Object.freeze({
   A: Object.freeze({ NHL: 234, Liiga: 134, DEL: 225, CZ: 237, SK: 236 }),
@@ -34,7 +36,7 @@ const GROUPS = Object.freeze({
 // Regulation (60 min) markets from the catalogue: 153 = Regular Time Result (1/X/2);
 // 1522-1531 = Total 4.5 / 5 / 5.5 / 6 / 6.5 for the 60 minutes.
 const CLOSING_MARKETS = Object.freeze(["153", "1522", "1524", "1526", "1528", "1530"]);
-const CLOSING_WINDOW = Object.freeze({ fromMinute: 9 * 60, untilMinute: 14 * 60 });
+const CLOSING_WINDOW = Object.freeze({ fromMinute: 7 * 60, untilMinute: 11 * 60 + 30 });   // before any snapshot window
 const CLOSING_PER_TICK = 25;
 const MAX_ATTEMPTS = 2;
 const RAW_LIMIT_BYTES = 900 * 1024;
