@@ -164,6 +164,8 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('.hk-card').count(), 2);
       assert.match(await page.locator('.hk-card').first().innerText(), /Team A – Team B[\s\S]*50%[\s\S]*fair 2\.00[\s\S]*60 min: 4–2/);
       assert.equal(await page.locator('.hk-p.hit').count(), 1, 'the real 60-minute outcome is marked');
+      assert.equal(await page.locator('.hk-p.miss').count(), 2, 'the other outcomes fade');
+      assert.match(await page.innerText('.hk-p.hit'), /✓ Result 4–2/);
       assert.match(await page.locator('.hk-card').first().innerText(), /Betano 2\.10 · \+5%/);
       assert.match(await page.locator('.hk-card').first().innerText(), /Coin flip[\s\S]*Slight[\s\S]*Clear[\s\S]*▲ Team A \+21/);
       assert.equal(await page.locator('.hk-card').first().locator('.hk-p.r0').count(), 1, 'favourite box gets the strongest tint');
