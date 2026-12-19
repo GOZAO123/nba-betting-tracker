@@ -25,7 +25,7 @@ Tracking only, never picks. Untested model until the backtest (NBA-53) and track
 
 ## App board and highlights (19 Dec 2026)
 
-The 🏒 Hockey tab looks like the NBA board: a summary panel, **Highlighted** lines grouped by game, and **All games** (every line in a table). Lines per game: 1X2 after 60 minutes and total goals over/under 4.5, 5.5 and 6.5 (`hockey/lines.mjs`).
+The 🏒 Hockey tab has a summary panel and two views (owner, 19 Dec): **⭐ Highlights** (NBA-style cards grouped by game) and **📋 All games** (the 1X2 game cards by league, with totals, Betano prices and the 60-minute result). Lines per game: 1X2 after 60 minutes and total goals over/under 4.5, 5.5 and 6.5 (`hockey/lines.mjs`).
 
 - **Highlight rule hk-hl-v1 (owner, 19 Dec):** value ≥ +3% at Betano (value = model chance × price − 1), at most one 1X2 and one total-goals highlight per game (best value of each). The chance is the model's own: no blend with Betano yet.
 - A price counts only if its snapshot was taken before puck drop (`takenAt` in `prices-<day>.json`), or it is one of the owner's 18 Dec screenshots.
