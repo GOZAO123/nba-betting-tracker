@@ -96,3 +96,20 @@ test('crawler reads each candidate article once and resumes the back-fill', asyn
   assert.equal(again.results.length, 1);
   assert.equal(asked.filter((u) => u.includes('2000002-clanok')).length, 1);
 });
+
+test('regular season only: no pre-season or play-off games', async () => {
+  const { inSkRegular } = await import('../hockey/sk-tasr.mjs');
+  assert.equal(inSkRegular(Date.parse('2026-08-21T19:00:00Z')), false);
+  assert.equal(inSkRegular(Date.parse('2026-03-22T19:00:00Z')), false);
+  assert.equal(inSkRegular(Date.parse('2026-01-10T19:00:00Z')), true);
+  assert.equal(inSkRegular(Date.parse('2026-12-18T21:00:00Z')), true);
+});
+
+test('lower-league sides with a handful of games are dropped', async () => {
+  const { skLeagueGames } = await import('../hockey/sk-tasr.mjs');
+  const t = Date.parse('2026-10-01T19:00:00Z');
+  const games = [];
+  for (let i = 0; i < 12; i++) games.push({ home: i % 2 ? 'Nitra' : 'Poprad', away: i % 2 ? 'Poprad' : 'Nitra', firstSeen: t + i * 86_400_000 });
+  games.push({ home: 'Skalica', away: 'Nitra', firstSeen: t }, { home: 'Nitra', away: 'Poprad', firstSeen: Date.parse('2026-08-20T19:00:00Z') });
+  assert.equal(skLeagueGames(games).length, 12);
+});
