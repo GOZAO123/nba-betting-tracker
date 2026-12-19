@@ -9,7 +9,7 @@
 // 154 = X, 155 = 2; Total for 60 minutes: 1522/1523 = over/under 4.5, 1526/1527 = 5.5,
 // 1530/1531 = 6.5.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
@@ -102,4 +102,21 @@ export function marginFree(odds) {
   if (!odds?.p1 || !odds?.px || !odds?.p2) return null;
   const s = 1 / odds.p1 + 1 / odds.px + 1 / odds.p2;
   return { home: 1 / odds.p1 / s, draw: 1 / odds.px / s, away: 1 / odds.p2 / s, margin: s - 1 };
+}
+
+/** Every stored Betano fixture of one league (all snapshot files, newest copy of each fixture). */
+export function loadAllFixtures(dataDir, league) {
+  const dir = join(dataDir, 'raw', 'hockey', 'odds');
+  const pf = join(dir, 'participants.json');
+  if (!existsSync(pf)) return [];
+  const participants = JSON.parse(readFileSync(pf, 'utf8'));
+  const byId = new Map();
+  for (const name of readdirSync(dir).filter((f) => /^snapshot-\d{4}-\d{2}-\d{2}(-B)?\.json\.gz$/.test(f)).sort()) {
+    try {
+      for (const x of readFixtures(JSON.parse(gunzipSync(readFileSync(join(dir, name))).toString('utf8')), participants)) {
+        if (x.league === league) byId.set(x.fixtureId, x);
+      }
+    } catch { /* unreadable: skipped */ }
+  }
+  return [...byId.values()];
 }
