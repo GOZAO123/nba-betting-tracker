@@ -22,7 +22,15 @@ const OUTCOMES = Object.freeze({
 });
 
 const STOP = new Set(['hc', 'ec', 'ehc', 'sc', 'ev', 'erc', 'hk', 'bk', 'fc', 'ik', 'if', 'the', 'de', 'u20']);
+// League names that share no word with the bookmaker's name for the same team.
+const ALIASES = Object.freeze({ 'sudtirol': 'bolzano', 'vsv': 'villacher', 'timra': 'timraa' });
 export function nameTokens(name) {
+  const base = String(name ?? '').replace(/ø/gi, 'o').replace(/æ/gi, 'ae');
+  const tokens = nameTokensRaw(base);
+  for (const t of [...tokens]) if (ALIASES[t]) tokens.add(ALIASES[t]);
+  return tokens;
+}
+function nameTokensRaw(name) {
   return new Set(String(name ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/ö/g, 'o').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((t) => t.length >= 3 && !STOP.has(t)));
 }

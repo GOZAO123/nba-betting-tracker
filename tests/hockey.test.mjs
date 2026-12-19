@@ -171,3 +171,44 @@ test('Betano prices: regulation markets read, fixtures matched only when unique'
   const mf = marginFree({ p1: 2, px: 4, p2: 4 });
   assert.ok(Math.abs(mf.home + mf.draw + mf.away - 1) < 1e-9 && mf.margin === 0);
 });
+
+test('ICE Hockey League / Metal Ligaen parser uses the period scores', async () => {
+  const { parseEspMatch, fetchEspSeason } = await import('../hockey/sources.mjs');
+  const per = (a, b) => ({ score_home: a, score_guest: b });
+  const base = { id: 1, season: '2025', start_date: '2026-01-10 19:15:00', league_part_name: 'ICEHL 2025/26', home: { name: 'Black Wings Linz' }, guest: { name: 'EC Red Bull Salzburg' } };
+  const so = parseEspMatch({ ...base, status: 'AFTER_MATCH', results: { extra_time: true, shooting: true, contumacy: false, score: { final: per(3, 2), first_period: per(0, 0), second_period: per(1, 2), third_period: per(1, 0), overtime: per(0, 0), shootout: per(1, 0) } } }, 'ICEHL');
+  assert.deepEqual([so.regHome, so.regAway, so.decidedIn, so.status, so.homeGoals], [2, 2, 'SO', 'final', 3]);
+  assert.deepEqual(regulationScore(so), { home: 2, away: 2 });
+  assert.equal(so.startMs, Date.UTC(2026, 0, 10, 18, 15)); // CET
+  const reg = parseEspMatch({ ...base, id: 2, status: 'AFTER_MATCH', results: { extra_time: false, shooting: false, contumacy: false, score: { final: per(4, 1), first_period: per(1, 0), second_period: per(2, 1), third_period: per(1, 0) } } }, 'DK');
+  assert.deepEqual([reg.league, reg.id, reg.decidedIn, reg.regHome, reg.regAway], ['DK', 'DK-2025-2', 'REG', 4, 1]);
+  const awarded = parseEspMatch({ ...base, id: 3, status: 'AFTER_MATCH', results: { contumacy: true, score: { final: per(5, 0) } } }, 'DK');
+  assert.equal(awarded.status, 'other'); // forfeits never settle
+  const future = parseEspMatch({ ...base, id: 4, status: 'BEFORE_MATCH', results: { score: {} } }, 'ICEHL');
+  assert.deepEqual([future.status, future.homeGoals, future.decidedIn], ['scheduled', null, null]);
+  const fetchImpl = async () => ({ ok: true, json: async () => ({ matches: [{ ...base, id: 5, status: 'BEFORE_MATCH', results: {} }, { ...base, id: 6, league_part_name: 'ICEHL 2025/26 - Playoff', status: 'BEFORE_MATCH', results: {} }] }) });
+  assert.deepEqual((await fetchEspSeason('ICEHL', 2025, { fetchImpl })).map((g) => g.id), ['ICEHL-2025-5']); // playoffs dropped
+});
+
+test('SHL parser: overtime and shootout games were level after 60 minutes', async () => {
+  const { parseShlGame } = await import('../hockey/sources.mjs');
+  const g = (h, a, extra = {}) => ({ uuid: 'u1', rawStartDateTime: '2025-09-13T16:00:00.000Z', state: 'post-game', overtime: false, shootout: false,
+    homeTeamInfo: { names: { long: 'Färjestad BK', short: 'Färjestad' }, score: h }, awayTeamInfo: { names: { long: 'Rögle BK' }, score: a }, ...extra });
+  const ot = parseShlGame(g(3, 2, { overtime: true }));
+  assert.deepEqual([ot.home, ot.away, ot.regHome, ot.regAway, ot.decidedIn, ot.status], ['Färjestad BK', 'Rögle BK', 2, 2, 'OT', 'final']);
+  assert.equal(parseShlGame(g(2, 3, { shootout: true })).decidedIn, 'SO');
+  assert.deepEqual(regulationScore(parseShlGame(g(5, 1))), { home: 5, away: 1 });
+  assert.equal(parseShlGame(g(4, 1, { overtime: true })).status, 'other'); // contradictory record fails closed
+  assert.equal(parseShlGame(g(2, 2)).status, 'other');
+  assert.equal(parseShlGame(g(null, null, { state: 'pre-game' })).status, 'scheduled');
+});
+
+test('bookmaker names for the new leagues match', async () => {
+  const { nameMatch } = await import('../hockey/prices.mjs');
+  assert.ok(nameMatch('HCB Südtirol Alperia', 'HC Bolzano-Bozen Foxes') > 0);
+  assert.ok(nameMatch('EC iDM Wärmepumpen VSV', 'EC Villacher SV') > 0);
+  assert.ok(nameMatch('Sønderjyske Ishockey', 'SonderjyskE Ishockey') >= 2);
+  assert.ok(nameMatch('Timrå IK', 'Timraa IK') > 0);
+  assert.ok(nameMatch('Örebro Hockey', 'HC Orebro') > 0);
+  assert.equal(nameMatch('Herning Blue Fox', 'Odense Bulldogs'), 0);
+});
