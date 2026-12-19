@@ -209,6 +209,20 @@ export function checkOfficial(games, official) {
   return { checked, disagree };
 }
 
+// ---------- regular season only ----------
+// Pre-season friendlies (August) and play-off series (same pairing every other day) are left out,
+// as for the other leagues. Dates: first report of the game (Lisbon is at most 2 h off).
+export const SK_REGULAR = Object.freeze([['2025-09-10', '2026-03-09'], ['2026-09-13', '2027-03-10']]);
+const seasonOf = (ms) => SK_REGULAR.findIndex(([a, b]) => ms >= Date.parse(`${a}T00:00:00Z`) && ms < Date.parse(`${b}T23:59:59Z`));
+export const inSkRegular = (ms) => seasonOf(ms) >= 0;
+/** Regular-season games between league clubs (a club with fewer than 10 games that season is a lower-league side). */
+export function skLeagueGames(games) {
+  const reg = games.filter((g) => inSkRegular(g.firstSeen));
+  const count = new Map();
+  for (const g of reg) for (const t of [g.home, g.away]) { const k = `${seasonOf(g.firstSeen)}|${t}`; count.set(k, (count.get(k) ?? 0) + 1); }
+  return reg.filter((g) => [g.home, g.away].every((t) => (count.get(`${seasonOf(g.firstSeen)}|${t}`) ?? 0) >= 10));
+}
+
 // ---------- games for the daily run ----------
 const DAY = 86_400_000;
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);

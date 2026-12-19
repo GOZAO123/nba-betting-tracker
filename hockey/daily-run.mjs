@@ -27,7 +27,7 @@ import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
 import { copyHockeyOdds } from './odds-copy.mjs';
 import { loadDayFixtures, loadAllFixtures, matchFixtures, marginFree } from './prices.mjs';
-import { updateTasr, tasrGames, parseOfficial, checkOfficial, skGames, OFFICIAL_PAGES } from './sk-tasr.mjs';
+import { updateTasr, tasrGames, parseOfficial, checkOfficial, skGames, skLeagueGames, OFFICIAL_PAGES } from './sk-tasr.mjs';
 import { curlText } from './sources.mjs';
 
 export const TOTAL_LINES = [4.5, 5.5, 6.5];
@@ -103,7 +103,7 @@ async function loadSk(dir, now, log, { backfill = false } = {}) {
     cache = await updateTasr(cache ?? {}, { now, backfillTo: SK_BACKFILL_TO, budgetMs: backfill ? 100 * 60_000 : 0, log, save: (c) => writeGz(file, c) });
     writeGz(file, cache);
   } else log('SK: waiting for the one-time TASR back-fill; using the cache as it is');
-  const games = tasrGames(cache?.results ?? []);
+  const games = skLeagueGames(tasrGames(cache?.results ?? []));
   let official = [];
   for (const url of OFFICIAL_PAGES) {
     try { official = official.concat(parseOfficial(await curlText(url))); } catch (e) { log(`SK: official page not read (${e.message})`); }
