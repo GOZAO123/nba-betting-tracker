@@ -240,3 +240,87 @@ export async function fetchCzSeason(season, { competition = season === 2026 ? 75
   for (const g of all) for (const t of [g.home, g.away]) count.set(t, (count.get(t) ?? 0) + 1);
   return all.filter((g) => (count.get(g.home) ?? 0) >= 20 && (count.get(g.away) ?? 0) >= 20);
 }
+
+// ---------- ICE Hockey League (Austria) and Metal Ligaen (Denmark) ----------
+// Both leagues' own sites (ice.hockey, metalligaen.dk) load their schedule widget from
+// public JSON files on the stats provider's S3 bucket: one file per season with every
+// game, its status and the score of each period. start_date is local time (CET/CEST).
+
+export const ESP_SOURCES = Object.freeze({
+  ICEHL: 'https://s3-eu-west-1.amazonaws.com/icehl.hokejovyzapis.cz/league-matches',
+  DK: 'https://s3.dualstack.eu-west-1.amazonaws.com/den.hokejovyzapis.cz/league-matches',
+});
+
+export function parseEspMatch(m, league) {
+  const dt = String(m.start_date ?? '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+  if (!dt || !m.home?.name || !m.guest?.name) return null;
+  const r = m.results ?? {};
+  const s = r.score ?? {};
+  const finished = m.status === 'AFTER_MATCH' && !r.contumacy;
+  const per = ['first_period', 'second_period', 'third_period'].map((k) => s[k]);
+  let regHome = null, regAway = null, decidedIn = null;
+  if (finished && per.every((p) => Number.isFinite(p?.score_home) && Number.isFinite(p?.score_guest))) {
+    regHome = per.reduce((a, p) => a + p.score_home, 0);
+    regAway = per.reduce((a, p) => a + p.score_guest, 0);
+    decidedIn = regHome !== regAway ? 'REG' : r.shooting ? 'SO' : 'OT';
+  }
+  const [, y, mo, d, h, mi] = dt;
+  return {
+    league, id: `${league}-${m.season}-${m.id}`, startMs: berlinToUtcMs(+y, +mo, +d, +h, +mi), startTimeKnown: true,
+    home: m.home.name, away: m.guest.name,
+    homeGoals: finished ? s.final?.score_home ?? null : null,
+    awayGoals: finished ? s.final?.score_guest ?? null : null,
+    regHome, regAway, decidedIn,
+    status: finished ? (decidedIn ? 'final' : 'other') : m.status === 'BEFORE_MATCH' ? 'scheduled' : m.status === 'AFTER_MATCH' ? 'other' : 'live',
+    stage: /playoff/i.test(m.league_part_name ?? '') ? 'playoff' : 'regular',
+  };
+}
+
+/** season = the year the season starts (2026 = 2026-27). Regular season only. */
+export async function fetchEspSeason(league, season, opts = {}) {
+  const d = await getJson(`${ESP_SOURCES[league]}/${season}/1.json`, opts);
+  return (d?.matches ?? []).map((m) => parseEspMatch(m, league)).filter((g) => g && g.stage === 'regular');
+}
+
+// ---------- SHL (Sweden) ----------
+// shl.se's game schedule page reads its own JSON (sports-v2/game-schedule) with every
+// regular-season game, the final score and overtime/shootout flags. No period scores:
+// a game that went to overtime or a shootout was level after 60 minutes, so both
+// teams' regulation score is the lower of the two final scores.
+
+export const SHL_SERIES = 'qQ9-bb0bzEWUk';
+export const SHL_REGULAR = 'qQ9-af37Ti40B';
+export const SHL_SEASONS = Object.freeze({ 2025: 'xs4m9qupsi', 2026: 'ndcf81nlb3' });
+
+export function parseShlGame(g) {
+  const h = g.homeTeamInfo, a = g.awayTeamInfo;
+  const home = h?.names?.long ?? h?.names?.short, away = a?.names?.long ?? a?.names?.short;
+  if (!home || !away || !g.rawStartDateTime) return null;
+  const finished = g.state === 'post-game' && Number.isFinite(h.score) && Number.isFinite(a.score);
+  const extra = Boolean(g.overtime || g.shootout);
+  let regHome = null, regAway = null, decidedIn = null;
+  if (finished) {
+    if (extra) {
+      if (Math.abs(h.score - a.score) === 1) { // anything else is contradictory: fail closed
+        regHome = regAway = Math.min(h.score, a.score);
+        decidedIn = g.shootout ? 'SO' : 'OT';
+      }
+    } else if (h.score !== a.score) {
+      regHome = h.score; regAway = a.score; decidedIn = 'REG';
+    }
+  }
+  return {
+    league: 'SHL', id: `SHL-${g.uuid}`, startMs: Date.parse(g.rawStartDateTime), startTimeKnown: true,
+    home, away,
+    homeGoals: finished ? h.score : null, awayGoals: finished ? a.score : null,
+    regHome, regAway, decidedIn,
+    status: finished ? (decidedIn ? 'final' : 'other') : g.state === 'pre-game' ? 'scheduled' : 'live',
+  };
+}
+
+/** season = the year the season starts (2026 = 2026-27). Regular season only. */
+export async function fetchShlSeason(season, opts = {}) {
+  const url = `https://www.shl.se/api/sports-v2/game-schedule?seasonUuid=${SHL_SEASONS[season]}&seriesUuid=${SHL_SERIES}&gameTypeUuid=${SHL_REGULAR}`;
+  const d = await getJson(url, opts);
+  return (d?.gameInfo ?? []).map(parseShlGame).filter(Boolean);
+}
