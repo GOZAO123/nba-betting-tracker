@@ -27,6 +27,7 @@ import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
 import { copyHockeyOdds } from './odds-copy.mjs';
 import { loadDayFixtures, loadAllFixtures, matchFixtures, marginFree, closingOdds, loadClosing } from './prices.mjs';
+import { writeLateMoves } from './late-moves.mjs';
 import { settle } from './settle.mjs';
 import { gameLines, trackingOf, HL_RULE } from './lines.mjs';
 import { updateTasr, tasrGames, parseOfficial, checkOfficial, skGames, skLeagueGames, OFFICIAL_PAGES } from './sk-tasr.mjs';
@@ -372,6 +373,8 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
     if (changed) writeJson(pf, known);
     Object.assign(prices, known);
   }
+  // Late price moves before face-off (NBA-67): study report only, never changes the board.
+  try { log(`Late moves: ${writeLateMoves(data, trackDir, { now })} game(s) with a price history.`); } catch (e) { log(`Late moves: report skipped (${e.message}).`); }
   if (serviceAccount) {
     try {
       await writeAppDocument(appDocument(all, gamesById, now, 14, prices, logos), serviceAccount);
