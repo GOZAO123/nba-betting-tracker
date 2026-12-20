@@ -42,8 +42,11 @@ export const NHL_V1 = { version: 'hockey-nhl-v1', halfLifeDays: 250, ridge: 15, 
  *  half as much (the full effect was overconfident at the extremes in the 2022-2026 backtest).
  *  hockey-eu-v2 (NBA-62, 20 Dec): old games keep their weight longer (half-life 250 days
  *  instead of 90). Of 25 settings tried on 2022-23 to 2024-25, it was the best shared one and
- *  it also beat the old setting on 2025-26 onwards; per-league settings did not hold up. */
-export const EU_V1 = { version: 'hockey-eu-v2', halfLifeDays: 250, ridge: 40, totalsTeamEffect: 0.5 };
+ *  it also beat the old setting on 2025-26 onwards; per-league settings did not hold up.
+ *  hockey-eu-v3 (NBA-63, 20 Dec): the draw chance varied too much from game to game (the real
+ *  draw rate hardly depends on the matchup); draws are pulled together with
+ *  draw' = sigmoid(a + b · logit(draw)), tuned on 2022-23 to 2024-25, better on 2025-26 onwards. */
+export const EU_V1 = { version: 'hockey-eu-v3', halfLifeDays: 250, ridge: 40, totalsTeamEffect: 0.5, drawRecal: { a: -0.5, b: 0.6 } };
 
 export function fitModel(games, asOf, { halfLifeDays = 90, ridge = 40, iterations = 300, xgWeight = 0, version = MODEL_VERSION } = {}) {
   const rows = [];
@@ -154,6 +157,14 @@ export function predictGame(model, homeTeam, awayTeam, totalLines = [4.5, 5.5, 6
   const rest = (home + away) / z;
   home = (home / z) / rest * (1 - draw);
   away = (away / z) / rest * (1 - draw);
+  // Optional draw recalibration (model.drawRecal, European leagues); home and away keep their ratio.
+  if (model.drawRecal) {
+    const { a, b } = model.drawRecal;
+    const d0 = draw / (home + draw + away);
+    const d1 = 1 / (1 + Math.exp(-(a + b * Math.log(d0 / (1 - d0)))));
+    const r = (1 - d1) / (home + away);
+    home *= r; away *= r; draw = d1;
+  }
   const s = home + draw + away;
   const over = {};
   for (const line of totalLines) {

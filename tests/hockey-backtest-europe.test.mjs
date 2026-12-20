@@ -85,7 +85,17 @@ test('European model: half team effect on totals leaves 1X2 unchanged and pulls 
   assert.equal(EU_V1.totalsTeamEffect, 0.5);
 });
 
-test('European model v2: half-life 250 days, ridge 40, half team effect on totals', async () => {
-  const { EU_V1 } = await import('../hockey/poisson-model.mjs');
-  assert.deepEqual(EU_V1, { version: 'hockey-eu-v2', halfLifeDays: 250, ridge: 40, totalsTeamEffect: 0.5 });
+test('European model v3: half-life 250, ridge 40, half team effect on totals, draws pulled together', async () => {
+  const { EU_V1, fitModel, predictGame } = await import('../hockey/poisson-model.mjs');
+  assert.deepEqual(EU_V1, { version: 'hockey-eu-v3', halfLifeDays: 250, ridge: 40, totalsTeamEffect: 0.5, drawRecal: { a: -0.5, b: 0.6 } });
+  const games = league();
+  const m = fitModel(games, games.at(-1).startMs + 86_400_000);
+  const plain = predictGame(m, 'T0', 'T1'), recal = predictGame({ ...m, drawRecal: EU_V1.drawRecal }, 'T0', 'T1');
+  const sum = (p) => p.home + p.draw + p.away;
+  assert.ok(Math.abs(sum(recal.regulation) - 1) < 1e-9);
+  assert.ok(Math.abs(recal.regulation.home / recal.regulation.away - plain.regulation.home / plain.regulation.away) < 1e-9, 'home/away ratio kept');
+  for (const k of Object.keys(plain.over)) assert.ok(Math.abs(recal.over[k] - plain.over[k]) < 1e-12, 'totals unchanged');
+  // A low draw chance moves up, a high one down (towards about 21%).
+  const sg = (x) => 1 / (1 + Math.exp(-x)), lg = (x) => Math.log(x / (1 - x));
+  assert.ok(sg(-0.5 + 0.6 * lg(0.15)) > 0.15 && sg(-0.5 + 0.6 * lg(0.28)) < 0.28);
 });
