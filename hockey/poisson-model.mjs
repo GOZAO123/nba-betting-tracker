@@ -38,10 +38,12 @@ export function regulationScore(game) {
  */
 /** NHL settings chosen by the backtest (NBA-53, tuning seasons 2023-24 + 2024-25). */
 export const NHL_V1 = { version: 'hockey-nhl-v1', halfLifeDays: 250, ridge: 15, xgWeight: 0.5, b2b: 0.1 };
-/** European leagues (NBA-64, owner 20 Dec): hockey-poisson-v0 fitted the same way, but team
- *  ratings move total goals only half as much (the full effect was overconfident at the
- *  extremes in the 2022-2026 backtest). The 1X2 probabilities are unchanged. */
-export const EU_V1 = { version: 'hockey-eu-v1', totalsTeamEffect: 0.5 };
+/** European leagues. hockey-eu-v1 (NBA-64, owner 20 Dec): team ratings move total goals only
+ *  half as much (the full effect was overconfident at the extremes in the 2022-2026 backtest).
+ *  hockey-eu-v2 (NBA-62, 20 Dec): old games keep their weight longer (half-life 250 days
+ *  instead of 90). Of 25 settings tried on 2022-23 to 2024-25, it was the best shared one and
+ *  it also beat the old setting on 2025-26 onwards; per-league settings did not hold up. */
+export const EU_V1 = { version: 'hockey-eu-v2', halfLifeDays: 250, ridge: 40, totalsTeamEffect: 0.5 };
 
 export function fitModel(games, asOf, { halfLifeDays = 90, ridge = 40, iterations = 300, xgWeight = 0, version = MODEL_VERSION } = {}) {
   const rows = [];

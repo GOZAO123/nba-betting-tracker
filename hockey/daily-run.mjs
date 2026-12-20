@@ -314,7 +314,7 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
     try {
       const games = await loadLeague(lg, rawDir, now, log);
       allGames.push(...games);
-      models[lg] = lg === 'NHL' ? { ...fitModel(games, now, NHL_V1), b2b: NHL_V1.b2b } : { ...fitModel(games, now, { version: EU_V1.version }), totalsTeamEffect: EU_V1.totalsTeamEffect };
+      models[lg] = lg === 'NHL' ? { ...fitModel(games, now, NHL_V1), b2b: NHL_V1.b2b } : { ...fitModel(games, now, EU_V1), totalsTeamEffect: EU_V1.totalsTeamEffect };
       log(`${lg}: model ${models[lg].ok ? `fitted on ${models[lg].games} games, home ice ${models[lg].home.toFixed(3)}` : `not fitted (${models[lg].reason})`}`);
     } catch (e) {
       log(`${lg}: skipped this run (${e.message})`);
