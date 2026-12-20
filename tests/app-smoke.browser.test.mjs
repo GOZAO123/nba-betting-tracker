@@ -168,8 +168,9 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(await page.innerText('#hkSummary'), /2\s+games[\s\S]*2\s+highlights[\s\S]*1 \/ 1\s+won \/ lost/);
       const hkFirst = page.locator('.hk2-card').first();
       assert.match(await hkFirst.innerText(), /★ HIGHLIGHT · 1 Team A @ 2\.10 · Under 5\.5 @ 1\.85/);
-      assert.match(await hkFirst.innerText(), /Team A 50%[\s\S]*X 21%[\s\S]*Team B 29%[\s\S]*Team A by 21 points · clear favourite/);
+      assert.match(await hkFirst.innerText(), /Team A[\s\S]*X[\s\S]*Team B[\s\S]*50%[\s\S]*21%[\s\S]*29%[\s\S]*Team A by 21 points · clear favourite/);
       assert.match(await hkFirst.innerText(), /1 · fair 2\.00\s+2\.10 ▲[\s\S]*✓ Result 4–2/);
+      assert.deepEqual(await hkFirst.locator('.hk2-tug div').allInnerTexts(), ['50%', '21%', '29%'], 'chances inside the bar');
       assert.equal(await hkFirst.locator('.hk2-box.r0').count(), 1, 'favourite box gets the strongest tint');
       assert.equal(await hkFirst.locator('.hk2-box.miss').count(), 2, 'the other outcomes fade');
       assert.match(await hkFirst.innerText(), /6 goals in 60 min[\s\S]*Over 4\.5[\s\S]*60% ✓[\s\S]*Over 5\.5 ★ under[\s\S]*44% ✓/);
