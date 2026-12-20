@@ -177,6 +177,8 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       // Betano's total-goal prices inside the bars (owner, 20 Dec): Over, or Under where the Under is the highlight.
       assert.deepEqual((await hkFirst.locator('.hk2-row .bk').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')), ['1.40 · −16%', 'Under 1.85 · +4%', '2.90 · −19%']);
       assert.equal(await hkFirst.locator('.hk2-foot').count(), 0);
+      // Draws per day (owner, 20 Dec): the settled game ended 4–2, so no draw; model expected 0.21.
+      assert.match(await page.innerText('#hkSummary'), /0 draws after 60 min in 1 finished game \(0%\) · model expected 0\.2/);
       assert.equal(await hkFirst.locator('.hk2-box.miss').count(), 2, 'the other outcomes fade');
       assert.match(await hkFirst.innerText(), /6 goals in 60 min[\s\S]*Over 4\.5[\s\S]*60% ✓[\s\S]*Over 5\.5 ★ under[\s\S]*44% ✓/);
       assert.equal(await page.locator('.hk2-card.hl').count(), 1);
