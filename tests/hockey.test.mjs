@@ -211,4 +211,9 @@ test('bookmaker names for the new leagues match', async () => {
   assert.ok(nameMatch('Timrå IK', 'Timraa IK') > 0);
   assert.ok(nameMatch('Örebro Hockey', 'HC Orebro') > 0);
   assert.equal(nameMatch('Herning Blue Fox', 'Odense Bulldogs'), 0);
+  // 20 Dec: two games lost their Betano price to names; "Hockey" alone no longer links teams.
+  assert.ok(nameMatch('FTC-Telekom', 'Ferencvaros-Esmtk') > 0);
+  assert.ok(nameMatch('Hr. Králové', 'Mountfield HK') > 0);
+  assert.equal(nameMatch('Örebro Hockey', 'Lulea Hockey'), 0);
+  assert.equal(nameMatch('KalPa', 'KalPa Hockey'), 2);
 });
