@@ -19,6 +19,7 @@ const KEY = { 4.5: '45', 5.5: '55', 6.5: '65' };
 /** A price counts only if it was seen before puck drop (snapshot time, or an owner screenshot). */
 export function priceUsable(price, startIso) {
   if (!price?.odds) return false;
+  if (price.afterStart) return false; // matched only after face-off: information only
   if (price.source) return true; // owner screenshots, taken before the games (18 Dec)
   const t = Date.parse(price.takenAt ?? ''), s = Date.parse(startIso ?? '');
   return Number.isFinite(t) && Number.isFinite(s) && t < s;
