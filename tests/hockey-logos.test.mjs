@@ -67,3 +67,19 @@ test('updateLogos: schedule logos always, api-sports only for missing teams, unm
   const noKey = await updateLogos({ saved: null, games, now, apiKey: '', fetchImpl: async () => { throw new Error('no requests without a key'); } });
   assert.equal(noKey.forApp['NHL|BOS'], 'https://e.test/bos.svg');
 });
+
+test('youth and women teams never match; an exact name wins a tie; a bad saved match is dropped once', async () => {
+  const offered = [{ id: 1, name: 'HIFK U20', logo: 'https://e.test/1.png' }, { id: 2, name: 'HIFK', logo: 'https://e.test/2.png' }, { id: 3, name: 'HIFK Women', logo: 'https://e.test/3.png' }];
+  assert.equal(matchTeam('Liiga', 'HIFK', offered)?.id, 2);
+  assert.equal(matchTeam('ICEHL', 'HC Falkensteiner Pustertal', [{ id: 9, name: 'Pustertal Junior', logo: 'https://e.test/9.png' }]), null);
+  assert.equal(matchTeam('ICEHL', 'HC Falkensteiner Pustertal', [{ id: 9, name: 'Pustertal Junior', logo: 'https://e.test/9.png' }, { id: 10, name: 'Pustertal Wolfe', logo: 'https://e.test/10.png' }])?.id, 10);
+  const saved = { schemaVersion: 1, logos: { 'ICEHL|HC Falkensteiner Pustertal': { url: 'https://e.test/9.png', from: 'api-sports', id: 9, name: 'Pustertal Junior' },
+    'CZ|Kometa': { url: 'https://e.test/140.png', from: 'api-sports', id: 140, name: 'Kometa Brno' } }, tried: { 'Liiga|HIFK': '2026-12-20' } };
+  const res = await updateLogos({ saved, games: [], now: Date.parse('2026-12-20T10:00:00Z') });
+  assert.equal(res.file.logos['ICEHL|HC Falkensteiner Pustertal'], undefined);
+  assert.equal(res.file.logos['CZ|Kometa'].id, 140);
+  assert.deepEqual(res.file.tried, {});
+  assert.equal(res.file.matchVersion, 2);
+  const again = await updateLogos({ saved: res.file, games: [], now: Date.parse('2026-12-20T11:00:00Z') });
+  assert.equal(again.changed, false);
+});
