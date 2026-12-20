@@ -97,6 +97,35 @@ export function loadDayFixtures(dataDir, day) {
   return out;
 }
 
+/**
+ * Closing prices (NBA-65) from one stored /v4/historical-odds history: for each line, the last
+ * price Betano showed as active before face-off. In-play prices after the start are ignored.
+ */
+export function closingOdds(history, startMs) {
+  if (!history?.markets || !Number.isFinite(startMs)) return null;
+  const out = {};
+  for (const [k, [m, o]] of Object.entries(OUTCOMES)) {
+    const ticks = history.markets?.[m]?.outcomes?.[o]?.players?.['0'];
+    if (!Array.isArray(ticks)) continue;
+    let last = null;
+    for (const t of ticks) {
+      const at = Date.parse(t?.createdAt ?? '');
+      if (!(at < startMs) || t?.active === false || !(Number.isFinite(t?.price) && t.price > 1)) continue;
+      if (!last || at >= last.at) last = { at, price: t.price };
+    }
+    if (last) out[k] = last.price;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Stored closing history for one OddsPapi fixture, or null. */
+export function loadClosing(dataDir, fixtureId) {
+  if (!/^[\w-]+$/.test(String(fixtureId ?? ''))) return null;
+  const f = join(dataDir, 'raw', 'hockey', 'odds', 'closing', `${fixtureId}.json.gz`);
+  if (!existsSync(f)) return null;
+  try { return JSON.parse(gunzipSync(readFileSync(f)).toString('utf8')); } catch { return null; }
+}
+
 /** Betano's margin-free 1X2 probabilities. */
 export function marginFree(odds) {
   if (!odds?.p1 || !odds?.px || !odds?.p2) return null;
