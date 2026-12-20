@@ -32,8 +32,9 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
     summary: [{ group: 'All', n: 1, llModel: 1.05, llBase: 1.06, brModel: 0.6, brBase: 0.61, draws: 0, over55: 1, predOver55: 0.5, nBook: 1, llModelB: 1.05, llBook: 1.04 }],
     days: [{ day: DAY, games: [
       { league: 'Liiga', start: `${DAY}T16:30:00Z`, home: 'Team A', away: 'Team B', p1: 0.5, px: 0.21, p2: 0.29, xg: 5.3, o45: 0.6, o55: 0.44, o65: 0.28, state: 'settled', rh: 4, ra: 2, outcome: 'home', book: { p1: 2.1, px: 4.1, p2: 3.2, o45: 1.4, u45: 2.8, o55: 1.9, u55: 1.85, o65: 2.9, u65: 1.4 },
-        lines: [{ mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, hl: 1, res: 'win' }, { mk: '1X2', sel: 'X', p: 0.21, o: 4.1, v: -0.139, res: 'loss' }, { mk: '1X2', sel: '2', p: 0.29, o: 3.2, v: -0.072, res: 'loss' },
-          { mk: 'TOT', sel: 'O', ln: 5.5, p: 0.44, o: 1.9, v: -0.164, res: 'win' }, { mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, hl: 1, res: 'loss' }] },
+        tr: { p1: [2.1, 2.1, 2.05, 2.0, 2.0, 1.98, 1.95], px: [4.1, 4.1, 4.1, 4.1, 4.1, 4.1, 4.1], p2: [3.2, 3.2, 3.3, 3.4, 3.4, 3.5, 3.6] },
+        lines: [{ mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, hl: 1, res: 'win', c: 1.95 }, { mk: '1X2', sel: 'X', p: 0.21, o: 4.1, v: -0.139, res: 'loss' }, { mk: '1X2', sel: '2', p: 0.29, o: 3.2, v: -0.072, res: 'loss' },
+          { mk: 'TOT', sel: 'O', ln: 5.5, p: 0.44, o: 1.9, v: -0.164, res: 'win' }, { mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, hl: 1, res: 'loss', c: 1.9 }] },
       { league: 'NHL', start: `${DAY}T23:30:00Z`, home: 'AAA', away: 'BBB', hn: 'Alpha Aces', an: 'Beta Bears', p1: 0.4, px: 0.23, p2: 0.37, xg: 6.1, o45: 0.7, o55: 0.55, o65: 0.38, state: 'pending', bookLate: 1, book: { p1: 2.5, px: 4.2, p2: 2.6 },
         lines: [{ mk: '1X2', sel: '1', p: 0.4 }, { mk: '1X2', sel: 'X', p: 0.23 }, { mk: '1X2', sel: '2', p: 0.37 }] }] }],
     hlRule: { version: 'hk-hl-v1', minValue: 0.03 },
@@ -175,7 +176,12 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.deepEqual(await hkFirst.locator('.hk2-tug div').allInnerTexts(), ['50%', '21%', '29%'], 'chances inside the bar');
       assert.equal(await hkFirst.locator('.hk2-box.r0').count(), 1, 'favourite box gets the strongest tint');
       // Betano's total-goal prices inside the bars (owner, 20 Dec): Over, or Under where the Under is the highlight.
-      assert.deepEqual((await hkFirst.locator('.hk2-row .bk').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')), ['1.40 · −16%', 'Under 1.85 · +4%', '2.90 · −19%']);
+      assert.deepEqual((await hkFirst.locator('.hk2-row .bk').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')), ['1.40 · −16%', 'Under 1.85 → 1.90 · +4%', '2.90 · −19%']);
+      // Closing price and price line (owner, 20 Dec): home shortened 2.10 → 1.95.
+      assert.equal(await hkFirst.locator('.hk2-close.in').innerText(), 'close 1.95');
+      assert.equal(await hkFirst.locator('.hk2-spark').count(), 3);
+      assert.equal(await hkFirst.locator('.hk2-spark path.in').count(), 1);
+      assert.equal(await hkFirst.locator('.hk2-spark path.out').count(), 1);
       assert.equal(await hkFirst.locator('.hk2-foot').count(), 0);
       assert.equal(await page.locator('.hk2-late').count(), 1, 'late-matched prices marked as information only');
       // NHL full names under the abbreviation (owner, 20 Dec).

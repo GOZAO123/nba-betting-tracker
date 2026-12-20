@@ -27,7 +27,7 @@ import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
 import { copyHockeyOdds } from './odds-copy.mjs';
 import { loadDayFixtures, loadAllFixtures, matchFixtures, marginFree, closingOdds, loadClosing } from './prices.mjs';
-import { writeLateMoves } from './late-moves.mjs';
+import { writeLateMoves, priceAt, CHECKPOINTS } from './late-moves.mjs';
 import { settle } from './settle.mjs';
 import { gameLines, trackingOf, HL_RULE } from './lines.mjs';
 import { updateTasr, tasrGames, parseOfficial, checkOfficial, skGames, skLeagueGames, OFFICIAL_PAGES } from './sk-tasr.mjs';
@@ -256,7 +256,21 @@ export function summaryOf(forecasts, gamesById, prices = {}) {
   })).sort((a, b) => (a.group === 'All' ? -1 : b.group === 'All' ? 1 : a.group.localeCompare(b.group)));
 }
 
-export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices = {}, logos = {}) {
+// Price trail for the card's mini-chart (owner, 20 Dec): Betano's 1X2 prices at the 12:00
+// snapshot, 120/60/30/15/5 minutes before face-off and the close, from the free price history
+// (available the morning after). null where no active price.
+const TRAIL_PATHS = { p1: ['153', '153'], px: ['153', '154'], p2: ['153', '155'] };
+export function trailOf(f, price, dataDir) {
+  if (!dataDir || !price?.fixtureId || price.afterStart) return null;
+  const h = loadClosing(dataDir, price.fixtureId), start = Date.parse(f.start), taken = Date.parse(price.takenAt ?? '');
+  if (!h || !Number.isFinite(start) || !(taken < start)) return null;
+  const times = [taken, ...CHECKPOINTS.map((m) => start - m * 60_000 - (m === 0 ? 1 : 0))];
+  const out = {};
+  for (const [k, [m, o]] of Object.entries(TRAIL_PATHS)) out[k] = times.map((t) => priceAt(h?.markets?.[m]?.outcomes?.[o]?.players?.['0'], t));
+  return Object.values(out).some((xs) => xs.filter((x) => x !== null).length >= 2) ? out : null;
+}
+
+export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices = {}, logos = {}, { dataDir = null } = {}) {
   const days = [...new Set(allForecasts.map((f) => f.slateDay))].sort().reverse().slice(0, keepDays);
   // Team logos for the cards: only the teams on the days shown ("League|Team": url).
   const shown = allForecasts.filter((f) => days.includes(f.slateDay));
@@ -283,6 +297,7 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices 
           xg: r3(f.expectedGoals.total), o45: r3(f.over[4.5]), o55: r3(f.over[5.5]), o65: r3(f.over[6.5]),
           state: s.state,
           ...(prices[f.id] ? { book: prices[f.id].odds } : {}), ...(prices[f.id]?.afterStart ? { bookLate: 1 } : {}),
+          ...((t) => (t ? { tr: t } : {}))(trailOf(f, prices[f.id], dataDir)),
           lines: gameLines(f, prices[f.id], gamesById.get(f.id)).lines,
           ...(s.state === 'settled' ? { rh: s.regulation.home, ra: s.regulation.away, outcome: s.outcome } : {}),
         };
@@ -383,7 +398,7 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
   try { log(`Late moves: ${writeLateMoves(data, trackDir, { now })} game(s) with a price history.`); } catch (e) { log(`Late moves: report skipped (${e.message}).`); }
   if (serviceAccount) {
     try {
-      await writeAppDocument(appDocument(all, gamesById, now, 14, prices, logos), serviceAccount);
+      await writeAppDocument(appDocument(all, gamesById, now, 14, prices, logos, { dataDir: data }), serviceAccount);
       log('App: hockey board written.');
     } catch (e) { log(`App: hockey board not written (${e.message}).`); }
   }
