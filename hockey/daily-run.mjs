@@ -26,7 +26,7 @@ import { parseCsv, moneypuckXg } from './backtest.mjs';
 import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
 import { copyHockeyOdds } from './odds-copy.mjs';
-import { loadDayFixtures, loadAllFixtures, matchFixtures, marginFree } from './prices.mjs';
+import { loadDayFixtures, loadAllFixtures, matchFixtures, marginFree, closingOdds, loadClosing } from './prices.mjs';
 import { settle } from './settle.mjs';
 import { gameLines, trackingOf, HL_RULE } from './lines.mjs';
 import { updateTasr, tasrGames, parseOfficial, checkOfficial, skGames, skLeagueGames, OFFICIAL_PAGES } from './sk-tasr.mjs';
@@ -357,6 +357,16 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
       if (added) log(`Prices ${d}: ${matched.size} of ${fixtures.length} Betano games matched (${added} new).`);
       changed += added;
     }
+    // Closing prices (NBA-65): Betano's last price before face-off, once the history is stored.
+    const starts = new Map(readJson(join(trackDir, f), []).map((x) => [x.id, Date.parse(x.start)]));
+    let closed = 0;
+    for (const [id, x] of Object.entries(known)) {
+      if (x.close || !x.fixtureId || !starts.has(id)) continue;
+      const c = closingOdds(loadClosing(data, x.fixtureId), starts.get(id));
+      if (c) { x.close = c; closed++; }
+    }
+    if (closed) log(`Prices ${d}: closing prices for ${closed} game(s).`);
+    changed += closed;
     if (changed) writeJson(pf, known);
     Object.assign(prices, known);
   }

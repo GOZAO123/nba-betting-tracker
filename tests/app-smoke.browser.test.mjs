@@ -39,7 +39,7 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
     hlRule: { version: 'hk-hl-v1', minValue: 0.03 },
     // Logos: one that loads, one broken link that must fall back to the initials.
     logos: { 'Liiga|Team A': 'https://media.api-sports.io/hockey/teams/1.png', 'NHL|AAA': 'https://broken.test/aaa.svg' },
-    history: [{ d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, res: 'win', pf: 1.1 },
+    history: [{ d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, res: 'win', pf: 1.1, c: 2.0, cq: 0.48 },
       { d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, res: 'loss', pf: -1 }],
     calib: { all: Array.from({ length: 10 }, (_, i) => (i === 4 ? [3, 1.4, 2] : [0, 0, 0])), hl: Array.from({ length: 10 }, (_, i) => (i === 5 ? [2, 1.06, 1] : [0, 0, 0])) } },
   [`users/U1/researchBoards/results`]: { schemaVersion: 1, updatedAt: '2026-12-10T08:00:00Z', months: ['2026-12'],
@@ -197,6 +197,8 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.isVisible('#resHockey'), true);
       assert.equal(await page.isVisible('#resNba'), false);
       assert.match(await page.innerText('#hkTracking'), /1\.050 \/ 1\.040 \(1\)/);
+      // Value at Betano's closing price (NBA-65): 2.10 × 0.48 − 1 = +1%, 12:00 price better than the close.
+      assert.match(await page.innerText('#hkrClv'), /All\s+1\s+\+1%[\s\S]*1 \/ 0 \/ 0/);
       assert.match(await page.innerText('#hkTracking'), /All\s+1\s+1\.050 \/ 1\.060/);
       assert.match(await page.innerText('#hkrTiles'), /2\s+finished highlights[\s\S]*1 \/ 1\s+won \/ lost[\s\S]*\+0\.10u/);
       assert.equal(await page.locator('#hkrProfit svg .line-c').count(), 1, 'profit line');

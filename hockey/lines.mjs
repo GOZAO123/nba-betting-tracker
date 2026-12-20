@@ -28,21 +28,30 @@ export function priceUsable(price, startIso) {
 export function gameLines(f, price, game) {
   const s = settle(f, game);
   const odds = priceUsable(price, f.start) ? price.odds : {};
+  const close = priceUsable(price, f.start) ? price.close ?? {} : {};
   const lines = [];
-  const add = (mk, sel, ln, p, o, win) => {
+  // Closing chance of a side, margin-free within its market (NBA-65).
+  const closeChance = (mine, others) => {
+    const all = [mine, ...others];
+    if (!all.every((x) => Number.isFinite(x) && x > 1)) return null;
+    return (1 / mine) / all.reduce((t, x) => t + 1 / x, 0);
+  };
+  const add = (mk, sel, ln, p, o, win, c, cq) => {
     const v = Number.isFinite(o) && o > 1 ? p * o - 1 : null;
     const res = s.state === 'void' ? 'void' : s.state === 'settled' ? (win() ? 'win' : 'loss') : null;
-    lines.push({ mk, sel, ...(ln !== null ? { ln } : {}), p: r3(p), ...(Number.isFinite(o) ? { o } : {}), ...(v !== null ? { v: r3(v) } : {}), ...(res ? { res } : {}) });
+    lines.push({ mk, sel, ...(ln !== null ? { ln } : {}), p: r3(p), ...(Number.isFinite(o) ? { o } : {}), ...(v !== null ? { v: r3(v) } : {}), ...(res ? { res } : {}),
+      ...(Number.isFinite(c) && c > 1 ? { c } : {}), ...(cq !== null && cq !== undefined ? { cq: r3(cq) } : {}) });
   };
   const R = f.regulation;
-  add('1X2', '1', null, R.home, odds.p1, () => s.outcome === 'home');
-  add('1X2', 'X', null, R.draw, odds.px, () => s.outcome === 'draw');
-  add('1X2', '2', null, R.away, odds.p2, () => s.outcome === 'away');
+  add('1X2', '1', null, R.home, odds.p1, () => s.outcome === 'home', close.p1, closeChance(close.p1, [close.px, close.p2]));
+  add('1X2', 'X', null, R.draw, odds.px, () => s.outcome === 'draw', close.px, closeChance(close.px, [close.p1, close.p2]));
+  add('1X2', '2', null, R.away, odds.p2, () => s.outcome === 'away', close.p2, closeChance(close.p2, [close.p1, close.px]));
   for (const ln of TOTALS) {
     const po = f.over?.[ln];
     if (!Number.isFinite(po)) continue;
-    add('TOT', 'O', ln, po, odds['o' + KEY[ln]], () => s.total > ln);
-    add('TOT', 'U', ln, 1 - po, odds['u' + KEY[ln]], () => s.total < ln);
+    const co = close['o' + KEY[ln]], cu = close['u' + KEY[ln]];
+    add('TOT', 'O', ln, po, odds['o' + KEY[ln]], () => s.total > ln, co, closeChance(co, [cu]));
+    add('TOT', 'U', ln, 1 - po, odds['u' + KEY[ln]], () => s.total < ln, cu, closeChance(cu, [co]));
   }
   for (const mk of ['1X2', 'TOT']) {
     const best = lines.filter((l) => l.mk === mk && Number.isFinite(l.v) && l.v >= HL_RULE.minValue).sort((a, b) => b.v - a.v)[0];
@@ -71,7 +80,8 @@ export function trackingOf(forecasts, gamesById, prices) {
       }
       if (!l.hl) continue;
       history.push({ d: f.slateDay, lg: f.league, t: f.start, h: f.home, a: f.away, mk: l.mk, sel: l.sel, ...(l.ln ? { ln: l.ln } : {}),
-        p: l.p, o: l.o, v: l.v, res: l.res ?? 'pending', ...(profitOf(l) !== null ? { pf: r3(profitOf(l)) } : {}) });
+        p: l.p, o: l.o, v: l.v, res: l.res ?? 'pending', ...(profitOf(l) !== null ? { pf: r3(profitOf(l)) } : {}),
+        ...(l.c ? { c: l.c } : {}), ...(Number.isFinite(l.cq) ? { cq: l.cq } : {}) });
     }
   }
   const round = (bins) => bins.map(([n, sp, w]) => [n, r3(sp), w]);
