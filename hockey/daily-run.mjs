@@ -277,6 +277,8 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices 
         const s = settle(f, gamesById.get(f.id));
         return {
           league: f.league, start: f.start, home: f.home, away: f.away,
+          // Full team names where the short name is an abbreviation (NHL: BOS → Boston Bruins).
+          ...(gamesById.get(f.id)?.homeName && gamesById.get(f.id).homeName !== f.home ? { hn: gamesById.get(f.id).homeName, an: gamesById.get(f.id).awayName ?? null } : {}),
           p1: r3(f.regulation.home), px: r3(f.regulation.draw), p2: r3(f.regulation.away),
           xg: r3(f.expectedGoals.total), o45: r3(f.over[4.5]), o55: r3(f.over[5.5]), o65: r3(f.over[6.5]),
           state: s.state,
