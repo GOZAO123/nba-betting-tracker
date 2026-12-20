@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 import { run } from '../hockey/daily-run.mjs';
 
 // A price found for the first time is added only before face-off (20 Dec name fix).
-test('prices: a game that already started never gets a new price', async () => {
+test('prices: a game that already started gets its price for information only', async () => {
   const data = mkdtempSync(join(tmpdir(), 'hkp-'));
   const track = join(data, 'tracking', 'hockey'), odds = join(data, 'raw', 'hockey', 'odds');
   mkdirSync(track, { recursive: true }); mkdirSync(odds, { recursive: true });
@@ -30,6 +30,10 @@ test('prices: a game that already started never gets a new price', async () => {
   const pf = join(track, `prices-${day}.json`);
   assert.ok(existsSync(pf), 'prices file written');
   const prices = JSON.parse(readFileSync(pf, 'utf8'));
-  assert.deepEqual(Object.keys(prices), ['late'], 'started game not priced afterwards; later game priced');
   assert.equal(prices.late.fixtureId, 'f2');
+  assert.equal(prices.late.afterStart, undefined);
+  assert.ok(prices.early.afterStart, 'started game: price kept for information only');
+  const { priceUsable } = await import('../hockey/lines.mjs');
+  assert.equal(priceUsable(prices.early, '2026-12-20T14:30:00.000Z'), false, 'never used for highlights or tracking');
+  assert.equal(priceUsable(prices.late, '2026-12-20T16:30:00.000Z'), true);
 });

@@ -34,7 +34,7 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
       { league: 'Liiga', start: `${DAY}T16:30:00Z`, home: 'Team A', away: 'Team B', p1: 0.5, px: 0.21, p2: 0.29, xg: 5.3, o45: 0.6, o55: 0.44, o65: 0.28, state: 'settled', rh: 4, ra: 2, outcome: 'home', book: { p1: 2.1, px: 4.1, p2: 3.2, o45: 1.4, u45: 2.8, o55: 1.9, u55: 1.85, o65: 2.9, u65: 1.4 },
         lines: [{ mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, hl: 1, res: 'win' }, { mk: '1X2', sel: 'X', p: 0.21, o: 4.1, v: -0.139, res: 'loss' }, { mk: '1X2', sel: '2', p: 0.29, o: 3.2, v: -0.072, res: 'loss' },
           { mk: 'TOT', sel: 'O', ln: 5.5, p: 0.44, o: 1.9, v: -0.164, res: 'win' }, { mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, hl: 1, res: 'loss' }] },
-      { league: 'NHL', start: `${DAY}T23:30:00Z`, home: 'AAA', away: 'BBB', p1: 0.4, px: 0.23, p2: 0.37, xg: 6.1, o45: 0.7, o55: 0.55, o65: 0.38, state: 'pending',
+      { league: 'NHL', start: `${DAY}T23:30:00Z`, home: 'AAA', away: 'BBB', p1: 0.4, px: 0.23, p2: 0.37, xg: 6.1, o45: 0.7, o55: 0.55, o65: 0.38, state: 'pending', bookLate: 1, book: { p1: 2.5, px: 4.2, p2: 2.6 },
         lines: [{ mk: '1X2', sel: '1', p: 0.4 }, { mk: '1X2', sel: 'X', p: 0.23 }, { mk: '1X2', sel: '2', p: 0.37 }] }] }],
     hlRule: { version: 'hk-hl-v1', minValue: 0.03 },
     // Logos: one that loads, one broken link that must fall back to the initials.
@@ -177,6 +177,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       // Betano's total-goal prices inside the bars (owner, 20 Dec): Over, or Under where the Under is the highlight.
       assert.deepEqual((await hkFirst.locator('.hk2-row .bk').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')), ['1.40 · −16%', 'Under 1.85 · +4%', '2.90 · −19%']);
       assert.equal(await hkFirst.locator('.hk2-foot').count(), 0);
+      assert.equal(await page.locator('.hk2-late').count(), 1, 'late-matched prices marked as information only');
       // Draws per day (owner, 20 Dec): the settled game ended 4–2, so no draw; model expected 0.21.
       assert.match(await page.innerText('#hkSummary'), /0 draws after 60 min in 1 finished game \(0%\) · model expected 0\.2/);
       assert.equal(await hkFirst.locator('.hk2-box.miss').count(), 2, 'the other outcomes fade');

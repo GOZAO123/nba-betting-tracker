@@ -280,7 +280,7 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices 
           p1: r3(f.regulation.home), px: r3(f.regulation.draw), p2: r3(f.regulation.away),
           xg: r3(f.expectedGoals.total), o45: r3(f.over[4.5]), o55: r3(f.over[5.5]), o65: r3(f.over[6.5]),
           state: s.state,
-          ...(prices[f.id] ? { book: prices[f.id].odds } : {}),
+          ...(prices[f.id] ? { book: prices[f.id].odds } : {}), ...(prices[f.id]?.afterStart ? { bookLate: 1 } : {}),
           lines: gameLines(f, prices[f.id], gamesById.get(f.id)).lines,
           ...(s.state === 'settled' ? { rh: s.regulation.home, ra: s.regulation.away, outcome: s.outcome } : {}),
         };
@@ -355,8 +355,12 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
     if (fixtures.length) {
       const matched = matchFixtures(readJson(join(trackDir, f), []), fixtures);
       let added = 0;
-      // A price found for the first time is only added before face-off, so the board of a game
-      // never changes after it started (e.g. after a name fix).
+      // A price found for the first time after face-off (e.g. after a name fix) is kept for
+      // information only (afterStart): shown on the card, never a highlight or counted in tracking.
+      for (const [id, x] of matched) if (!known[id] && !(starts.get(id) > now)) {
+        known[id] = { fixtureId: x.fixtureId, odds: x.odds, oddsHome: x.home, oddsAway: x.away, ...(takenAt ? { takenAt } : {}), afterStart: new Date(now).toISOString() };
+        added++;
+      }
       for (const [id, x] of matched) if (!known[id] && starts.get(id) > now) { known[id] = { fixtureId: x.fixtureId, odds: x.odds, oddsHome: x.home, oddsAway: x.away, ...(takenAt ? { takenAt } : {}) }; added++; }
       if (added) log(`Prices ${d}: ${matched.size} of ${fixtures.length} Betano games matched (${added} new).`);
       changed += added;
