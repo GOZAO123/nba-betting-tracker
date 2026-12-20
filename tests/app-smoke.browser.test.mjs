@@ -156,7 +156,14 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
 
       // Hockey tab (design 19 Dec): one list of game cards, highlights marked in place.
       await page.click('#tab-hockey');
-      await page.waitForSelector('.hk2-card', { timeout: 10000 });
+      // League groups (20 Dec): closed buttons, ordered by first face-off; the Liiga one has a highlight.
+      await page.waitForSelector('.hk-lg-btn', { timeout: 10000 });
+      assert.equal(await page.locator('.hk2-card').count(), 0, 'leagues start closed');
+      assert.deepEqual(await page.locator('.hk-lg-name').allInnerTexts(), ['🇫🇮 Liiga', '🇺🇸 NHL']);
+      assert.match(await page.locator('.hk-lg-btn').first().innerText(), /1 game[\s\S]*★ 2/);
+      await page.click('.hk-lg-btn[data-league="Liiga"]');
+      assert.equal(await page.locator('.hk2-card').count(), 1, 'one league open');
+      await page.click('.hk-lg-btn[data-league="NHL"]');
       assert.equal(await page.locator('.hk2-card').count(), 2);
       assert.match(await page.innerText('#hkSummary'), /2\s+games[\s\S]*2\s+highlights[\s\S]*1 \/ 1\s+won \/ lost/);
       const hkFirst = page.locator('.hk2-card').first();
@@ -177,9 +184,11 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('.hk-under').count(), 0, 'no underdog badge when the model agrees with Betano');
       await page.click('#hkOnlyHl');
       assert.equal(await page.locator('.hk2-card').count(), 1, 'Highlights only');
+      assert.equal(await page.locator('.hk-lg').count(), 1, 'Highlights only hides leagues without one');
       await page.click('#hkOnlyHl');
-      await page.selectOption('#hkLeague', 'NHL');
-      assert.equal(await page.locator('.hk2-card').count(), 1, 'league filter');
+      await page.click('.hk-lg-btn[data-league="NHL"]');
+      assert.equal(await page.locator('.hk2-card').count(), 1, 'closing a league hides its games');
+      assert.equal(await page.locator('.hk-lg-btn[data-league="NHL"]').getAttribute('aria-expanded'), 'false');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey tab fits the screen width');
       // Results tab: NBA props by default; the Hockey sub-tab shows the hockey record.
       await page.click('#tab-results');
