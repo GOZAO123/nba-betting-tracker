@@ -41,6 +41,11 @@ export async function getJson(url, { fetchImpl = fetch, retries = 2 } = {}) {
   throw last;
 }
 
+// A logo link the app may show: https only, nothing else.
+export function logoUrl(u) {
+  return typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : null;
+}
+
 // ---------- NHL ----------
 
 const NHL_PERIOD = { REG: 'REG', OT: 'OT', SO: 'SO' };
@@ -60,6 +65,9 @@ export function parseNhlGame(g) {
     away: g.awayTeam?.abbrev,
     homeName: [g.homeTeam?.placeName?.default, g.homeTeam?.commonName?.default ?? g.homeTeam?.name?.default].filter(Boolean).join(' ') || null,
     awayName: [g.awayTeam?.placeName?.default, g.awayTeam?.commonName?.default ?? g.awayTeam?.name?.default].filter(Boolean).join(' ') || null,
+    // Team logos as the NHL publishes them (version for dark backgrounds first); shown in the app.
+    homeLogo: logoUrl(g.homeTeam?.darkLogo ?? g.homeTeam?.logo),
+    awayLogo: logoUrl(g.awayTeam?.darkLogo ?? g.awayTeam?.logo),
     homeGoals: finished ? g.homeTeam?.score ?? null : null,
     awayGoals: finished ? g.awayTeam?.score ?? null : null,
     decidedIn: finished ? NHL_PERIOD[g.gameOutcome?.lastPeriodType] ?? null : null,
@@ -311,7 +319,7 @@ export function parseShlGame(g) {
   }
   return {
     league: 'SHL', id: `SHL-${g.uuid}`, startMs: Date.parse(g.rawStartDateTime), startTimeKnown: true,
-    home, away,
+    home, away, homeLogo: logoUrl(h.icon), awayLogo: logoUrl(a.icon),
     homeGoals: finished ? h.score : null, awayGoals: finished ? a.score : null,
     regHome, regAway, decidedIn,
     status: finished ? (decidedIn ? 'final' : 'other') : g.state === 'pre-game' ? 'scheduled' : 'live',

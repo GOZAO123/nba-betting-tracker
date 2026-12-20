@@ -31,6 +31,7 @@ import { settle } from './settle.mjs';
 import { gameLines, trackingOf, HL_RULE } from './lines.mjs';
 import { updateTasr, tasrGames, parseOfficial, checkOfficial, skGames, skLeagueGames, OFFICIAL_PAGES } from './sk-tasr.mjs';
 import { curlText } from './sources.mjs';
+import { updateLogos } from './logos.mjs';
 
 export const TOTAL_LINES = [4.5, 5.5, 6.5];
 const DAY_MS = 86_400_000;
@@ -254,8 +255,11 @@ export function summaryOf(forecasts, gamesById, prices = {}) {
   })).sort((a, b) => (a.group === 'All' ? -1 : b.group === 'All' ? 1 : a.group.localeCompare(b.group)));
 }
 
-export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices = {}) {
+export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices = {}, logos = {}) {
   const days = [...new Set(allForecasts.map((f) => f.slateDay))].sort().reverse().slice(0, keepDays);
+  // Team logos for the cards: only the teams on the days shown ("League|Team": url).
+  const shown = allForecasts.filter((f) => days.includes(f.slateDay));
+  const teamLogos = Object.fromEntries(shown.flatMap((f) => [`${f.league}|${f.home}`, `${f.league}|${f.away}`]).filter((k) => logos[k]).map((k) => [k, logos[k]]));
   return {
     schemaVersion: 1,
     updatedAt: new Date(now).toISOString(),
@@ -264,6 +268,7 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices 
     bookmaker: 'Betano (OddsPapi, 12:00 Lisbon)',
     hlRule: { ...HL_RULE, text: 'Value of at least +3% at Betano (model chance × price − 1); at most one 1X2 and one total-goals highlight per game.' },
     summary: summaryOf(allForecasts, gamesById, prices),
+    logos: teamLogos,
     ...trackingOf(allForecasts, gamesById, prices),
     days: days.map((day) => ({
       day,
@@ -291,7 +296,7 @@ export async function writeAppDocument(doc, serviceAccount, { fetchImpl = fetch 
 }
 
 // ---------- main ----------
-export async function run({ data, now = Date.now(), leagues = LEAGUES, log = console.log, serviceAccount = null }) {
+export async function run({ data, now = Date.now(), leagues = LEAGUES, log = console.log, serviceAccount = null, apiSportsKey = '' }) {
   const rawDir = join(data, 'raw', 'hockey');
   const trackDir = join(data, 'tracking', 'hockey');
   mkdirSync(trackDir, { recursive: true });
@@ -316,6 +321,14 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
     }
   }
   const gamesById = new Map(allGames.map((g) => [g.id, g]));
+  // Team logos (owner, 20 Dec): from the NHL and SHL schedules, api-sports for the other leagues.
+  let logos = {};
+  try {
+    const logoFile = join(trackDir, 'team-logos.json');
+    const res = await updateLogos({ saved: readJson(logoFile, null), games: allGames, now, apiKey: apiSportsKey, log });
+    if (res.changed) writeJson(logoFile, res.file);
+    logos = res.forApp;
+  } catch (e) { log(`Logos: not updated (${e.message}).`); }
   const day = slateDay(now);
   const file = join(trackDir, `forecasts-${day}.json`);
   const { forecasts, added } = freezeForecasts({ games: allGames, models, now, existing: readJson(file, []) });
@@ -349,7 +362,7 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
   }
   if (serviceAccount) {
     try {
-      await writeAppDocument(appDocument(all, gamesById, now, 14, prices), serviceAccount);
+      await writeAppDocument(appDocument(all, gamesById, now, 14, prices, logos), serviceAccount);
       log('App: hockey board written.');
     } catch (e) { log(`App: hockey board not written (${e.message}).`); }
   }
@@ -370,6 +383,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     skBackfill({ data: values.data }).catch((e) => { console.error(e); process.exit(1); });
   } else {
   const key = process.env.FIREBASE_SERVICE_ACCOUNT;
-  run({ data: values.data, serviceAccount: key ? JSON.parse(key) : null }).catch((e) => { console.error(e); process.exit(1); });
+  run({ data: values.data, serviceAccount: key ? JSON.parse(key) : null, apiSportsKey: String(process.env.API_SPORTS_KEY ?? '').trim() }).catch((e) => { console.error(e); process.exit(1); });
   }
 }
