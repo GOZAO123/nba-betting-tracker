@@ -350,15 +350,17 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
       .filter(Boolean).sort().at(-1);
     let changed = 0;
     for (const x of Object.values(known)) if (!x.source && !x.takenAt && takenAt) { x.takenAt = takenAt; changed++; }
+    const starts = new Map(readJson(join(trackDir, f), []).map((x) => [x.id, Date.parse(x.start)]));
     if (fixtures.length) {
       const matched = matchFixtures(readJson(join(trackDir, f), []), fixtures);
       let added = 0;
-      for (const [id, x] of matched) if (!known[id]) { known[id] = { fixtureId: x.fixtureId, odds: x.odds, oddsHome: x.home, oddsAway: x.away, ...(takenAt ? { takenAt } : {}) }; added++; }
+      // A price found for the first time is only added before face-off, so the board of a game
+      // never changes after it started (e.g. after a name fix).
+      for (const [id, x] of matched) if (!known[id] && starts.get(id) > now) { known[id] = { fixtureId: x.fixtureId, odds: x.odds, oddsHome: x.home, oddsAway: x.away, ...(takenAt ? { takenAt } : {}) }; added++; }
       if (added) log(`Prices ${d}: ${matched.size} of ${fixtures.length} Betano games matched (${added} new).`);
       changed += added;
     }
     // Closing prices (NBA-65): Betano's last price before face-off, once the history is stored.
-    const starts = new Map(readJson(join(trackDir, f), []).map((x) => [x.id, Date.parse(x.start)]));
     let closed = 0;
     for (const [id, x] of Object.entries(known)) {
       if (x.close || !x.fixtureId || !starts.has(id)) continue;

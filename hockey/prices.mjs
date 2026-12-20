@@ -21,9 +21,10 @@ const OUTCOMES = Object.freeze({
   o45: ['1522', '1522'], u45: ['1522', '1523'], o55: ['1526', '1526'], u55: ['1526', '1527'], o65: ['1530', '1530'], u65: ['1530', '1531'],
 });
 
-const STOP = new Set(['hc', 'ec', 'ehc', 'sc', 'ev', 'erc', 'hk', 'bk', 'fc', 'ik', 'if', 'the', 'de', 'u20']);
+const STOP = new Set(['hc', 'ec', 'ehc', 'sc', 'ev', 'erc', 'hk', 'bk', 'fc', 'ik', 'if', 'the', 'de', 'u20', 'hockey']);
 // League names that share no word with the bookmaker's name for the same team.
-const ALIASES = Object.freeze({ 'sudtirol': 'bolzano', 'vsv': 'villacher', 'timra': 'timraa' });
+// FTC-Telekom = Ferencvaros-Esmtk, Hr. Králové = Mountfield HK (both missed on 20 Dec).
+const ALIASES = Object.freeze({ 'sudtirol': 'bolzano', 'vsv': 'villacher', 'timra': 'timraa', 'ftc': 'ferencvaros', 'kralove': 'mountfield' });
 export function nameTokens(name) {
   const base = String(name ?? '').replace(/ø/gi, 'o').replace(/æ/gi, 'ae');
   const tokens = nameTokensRaw(base);
