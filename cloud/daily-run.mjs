@@ -40,6 +40,7 @@ import { qualityReport, formatQuality } from '../history/data-quality.mjs';
 import { fetchInjuryReport } from '../history/nba-injury-report.mjs';
 import { captureSpreads } from '../history/blowout-spreads.mjs';
 import { accessToken } from './google-auth.mjs';
+import { notifyOnce } from './notify.mjs';
 import { firestore } from './firestore-rest.mjs';
 import { guardSnapshots } from './snapshot-guard.mjs';
 import snapshotTiming from '../functions/betano-snapshot.js';
@@ -135,6 +136,17 @@ export async function saveOfficialInjuryReports({ injuryDir, nowMs, fetchImpl = 
     saved += 1;
   }
   return { saved, failed };
+}
+
+// Today's NBA notice, or null (slate day rolls over at 06:00 Lisbon).
+export function nbaNotice(boards, nowMs) {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(nowMs - 6 * 3600000));
+  const b = boards.find(x => x.day === day);
+  const hl = (b?.lines ?? []).filter(l => l.highlight && Date.parse(l.startTime) > nowMs);
+  if (!hl.length) return null;
+  const first = Math.min(...hl.map(l => Date.parse(l.startTime)));
+  const hhmm = new Date(first).toLocaleTimeString('en-GB', { timeZone: 'Europe/Lisbon', hour: '2-digit', minute: '2-digit', hour12: false });
+  return { day, title: `🏀 NBA board: ${hl.length} highlight${hl.length === 1 ? '' : 's'}`, body: `First tip-off ${hhmm} Lisbon. Research candidates, not proven bets.` };
 }
 
 const resultCounts = lines => ({
@@ -331,6 +343,15 @@ export async function dailyRun({ dataDir, workDir, serviceAccount, nowMs = Date.
       for (const [month, monthDoc] of Object.entries(results.months)) await db.set(`${owner}/results-${month}`, monthDoc);
       await db.set(`${owner}/results`, results.index);
       log(`Results: ${Object.values(results.months).reduce((n, m) => n + m.rows.length, 0)} finished highlights in ${results.index.months.length} month(s).`);
+      // Push notification (owner, 20 Dec): once a day, at the first board with highlights for
+      // games that have not started.
+      try {
+        const msg = nbaNotice(tracking.boards, nowMs);
+        if (msg) {
+          const r = await notifyOnce({ serviceAccount, kind: 'nba', day: msg.day, title: msg.title, body: msg.body, stateFile: join(dataDir, 'tracking', 'notify.json'), fetchImpl, log });
+          log(`Notify: NBA ${r.reason}${r.sent ? ` (${r.sent})` : ''}.`);
+        }
+      } catch (e) { log(`Notify: NBA not sent (${e.message}).`); }
     } finally {
       reopened.close();
     }

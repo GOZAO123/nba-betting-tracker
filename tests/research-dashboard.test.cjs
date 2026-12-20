@@ -24,7 +24,10 @@ test("all inline frontend JavaScript scripts parse, including ES modules", () =>
 test("the app loads only the Firebase modules the Board needs and calls no backend functions", () => {
  const imports = [...html.matchAll(/from 'https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/([a-z-]+)\.js'/g)].map(m=>m[1]);
  assert.deepEqual(imports, ["firebase-app","firebase-auth","firebase-firestore"]);
- assert.doesNotMatch(html, /httpsCallable|getFunctions|runTransaction|onSnapshot|setDoc|updateDoc|deleteDoc/);
+ assert.doesNotMatch(html, /httpsCallable|getFunctions|runTransaction|onSnapshot|updateDoc|deleteDoc/);
+ // The one browser write (owner, 20 Dec 2026): the push-notification token, and nothing else.
+ const writes = [...html.matchAll(/setDoc\((doc\([^)]*\))/g)].map(m => m[1]);
+ assert.deepEqual(writes, ["doc(db,'users',u.uid,'pushTokens',id)"]);
 });
 
 test("the Board stays read-only and renders data as text, never HTML", () => {

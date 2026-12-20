@@ -28,6 +28,7 @@ import { firestore } from '../cloud/firestore-rest.mjs';
 import { copyHockeyOdds } from './odds-copy.mjs';
 import { loadDayFixtures, loadAllFixtures, matchFixtures, marginFree, closingOdds, loadClosing } from './prices.mjs';
 import { writeLateMoves, priceAt, CHECKPOINTS } from './late-moves.mjs';
+import { notifyOnce } from '../cloud/notify.mjs';
 import { settle } from './settle.mjs';
 import { gameLines, trackingOf, HL_RULE } from './lines.mjs';
 import { updateTasr, tasrGames, parseOfficial, checkOfficial, skGames, skLeagueGames, OFFICIAL_PAGES } from './sk-tasr.mjs';
@@ -270,6 +271,19 @@ export function trailOf(f, price, dataDir) {
   return Object.values(out).some((xs) => xs.filter((x) => x !== null).length >= 2) ? out : null;
 }
 
+/** Today's hockey notice, or null: highlights in today's priced games that have not started. */
+export function hockeyNotice(allForecasts, prices, now) {
+  const day = slateDay(now);
+  const games = allForecasts.filter((f) => f.slateDay === day && Date.parse(f.start) > now && prices[f.id]);
+  const hl = games.map((f) => ({ f, n: gameLines(f, prices[f.id], undefined).lines.filter((l) => l.hl).length })).filter((x) => x.n > 0);
+  const n = hl.reduce((t, x) => t + x.n, 0);
+  if (!n) return null;
+  const first = Math.min(...hl.map((x) => Date.parse(x.f.start)));
+  const hhmm = new Date(first).toLocaleTimeString('en-GB', { timeZone: 'Europe/Lisbon', hour: '2-digit', minute: '2-digit', hour12: false });
+  const leagues = [...new Set(hl.map((x) => x.f.league))].join(', ');
+  return { day, title: `🏒 ${n} hockey highlight${n === 1 ? '' : 's'} today`, body: `First at ${hhmm} Lisbon (${leagues}). Betano prices from 12:00. Research candidates, not proven bets.` };
+}
+
 export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices = {}, logos = {}, { dataDir = null } = {}) {
   const days = [...new Set(allForecasts.map((f) => f.slateDay))].sort().reverse().slice(0, keepDays);
   // Team logos for the cards: only the teams on the days shown ("League|Team": url).
@@ -401,6 +415,15 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
       await writeAppDocument(appDocument(all, gamesById, now, 14, prices, logos, { dataDir: data }), serviceAccount);
       log('App: hockey board written.');
     } catch (e) { log(`App: hockey board not written (${e.message}).`); }
+    // Push notification (owner, 20 Dec): once a day, when today's 12:00 prices give at least one
+    // highlight in a game that has not started yet.
+    try {
+      const msg = hockeyNotice(all, prices, now);
+      if (msg) {
+        const r = await notifyOnce({ serviceAccount, kind: 'hockey', day: msg.day, title: msg.title, body: msg.body, stateFile: join(trackDir, 'notify.json'), log });
+        log(`Notify: hockey ${r.reason}${r.sent ? ` (${r.sent})` : ''}.`);
+      }
+    } catch (e) { log(`Notify: hockey not sent (${e.message}).`); }
   }
   return { day, added: added.length, total: forecasts.length };
 }

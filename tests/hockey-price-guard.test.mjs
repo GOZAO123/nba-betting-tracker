@@ -37,3 +37,16 @@ test('prices: a game that already started gets its price for information only', 
   assert.equal(priceUsable(prices.early, '2026-12-20T14:30:00.000Z'), false, 'never used for highlights or tracking');
   assert.equal(priceUsable(prices.late, '2026-12-20T16:30:00.000Z'), true);
 });
+
+test('hockey notice: highlights in today\'s priced games that have not started', async () => {
+  const { hockeyNotice } = await import('../hockey/daily-run.mjs');
+  const fc = (id, start, home) => ({ id, slateDay: '2026-12-21', league: 'Liiga', start, home, away: 'B', model: 'test',
+    regulation: { home: 0.55, draw: 0.2, away: 0.25 }, expectedGoals: { home: 3, away: 2.5, total: 5.5 }, over: { 4.5: 0.6, 5.5: 0.45, 6.5: 0.3 },
+    baseline: { regulation: { home: 0.45, draw: 0.21, away: 0.34 } } });
+  const price = { takenAt: '2026-12-21T12:00:00Z', odds: { p1: 2.2, px: 4.2, p2: 3.3 } };
+  const all = [fc('a', '2026-12-21T17:00:00Z', 'A1'), fc('b', '2026-12-21T12:30:00Z', 'A2'), fc('c', '2026-12-21T18:30:00Z', 'A3')];
+  const m = hockeyNotice(all, { a: price, b: price }, Date.parse('2026-12-21T13:00:00Z'));
+  assert.equal(m.title, '🏒 1 hockey highlight today', 'started game and unpriced game left out');
+  assert.match(m.body, /First at 17:00 Lisbon \(Liiga\)/);
+  assert.equal(hockeyNotice(all, {}, Date.parse('2026-12-21T13:00:00Z')), null);
+});

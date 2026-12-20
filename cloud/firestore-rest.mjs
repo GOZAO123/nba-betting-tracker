@@ -66,6 +66,10 @@ export function firestore(token, { fetchImpl = fetch } = {}) {
       } while (pageToken);
       return docs;
     },
+    // Delete one document (used only for push tokens the browser no longer accepts).
+    async remove(path) {
+      return call(`${ROOT}/${path}`, { method: 'DELETE' });
+    },
     // Document IDs of a collection, including "missing" parents that only hold subcollections.
     async listIds(path) {
       const ids = [];
