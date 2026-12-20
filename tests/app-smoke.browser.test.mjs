@@ -37,6 +37,8 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
       { league: 'NHL', start: `${DAY}T23:30:00Z`, home: 'AAA', away: 'BBB', p1: 0.4, px: 0.23, p2: 0.37, xg: 6.1, o45: 0.7, o55: 0.55, o65: 0.38, state: 'pending',
         lines: [{ mk: '1X2', sel: '1', p: 0.4 }, { mk: '1X2', sel: 'X', p: 0.23 }, { mk: '1X2', sel: '2', p: 0.37 }] }] }],
     hlRule: { version: 'hk-hl-v1', minValue: 0.03 },
+    // Logos: one that loads, one broken link that must fall back to the initials.
+    logos: { 'Liiga|Team A': 'https://media.api-sports.io/hockey/teams/1.png', 'NHL|AAA': 'https://broken.test/aaa.svg' },
     history: [{ d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, res: 'win', pf: 1.1 },
       { d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, res: 'loss', pf: -1 }],
     calib: { all: Array.from({ length: 10 }, (_, i) => (i === 4 ? [3, 1.4, 2] : [0, 0, 0])), hl: Array.from({ length: 10 }, (_, i) => (i === 5 ? [2, 1.06, 1] : [0, 0, 0])) } },
@@ -83,7 +85,7 @@ async function openApp(browser, { viewport, signedIn = true }) {
           { homeAway: 'home', score: '99', team: { abbreviation: 'LOS', displayName: 'Losing Testers' } }] }] });
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ events }), headers: { 'access-control-allow-origin': '*' } });
     }
-    if (url.includes('a.espncdn.com')) return route.fulfill({ contentType: 'image/svg+xml', body: LOGO });
+    if (url.includes('a.espncdn.com') || url.includes('media.api-sports.io')) return route.fulfill({ contentType: 'image/svg+xml', body: LOGO });
     if (url.startsWith('http://app.test/')) {
       const path = url.slice('http://app.test/'.length).split('?')[0] || 'index.html';
       const file = join(root, path);
@@ -165,6 +167,13 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await hkFirst.locator('.hk2-box.miss').count(), 2, 'the other outcomes fade');
       assert.match(await hkFirst.innerText(), /6 goals in 60 min[\s\S]*Over 4\.5[\s\S]*60% ✓[\s\S]*Over 5\.5 ★ under[\s\S]*44% ✓/);
       assert.equal(await page.locator('.hk2-card.hl').count(), 1);
+      // Team logos: Team A has one; AAA's link is broken, so its badge falls back to the initials.
+      await page.waitForFunction(() => [...document.querySelectorAll('.hk2-crest img')].every(i => i.complete), null, { timeout: 5000 });
+      await page.waitForTimeout(200);
+      assert.equal(await hkFirst.locator('.hk2-crest.has-logo img').count(), 1, 'Team A shows its logo');
+      const nhlCard = page.locator('.hk2-card').nth(1);
+      assert.equal(await nhlCard.locator('.hk2-crest img').count(), 0, 'broken logo removed');
+      assert.match(await nhlCard.locator('.hk2-crest').first().innerText(), /^[A-Z]{1,3}$/, 'initials instead');
       assert.equal(await page.locator('.hk-under').count(), 0, 'no underdog badge when the model agrees with Betano');
       await page.click('#hkOnlyHl');
       assert.equal(await page.locator('.hk2-card').count(), 1, 'Highlights only');
