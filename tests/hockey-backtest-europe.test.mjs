@@ -84,3 +84,8 @@ test('European model: half team effect on totals leaves 1X2 unchanged and pulls 
   }
   assert.equal(EU_V1.totalsTeamEffect, 0.5);
 });
+
+test('European model v2: half-life 250 days, ridge 40, half team effect on totals', async () => {
+  const { EU_V1 } = await import('../hockey/poisson-model.mjs');
+  assert.deepEqual(EU_V1, { version: 'hockey-eu-v2', halfLifeDays: 250, ridge: 40, totalsTeamEffect: 0.5 });
+});

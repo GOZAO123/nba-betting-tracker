@@ -57,7 +57,7 @@ export function loadHistories(data, league) {
 const seasonOf = (ms) => { const d = new Date(ms); const y = d.getUTCFullYear(); return d.getUTCMonth() >= 6 ? `${y}-${String(y + 1).slice(2)}` : `${y - 1}-${String(y).slice(2)}`; };
 
 /** Walk forward through one history. Returns one record per forecast game. */
-export function walkForward(games, { settings = { version: EU_V1.version }, totalsTeamEffect = EU_V1.totalsTeamEffect, minTeamGames = MIN_TEAM_GAMES, line = 5.5 } = {}) {
+export function walkForward(games, { settings = EU_V1, totalsTeamEffect = EU_V1.totalsTeamEffect, minTeamGames = MIN_TEAM_GAMES, line = 5.5 } = {}) {
   const out = [];
   const days = [...new Set(games.map((g) => Math.floor(g.startMs / DAY)))].sort((a, b) => a - b);
   const count = new Map();
@@ -141,7 +141,7 @@ export function verdict(g) {
 export function report(results, { now = Date.now() } = {}) {
   const L = [];
   L.push('# European hockey backtest (NBA-61)', '');
-  L.push(`Generated ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC. Model ${EU_V1.version} (the live European model: hockey-poisson-v0 fit, team effect on total goals ×${EU_V1.totalsTeamEffect}). **Retrospective walk-forward:** every game is forecast only from games on earlier days. Markets: 60-minute 1X2 and total goals over 5.5.`, '');
+  L.push(`Generated ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC. Model ${EU_V1.version} (the live European model: hockey-poisson-v0 fit with half-life ${EU_V1.halfLifeDays} days and ridge ${EU_V1.ridge}, team effect on total goals ×${EU_V1.totalsTeamEffect}). **Retrospective walk-forward:** every game is forecast only from games on earlier days. Markets: 60-minute 1X2 and total goals over 5.5.`, '');
   L.push(`Baseline = league-average guess (shares of home wins, draws, away wins and overs over the previous 365 days). "Gain" = baseline log loss minus model log loss per game, with a 95% interval: above 0 means the model is better. A team's games count only after it has ${MIN_TEAM_GAMES} earlier games in that history, so each history's first weeks are skipped.`, '');
   L.push('## Summary', '');
   L.push('| League | Games | 1X2 log loss model / baseline | 1X2 gain (95% interval) | 1X2 verdict | Over 5.5 gain (95% interval) | Over 5.5 verdict |');
