@@ -27,6 +27,8 @@ test('fillLogos uses one team list per league and one search for a team missing 
   };
   const res = await fillLogos({ teamsByLeague: { CZ: ['Kometa', 'Litvínov', 'Sparta', 'Nowhere Town'] }, api });
   assert.deepEqual(calls, ['/teams?league=10&season=2024', '/teams?search=litvinov', '/teams?search=nowhere']);
+  assert.equal(matchTeam('Liiga', 'HIFK', [{ id: 7, name: 'IFK Helsinki', logo: 'https://e.test/7.png' }])?.id, 7, 'second alternative name');
+  assert.equal(matchTeam('ICEHL', 'HC Falkensteiner Pustertal', [{ id: 8, name: 'HC Val Pusteria', logo: 'https://e.test/8.png' }])?.id, 8);
   assert.equal(res.logos['CZ|Litvínov'].id, 150);
   assert.equal(res.logos['CZ|Kometa'].url, 'https://media.api-sports.io/hockey/teams/140.png');
   assert.deepEqual(res.missing, ['CZ|Nowhere Town']);
@@ -79,7 +81,7 @@ test('youth and women teams never match; an exact name wins a tie; a bad saved m
   assert.equal(res.file.logos['ICEHL|HC Falkensteiner Pustertal'], undefined);
   assert.equal(res.file.logos['CZ|Kometa'].id, 140);
   assert.deepEqual(res.file.tried, {});
-  assert.equal(res.file.matchVersion, 2);
+  assert.equal(res.file.matchVersion, 3);
   const again = await updateLogos({ saved: res.file, games: [], now: Date.parse('2026-12-20T11:00:00Z') });
   assert.equal(again.changed, false);
 });
