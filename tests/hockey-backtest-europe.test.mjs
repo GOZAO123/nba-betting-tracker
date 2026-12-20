@@ -67,3 +67,20 @@ test('walk-forward: teams need earlier games before they are forecast; the stron
   assert.equal(verdict({ n: 100, mean: 0.02, lo: 0.01, hi: 0.03 }), 'better than baseline');
   assert.equal(verdict({ n: 100, mean: 0, lo: -0.01, hi: 0.01 }), 'no clear difference');
 });
+
+test('European model: half team effect on totals leaves 1X2 unchanged and pulls totals towards the league', async () => {
+  const { fitModel, predictGame, EU_V1 } = await import('../hockey/poisson-model.mjs');
+  const games = league();
+  const asOf = games.at(-1).startMs + 86_400_000;
+  const full = fitModel(games, asOf);
+  const half = { ...full, totalsTeamEffect: EU_V1.totalsTeamEffect };
+  const avg = { ...full, att: { ...full.att, T0: 0, T1: 0 }, def: { ...full.def, T0: 0, T1: 0 } };
+  const a = predictGame(full, 'T0', 'T1'), b = predictGame(half, 'T0', 'T1'), c = predictGame(avg, 'T0', 'T1');
+  assert.deepEqual(b.regulation, a.regulation, '1X2 identical');
+  assert.deepEqual(b.expectedGoals, a.expectedGoals);
+  for (const line of [4.5, 5.5, 6.5]) {
+    const lo = Math.min(a.over[line], c.over[line]), hi = Math.max(a.over[line], c.over[line]);
+    assert.ok(b.over[line] > lo && b.over[line] < hi, `over ${line} between league average and full team effect`);
+  }
+  assert.equal(EU_V1.totalsTeamEffect, 0.5);
+});

@@ -38,6 +38,10 @@ export function regulationScore(game) {
  */
 /** NHL settings chosen by the backtest (NBA-53, tuning seasons 2023-24 + 2024-25). */
 export const NHL_V1 = { version: 'hockey-nhl-v1', halfLifeDays: 250, ridge: 15, xgWeight: 0.5, b2b: 0.1 };
+/** European leagues (NBA-64, owner 20 Dec): hockey-poisson-v0 fitted the same way, but team
+ *  ratings move total goals only half as much (the full effect was overconfident at the
+ *  extremes in the 2022-2026 backtest). The 1X2 probabilities are unchanged. */
+export const EU_V1 = { version: 'hockey-eu-v1', totalsTeamEffect: 0.5 };
 
 export function fitModel(games, asOf, { halfLifeDays = 90, ridge = 40, iterations = 300, xgWeight = 0, version = MODEL_VERSION } = {}) {
   const rows = [];
@@ -130,12 +134,16 @@ export function predictGame(model, homeTeam, awayTeam, totalLines = [4.5, 5.5, 6
   const la = Math.exp(model.mu + model.att[awayTeam] - model.def[homeTeam] + (adjust.away ?? 0));
   const N = 15;
   const ph = poissonPmf(lh, N), pa = poissonPmf(la, N);
+  // Total goals: optionally with a weaker team effect (model.totalsTeamEffect, 1 = full).
+  const ts = Number.isFinite(model.totalsTeamEffect) ? model.totalsTeamEffect : 1;
+  const tph = ts === 1 ? ph : poissonPmf(Math.exp(model.mu + model.home + ts * (model.att[homeTeam] - model.def[awayTeam]) + (adjust.home ?? 0)), N);
+  const tpa = ts === 1 ? pa : poissonPmf(Math.exp(model.mu + ts * (model.att[awayTeam] - model.def[homeTeam]) + (adjust.away ?? 0)), N);
   let home = 0, draw = 0, away = 0; // eslint-disable-line prefer-const
   const totals = new Array(2 * N + 1).fill(0);
   for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) {
     const p = ph[i] * pa[j];
     if (i > j) home += p; else if (i === j) draw += p; else away += p;
-    totals[i + j] += p;
+    totals[i + j] += ts === 1 ? p : tph[i] * tpa[j];
   }
   // Draw adjustment (see fitModel); home and away share the rest in proportion.
   const f = model.drawFactor ?? 1;

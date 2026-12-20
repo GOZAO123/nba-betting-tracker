@@ -21,7 +21,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { fetchNhlRange, fetchLiigaSeason, fetchDelSeason, fetchCzSeason, fetchEspSeason, fetchShlSeason } from './sources.mjs';
-import { fitModel, predictGame, regulationScore, MODEL_VERSION, NHL_V1 } from './poisson-model.mjs';
+import { fitModel, predictGame, regulationScore, MODEL_VERSION, NHL_V1, EU_V1 } from './poisson-model.mjs';
 import { parseCsv, moneypuckXg } from './backtest.mjs';
 import { accessToken } from '../cloud/google-auth.mjs';
 import { firestore } from '../cloud/firestore-rest.mjs';
@@ -199,8 +199,8 @@ const fair = (p) => (p > 0 ? (1 / p).toFixed(2) : '–');
 
 export function todayMarkdown(day, forecasts, gamesById) {
   const lines = [`# Hockey forecasts, slate ${day}`, '',
-    `Models: NHL ${NHL_V1.version} (backtested), Liiga, DEL and Czech Extraliga ${MODEL_VERSION}. Regulation time (60 min), the way Betano and bwin.pt settle 1X2 and total goals.`,
-    '**Untested model, tracking only, never picks.** Fair odds = 1 / model probability, with no bookmaker margin.', ''];
+    `Models: NHL ${NHL_V1.version} (backtested), European leagues ${EU_V1.version} (backtested). Regulation time (60 min), the way Betano and bwin.pt settle 1X2 and total goals.`,
+    '**Edge unproven: tracking only, never picks.** Fair odds = 1 / model probability, with no bookmaker margin.', ''];
   const leagues = [...new Set(forecasts.map((f) => f.league))];
   if (!forecasts.length) lines.push('No games frozen for this slate yet.');
   for (const lg of leagues) {
@@ -220,7 +220,7 @@ export function resultsMarkdown(allForecasts, gamesById) {
   const rows = allForecasts.map((f) => ({ f, s: settle(f, gamesById.get(f.id)) }));
   const settled = rows.filter((r) => r.s.state === 'settled');
   const lines = ['# Hockey tracking results', '',
-    `Prospective: forecasts frozen before puck drop, never changed. Model ${MODEL_VERSION} vs a league-average baseline (same goals rate and home ice, no team ratings). Lower log loss / Brier is better. Small samples prove nothing.`, '',
+    `Prospective: forecasts frozen before puck drop, never changed. Models ${NHL_V1.version} (NHL) and ${EU_V1.version} (Europe; earlier forecasts ${MODEL_VERSION}) vs a league-average baseline (same goals rate and home ice, no team ratings). Lower log loss / Brier is better. Small samples prove nothing.`, '',
     `Frozen: ${rows.length}. Settled: ${settled.length}. Pending: ${rows.filter((r) => r.s.state === 'pending').length}. Void: ${rows.filter((r) => r.s.state === 'void').length}.`, ''];
   const groups = [['All', settled], ...[...new Set(settled.map((r) => r.f.league))].map((lg) => [lg, settled.filter((r) => r.f.league === lg)])];
   lines.push('| Group | Games | Log loss model | Log loss baseline | Brier model | Brier baseline | Draws (60 min) | Over 5.5 hit rate vs avg forecast |', '|---|---|---|---|---|---|---|---|');
@@ -263,7 +263,7 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices 
   return {
     schemaVersion: 1,
     updatedAt: new Date(now).toISOString(),
-    model: `${NHL_V1.version} (NHL), ${MODEL_VERSION} (Liiga, DEL, CZ, SHL, ICEHL, DK, SK)`,
+    model: `${NHL_V1.version} (NHL), ${EU_V1.version} (Liiga, DEL, CZ, SHL, ICEHL, DK, SK)`,
     leagues: LEAGUES,
     bookmaker: 'Betano (OddsPapi, 12:00 Lisbon)',
     hlRule: { ...HL_RULE, text: 'Value of at least +3% at Betano (model chance × price − 1); at most one 1X2 and one total-goals highlight per game.' },
@@ -314,7 +314,7 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
     try {
       const games = await loadLeague(lg, rawDir, now, log);
       allGames.push(...games);
-      models[lg] = lg === 'NHL' ? { ...fitModel(games, now, NHL_V1), b2b: NHL_V1.b2b } : fitModel(games, now);
+      models[lg] = lg === 'NHL' ? { ...fitModel(games, now, NHL_V1), b2b: NHL_V1.b2b } : { ...fitModel(games, now, { version: EU_V1.version }), totalsTeamEffect: EU_V1.totalsTeamEffect };
       log(`${lg}: model ${models[lg].ok ? `fitted on ${models[lg].games} games, home ice ${models[lg].home.toFixed(3)}` : `not fitted (${models[lg].reason})`}`);
     } catch (e) {
       log(`${lg}: skipped this run (${e.message})`);
