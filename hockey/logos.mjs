@@ -14,12 +14,20 @@ export const ALIASES = Object.freeze({
   CZ: { 'Hr. Králové': 'Hradec Kralove', 'Ml. Boleslav': 'Mlada Boleslav', 'Č. Budějovice': 'Ceske Budejovice', 'Kometa': 'Brno', 'Sparta': 'Sparta Prague' },
   SK: { 'Slovan Bratislava': 'Slovan Bratislava', 'Banská Bystrica': 'Banska Bystrica' },
   DEL: { 'Löwen Frankfurt': 'Frankfurt', 'EHC Red Bull München': 'Munchen', 'Kölner Haie': 'Koln', 'Nürnberg Ice Tigers': 'Nurnberg' },
-  ICEHL: { 'EC-KAC': 'Klagenfurt', 'EC iDM Wärmepumpen VSV': 'Villacher', 'FTC-Telekom': 'Ferencvaros', 'Hydro Fehervar AV 19': 'Fehervar', 'HCB Südtirol Alperia': 'Bolzano',
+  ICEHL: { 'EC-KAC': 'Klagenfurt', 'EC iDM Wärmepumpen VSV': 'Villacher', 'FTC-Telekom': 'Ferencvarosi', 'Hydro Fehervar AV 19': 'Fehervar', 'HCB Südtirol Alperia': 'Bolzano',
     'HC Falkensteiner Pustertal': 'Pustertal', 'HC TIWAG Innsbruck - Die Haie': 'Innsbruck', 'Moser Medical Graz99ers': 'Graz', 'Steinbach Black Wings Linz': 'Linz',
     'Pioneers Vorarlberg': 'Vorarlberg', 'Olimpija Ljubljana': 'Ljubljana', 'Milano HC': 'Milano' },
   DK: { 'Sønderjyske Ishockey': 'Sonderjyske', 'Rungsted Seier Capital': 'Rungsted', 'Rødovre Mighty Bulls': 'Rodovre' },
   Liiga: { 'Sport': 'Vaasan Sport', 'K-Espoo': 'Espoo' }
 });
+
+// Bump when the matching changes: saved api-sports matches are checked again and unmatched
+// teams are retried at once instead of after a week.
+export const MATCH_VERSION = 2;
+
+// Youth, women's and reserve sides share the club's name but not its logo: never match them.
+export const NOT_FIRST_TEAM = /\b(u ?\d{2}|junior|juniors|jr|women|woman|damen|naiset|dam|ii|b|academy|akademie)\b/i;
+export const firstTeam = name => !NOT_FIRST_TEAM.test(norm(name).replace(/\./g, ' '));
 
 // Words that say nothing about which club it is.
 const FILLER = new Set(['hc', 'ec', 'hk', 'ehc', 'erc', 'ik', 'if', 'sk', 'bk', 'ehf', 'ice', 'hockey', 'ishockey', 'club', 'the', 'die', 'de']);
@@ -45,9 +53,12 @@ export function fit(ours, candidate) {
 /** Best api-sports team for one of our names, or null when it is unclear (two equally good). */
 export function matchTeam(league, ours, candidates) {
   const target = ALIASES[league]?.[ours] ?? ours;
-  const scored = candidates.map(c => ({ c, s: Math.max(fit(target, c.name), fit(c.name, target) * 0.9) })).filter(x => x.s >= 0.5).sort((a, b) => b.s - a.s);
+  const scored = candidates.filter(c => firstTeam(c.name))
+    .map(c => ({ c, s: Math.max(fit(target, c.name), fit(c.name, target) * 0.9) + (norm(c.name) === norm(target) ? 0.5 : 0) }))
+    .filter(x => x.s >= 0.5).sort((a, b) => b.s - a.s || a.c.name.length - b.c.name.length);
   if (!scored.length) return null;
-  if (scored.length > 1 && scored[1].s === scored[0].s) return null;
+  // Two equally good names that are not the same club: no guess.
+  if (scored.length > 1 && scored[1].s === scored[0].s && norm(scored[1].c.name) !== norm(scored[0].c.name) && scored[1].c.name.length === scored[0].c.name.length) return null;
   return scored[0].c;
 }
 
@@ -91,6 +102,7 @@ export async function fillLogos({ existing = {}, teamsByLeague, api, maxRequests
           const res = await api(`/teams?search=${encodeURIComponent(term)}`); requests++;
           const found = (res?.response ?? []).map(t => ({ id: t.id, name: t.name, logo: logoUrl(t.logo), national: t.national })).filter(t => t.logo && !t.national);
           hit = matchTeam(league, team, found);
+          if (!hit) log(`${league}|${team}: api-sports offered ${found.slice(0, 6).map(t => `"${t.name}"`).join(', ') || 'nothing'} for "${term}".`);
         }
       }
       if (hit) logos[`${league}|${team}`] = { url: hit.logo, id: hit.id, name: hit.name };
@@ -111,6 +123,15 @@ const SEARCH_AGAIN_DAYS = 7;   // a team api-sports could not match is retried o
 export async function updateLogos({ saved, games, now, apiKey = '', fetchImpl = fetch, wait = ms => new Promise(r => setTimeout(r, ms)), log = () => {} }) {
   const file = { schemaVersion: 1, logos: {}, tried: {}, ...(saved ?? {}) };
   let changed = false;
+  if (file.matchVersion !== MATCH_VERSION) {
+    // New matching rules: drop api-sports matches they would now reject and retry unmatched teams.
+    for (const [key, v] of Object.entries(file.logos)) {
+      if (v.from === 'api-sports' && !firstTeam(v.name)) { log(`Logos: ${key} dropped ("${v.name}" is not the first team).`); delete file.logos[key]; }
+    }
+    file.tried = {};
+    file.matchVersion = MATCH_VERSION;
+    changed = true;
+  }
   for (const [key, url] of Object.entries(sourceLogos(games))) {
     if (file.logos[key]?.url !== url) { file.logos[key] = { url, from: 'schedule' }; changed = true; }
   }
