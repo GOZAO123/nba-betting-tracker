@@ -68,9 +68,18 @@ export const profitOf = (l) => (l.res === 'win' ? l.o - 1 : l.res === 'loss' ? -
  */
 export function trackingOf(forecasts, gamesById, prices) {
   const history = [];
+  // Benchmarks (owner, 20 Dec): in every settled game with all three 1X2 prices, a 1u bet on
+  // Betano's favourite (lowest price) and on the model's favourite (highest chance), at the same
+  // 12:00 prices. Compact rows: [day, league, Betano pick 0/1/2, its price, won 1/0, model pick, price, won].
+  const bench = [];
   const calAll = Array.from({ length: 10 }, () => [0, 0, 0]), calHl = Array.from({ length: 10 }, () => [0, 0, 0]);
   for (const f of forecasts) {
     const { lines } = gameLines(f, prices[f.id], gamesById.get(f.id));
+    const x = ['1', 'X', '2'].map((sel) => lines.find((l) => l.mk === '1X2' && l.sel === sel));
+    if (x.every((l) => l && Number.isFinite(l.o) && (l.res === 'win' || l.res === 'loss'))) {
+      const bi = x.reduce((b, l, i) => (l.o < x[b].o ? i : b), 0), mi = x.reduce((b, l, i) => (l.p > x[b].p ? i : b), 0);
+      bench.push([f.slateDay, f.league, bi, x[bi].o, x[bi].res === 'win' ? 1 : 0, mi, x[mi].o, x[mi].res === 'win' ? 1 : 0]);
+    }
     for (const l of lines) {
       if (l.res === 'win' || l.res === 'loss') {
         if (Number.isFinite(l.o)) {
@@ -85,5 +94,5 @@ export function trackingOf(forecasts, gamesById, prices) {
     }
   }
   const round = (bins) => bins.map(([n, sp, w]) => [n, r3(sp), w]);
-  return { history, calib: { all: round(calAll), hl: round(calHl) } };
+  return { history, bench, calib: { all: round(calAll), hl: round(calHl) } };
 }
