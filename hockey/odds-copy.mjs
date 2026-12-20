@@ -5,6 +5,7 @@
 //   markets.json          OddsPapi ice-hockey market catalogue (compact)
 //   participants.json     OddsPapi team names by participant ID
 //   snapshot-<day>.json.gz  the day's raw Betano reply (one per slate day, never rewritten)
+//   closing/<fixtureId>.json.gz  Betano's price history for one finished game (NBA-65)
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -37,6 +38,22 @@ export async function copyHockeyOdds(store, dataDir, days, log = console.log) {
     writeFileSync(join(dir, `snapshot-${day}.meta.json`), JSON.stringify({ takenAt: s.takenAt, bookmaker: s.bookmaker, tournaments: s.tournaments, fixtures: s.fixtures }, null, 1) + '\n');
     copied++;
   }
+  // Closing prices (NBA-65): Betano's price history per game, stored by the function the
+  // morning after (free /v4/historical-odds). Each finished document is copied once.
+  let closing = 0, closingFailed = 0;
+  if (typeof store.listIds === 'function') {
+    const cdir = join(dir, 'closing');
+    mkdirSync(cdir, { recursive: true });
+    try {
+      for (const id of await store.listIds('hockeyClosing')) {
+        if (!/^[\w-]+$/.test(id) || existsSync(join(cdir, `${id}.json.gz`)) || existsSync(join(cdir, `${id}.failed.json`))) continue;
+        const c = await db.get(`hockeyClosing/${id}`);
+        if (c?.stored && c.gzip) { writeFileSync(join(cdir, `${id}.json.gz`), Buffer.from(c.gzip, 'base64')); closing++; }
+        else if (c && (c.attempts ?? 0) >= 2) { writeFileSync(join(cdir, `${id}.failed.json`), JSON.stringify({ slateDay: c.slateDay ?? null, error: c.error ?? null, attempts: c.attempts }) + '\n'); closingFailed++; }
+      }
+    } catch (e) { log(`Odds: closing prices not copied (${e.message}).`); }
+  }
+  log(`Odds: closing price histories copied ${closing}, failed for good ${closingFailed}.`);
   log(`Odds: setup ${setup.tournaments ? JSON.stringify(setup.tournaments) : 'pending'}, markets ${setup.marketsAt ? 'yes' : 'no'}, participants ${setup.participantsAt ? 'yes' : 'no'}, ${copied} new snapshot(s).`);
-  return { setup: true, copied };
+  return { setup: true, copied, closing, closingFailed };
 }
