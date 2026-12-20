@@ -36,3 +36,16 @@ test('lines: closing price and margin-free closing chance carried to the highlig
   const none = gameLines(f, { ...price, close: undefined }, game).lines.find((l) => l.sel === '1');
   assert.equal(none.c, undefined);
 });
+
+test('benchmarks: Betano favourite = lowest 1X2 price, model favourite = highest chance; settled games only', () => {
+  const f = { id: 'g1', slateDay: '2026-12-19', league: 'Liiga', start: '2026-12-19T18:00:00.000Z', home: 'A', away: 'B',
+    regulation: { home: 0.3, draw: 0.22, away: 0.48 }, over: { 4.5: 0.6, 5.5: 0.45, 6.5: 0.3 }, baseline: { regulation: { home: 0.45, draw: 0.21, away: 0.34 } } };
+  const price = { takenAt: '2026-12-19T12:00:00Z', odds: { p1: 2.0, px: 4.0, p2: 3.1 } };
+  const draw = { id: 'g1', status: 'final', homeGoals: 3, awayGoals: 2, decidedIn: 'OT' };
+  const { bench } = trackingOf([f], new Map([['g1', draw]]), { g1: price });
+  assert.deepEqual(bench, [['2026-12-19', 'Liiga', 0, 2.0, 0, 2, 3.1, 0]], 'draw after 60 minutes: both lose');
+  const away = { id: 'g1', status: 'final', homeGoals: 1, awayGoals: 4, decidedIn: 'REG' };
+  assert.deepEqual(trackingOf([f], new Map([['g1', away]]), { g1: price }).bench[0].slice(4), [0, 2, 3.1, 1]);
+  assert.deepEqual(trackingOf([f], new Map(), { g1: price }).bench, [], 'not settled: left out');
+  assert.deepEqual(trackingOf([f], new Map([['g1', away]]), { g1: { ...price, odds: { p1: 2.0, px: 4.0 } } }).bench, [], 'missing price: left out');
+});

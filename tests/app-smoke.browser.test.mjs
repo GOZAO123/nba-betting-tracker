@@ -42,6 +42,7 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
     history: [{ d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, res: 'win', pf: 1.1, c: 2.0, cq: 0.48 },
       { d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, res: 'loss', pf: -1 },
       { d: '2026-12-01', lg: 'NHL', t: '2026-12-01T00:30:00Z', h: 'AAA', a: 'BBB', mk: '1X2', sel: '2', p: 0.4, o: 2.8, v: 0.12, res: 'loss', pf: -1 }],
+    bench: [[DAY, 'Liiga', 0, 2.1, 1, 0, 2.1, 1], [DAY, 'NHL', 2, 1.8, 0, 0, 2.3, 1], ['2026-12-01', 'NHL', 0, 1.9, 1, 2, 2.0, 0]],
     calib: { all: Array.from({ length: 10 }, (_, i) => (i === 4 ? [3, 1.4, 2] : [0, 0, 0])), hl: Array.from({ length: 10 }, (_, i) => (i === 5 ? [2, 1.06, 1] : [0, 0, 0])) } },
   [`users/U1/researchBoards/results`]: { schemaVersion: 1, updatedAt: '2026-12-10T08:00:00Z', months: ['2026-12'],
     days: ['2026-12-07', '2026-12-08', '2026-12-09'].map(d => ({ d, calib: Array.from({ length: 10 }, (_, i) => (i >= 4 && i <= 6 ? [20, 20 * (i / 10 + 0.05), 10 + i] : [0, 0, 0])) })) },
@@ -208,8 +209,13 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(hkDays[0], 'All time');
       assert.match(hkDays[1], /1✅ 1❌/);
       assert.match(hkDays[2], /Tue 01 Dec · 0✅ 1❌/);
+      // Benchmarks (owner, 20 Dec): always Betano's / the model's favourite, all time: +1.10 −1 +0.90 / +1.10 +1.30 −1.
+      assert.match(await page.innerText('#hkrCompare'), /Always Betano's favourite\s+3\s+2 \(67%\)\s+\+1\.00u[\s\S]*Always the model's favourite\s+3\s+2 \(67%\)\s+\+1\.40u/);
+      assert.equal(await page.locator('#hkrProfit svg .line-bf').count(), 1);
+      assert.equal(await page.locator('#hkrProfit svg .line-mf').count(), 1);
       await page.selectOption('#hkrPeriod', DAY);
       assert.match(await page.innerText('#hkrStatus'), /only · 2 finished highlight/);
+      assert.match(await page.innerText('#hkrCompare'), /Always Betano's favourite\s+2\s+1 \(50%\)\s+\+0\.10u/, 'one day only');
       assert.match(await page.innerText('#resHockey'), /Calibration: did the chances come true\? · all days/);
       assert.match(await page.innerText('#hkrTiles'), /2\s+finished highlights[\s\S]*1 \/ 1\s+won \/ lost[\s\S]*\+0\.10u/);
       assert.equal(await page.locator('#hkrProfit svg .line-c').count(), 1, 'profit line');
