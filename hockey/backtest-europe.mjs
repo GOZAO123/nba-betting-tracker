@@ -57,7 +57,7 @@ export function loadHistories(data, league) {
 const seasonOf = (ms) => { const d = new Date(ms); const y = d.getUTCFullYear(); return d.getUTCMonth() >= 6 ? `${y}-${String(y + 1).slice(2)}` : `${y - 1}-${String(y).slice(2)}`; };
 
 /** Walk forward through one history. Returns one record per forecast game. */
-export function walkForward(games, { settings = EU_V1, totalsTeamEffect = EU_V1.totalsTeamEffect, minTeamGames = MIN_TEAM_GAMES, line = 5.5 } = {}) {
+export function walkForward(games, { settings = EU_V1, totalsTeamEffect = EU_V1.totalsTeamEffect, drawRecal = EU_V1.drawRecal, minTeamGames = MIN_TEAM_GAMES, line = 5.5 } = {}) {
   const out = [];
   const days = [...new Set(games.map((g) => Math.floor(g.startMs / DAY)))].sort((a, b) => a - b);
   const count = new Map();
@@ -69,7 +69,7 @@ export function walkForward(games, { settings = EU_V1, totalsTeamEffect = EU_V1.
     const past = games.filter((g) => g.startMs < asOf);
     const ready = today.filter((g) => (count.get(g.home) ?? 0) >= minTeamGames && (count.get(g.away) ?? 0) >= minTeamGames);
     if (ready.length) {
-      const model = { ...fitModel(past, asOf, settings), totalsTeamEffect };
+      const model = { ...fitModel(past, asOf, settings), totalsTeamEffect, drawRecal };
       // Baseline: the league's own shares over the previous 365 days (+1 smoothing).
       const recent = past.filter((g) => g.startMs >= asOf - 365 * DAY).map(regulationScore);
       const n = recent.length;
@@ -141,7 +141,7 @@ export function verdict(g) {
 export function report(results, { now = Date.now() } = {}) {
   const L = [];
   L.push('# European hockey backtest (NBA-61)', '');
-  L.push(`Generated ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC. Model ${EU_V1.version} (the live European model: hockey-poisson-v0 fit with half-life ${EU_V1.halfLifeDays} days and ridge ${EU_V1.ridge}, team effect on total goals ×${EU_V1.totalsTeamEffect}). **Retrospective walk-forward:** every game is forecast only from games on earlier days. Markets: 60-minute 1X2 and total goals over 5.5.`, '');
+  L.push(`Generated ${new Date(now).toISOString().slice(0, 16).replace('T', ' ')} UTC. Model ${EU_V1.version} (the live European model: hockey-poisson-v0 fit with half-life ${EU_V1.halfLifeDays} days and ridge ${EU_V1.ridge}, team effect on total goals ×${EU_V1.totalsTeamEffect}, draws pulled together a=${EU_V1.drawRecal.a}, b=${EU_V1.drawRecal.b}). **Retrospective walk-forward:** every game is forecast only from games on earlier days. Markets: 60-minute 1X2 and total goals over 5.5.`, '');
   L.push(`Baseline = league-average guess (shares of home wins, draws, away wins and overs over the previous 365 days). "Gain" = baseline log loss minus model log loss per game, with a 95% interval: above 0 means the model is better. A team's games count only after it has ${MIN_TEAM_GAMES} earlier games in that history, so each history's first weeks are skipped.`, '');
   L.push('## Summary', '');
   L.push('| League | Games | 1X2 log loss model / baseline | 1X2 gain (95% interval) | 1X2 verdict | Over 5.5 gain (95% interval) | Over 5.5 verdict |');
