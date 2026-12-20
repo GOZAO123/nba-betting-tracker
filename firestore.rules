@@ -15,6 +15,20 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    // Push notifications (owner, 20 Dec 2026): the app saves its own Firebase Cloud Messaging
+    // token here so the daily runs can tell the owner's phone that highlights are ready. Only
+    // the owner, only these three fields, nothing else under the user.
+    match /users/{userId}/pushTokens/{tokenId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && tokenId.matches('^[a-f0-9]{40}$')
+        && request.resource.data.keys().hasOnly(['token', 'createdAt', 'ua'])
+        && request.resource.data.token is string
+        && request.resource.data.token.size() > 20 && request.resource.data.token.size() < 4096
+        && request.resource.data.createdAt is string && request.resource.data.createdAt.size() < 40
+        && (!('ua' in request.resource.data) || (request.resource.data.ua is string && request.resource.data.ua.size() < 300));
+    }
+
     // Everything else is denied by default. The old checklist and research-ledger
     // rules were removed with those features (NBA-33, Dec 2026); their data stays
     // in Firestore but is no longer readable from a browser.
