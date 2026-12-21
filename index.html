@@ -1361,7 +1361,7 @@ $('updateAppButton').addEventListener('click',async()=>{
  const time=iso=>new Date(iso).toLocaleTimeString('en-GB',{timeZone:'Europe/Lisbon',hour:'2-digit',minute:'2-digit',hour12:false});
  const dayLabel=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',timeZone:'UTC'});
  const slateDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()-6*3600000));
- const FLAG={NHL:'🇺🇸 NHL',Liiga:'🇫🇮 Liiga',DEL:'🇩🇪 DEL',CZ:'🇨🇿 Extraliga',SHL:'🇸🇪 SHL',ICEHL:'🇦🇹 ICE Hockey League',DK:'🇩🇰 Metal Ligaen',SK:'🇸🇰 Extraliga'};
+ const FLAG={NHL:'🇺🇸 NHL',Liiga:'🇫🇮 Liiga',DEL:'🇩🇪 DEL',CZ:'🇨🇿 Extraliga',SHL:'🇸🇪 SHL',ICEHL:'🇦🇹 ICE Hockey League',DK:'🇩🇰 Metal Ligaen',SK:'🇸🇰 Extraliga',NLA:'🇨🇭 National League'};
  let data=null,loaded=false,loading=null,updatedText='';
  // Board look (19 Dec redesign, like the NBA board): a summary panel, highlighted lines grouped by
  // game, then every line in a table. Highlights come from the hockey run (rule hk-hl-v1).
@@ -1369,7 +1369,7 @@ $('updateAppButton').addEventListener('click',async()=>{
  const sv=(tag,attrs={},text)=>{const e=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));if(text!==undefined)e.textContent=String(text);return e};
  const pv=v=>Number.isFinite(v)?(v>=0?'+':'−')+Math.abs(Math.round(100*v))+'%':'–';
  const units=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+'u';
- const SHORT={NHL:'NHL',Liiga:'Liiga',DEL:'DEL',CZ:'CZ',SHL:'SHL',ICEHL:'ICEHL',DK:'DK',SK:'SK'};
+ const SHORT={NHL:'NHL',Liiga:'Liiga',DEL:'DEL',CZ:'CZ',SHL:'SHL',ICEHL:'ICEHL',DK:'DK',SK:'SK',NLA:'NLA'};
  const view={onlyHl:false,open:new Set((()=>{try{return JSON.parse(localStorage.getItem('hkOpenLeagues')||'[]')}catch{return[]}})())};
  function chip(text,cls,title){const c=el('span',text,'chip '+(cls||''));if(title)c.title=title;return c}
  function betText(l,g){

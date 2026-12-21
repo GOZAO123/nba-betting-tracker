@@ -1,5 +1,5 @@
 // Team logos for the Hockey tab (owner, 20 Dec 2026).
-// NHL and SHL: taken from the schedules the hockey run already downloads (no extra requests).
+// NHL, SHL and NLA: taken from the schedules the hockey run already downloads (no extra requests).
 // The other leagues: api-sports team lists (free plan: seasons 2022-2024 only), matched by name to
 // the names our league sources use; teams that were not in the league in 2024 get one name search.
 // Only links are stored (tracking/hockey/team-logos.json); the images stay on their own servers.
@@ -7,7 +7,7 @@ import { logoUrl } from './sources.mjs';
 
 export const APISPORTS_LEAGUES = Object.freeze({ CZ: 10, SK: 91, DEL: 19, Liiga: 16, ICEHL: 70, DK: 12 });
 export const APISPORTS_SEASON = 2024;            // the newest season the free plan allows
-export const SOURCE_LEAGUES = Object.freeze(['NHL', 'SHL']);   // logos come with the schedule
+export const SOURCE_LEAGUES = Object.freeze(['NHL', 'SHL', 'NLA']);   // logos come with the schedule
 
 // Our name -> api-sports name, where the two spell a team too differently to match automatically.
 export const ALIASES = Object.freeze({
