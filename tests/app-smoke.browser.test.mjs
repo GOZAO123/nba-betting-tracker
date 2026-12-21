@@ -106,15 +106,18 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
   try {
     for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
       const { page, errors } = await openApp(browser, { viewport });
-      await page.waitForSelector('.game-head', { timeout: 10000 });
+      await page.waitForSelector('.game-head', { timeout: 10000, state: 'attached' });
       assert.equal(await page.isVisible('#login'), false, 'login hidden when signed in');
-      assert.deepEqual(await page.locator('.tabs [role=tab]').allInnerTexts(), ['🎯 Board', '📈 Results', '🏒 Hockey', '🏀 NBA Games']);
+      assert.deepEqual(await page.locator('.tabs [role=tab]').allInnerTexts(), ['🏠 Today', '🏀 NBA', '🏒 Hockey']);
+      // By sport (owner, 21 Dec): the app opens on Today; NBA and Hockey have their own pages.
+      assert.equal(await page.isVisible('#todayTab'), true);
+      assert.equal(await page.isVisible('#boardTab'), false);
       assert.match(await page.innerText('#boardStatus'), /Betano prices from/);
       // Today overview (owner, 20 Dec): NBA and hockey blocks on the first screen. The fixture day
       // is in the past, so both say nothing for today yet.
       await page.waitForSelector('#todayOverview:not([hidden]) .today-ov-b', { timeout: 10000 });
       const ov = await page.innerText('#todayOverview');
-      assert.match(ov, /TODAY[\s\S]*🏀 NBA[\s\S]*no board yet[\s\S]*🏒 Hockey[\s\S]*no games frozen yet/);
+      assert.match(ov, /🏀 NBA[\s\S]*no board yet[\s\S]*🏒 Hockey[\s\S]*no games frozen yet/);
       // Notifications button: it always explains what happened (the test browser has no push service).
       const bellBtn = page.locator('#todayOverview .today-ov-bell');
       if (await bellBtn.count()) {
@@ -123,6 +126,8 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
         assert.match(await page.innerText('#todayOverview .today-ov-msg'), /Could not turn on notifications|Notifications are/, 'the button always explains what happened');
       }
       if (viewport.width < 600) await page.locator('#todayOverview').screenshot({ path: '/tmp/today.png' });
+      await page.click('#tab-nba');
+      assert.equal(await page.isVisible('#boardTab'), true, 'NBA opens on its Board');
       // Phones open in Mobile view by default; wider screens keep the 800 px Wide view.
       assert.match(await page.getAttribute('meta[name=viewport]', 'content'), viewport.width < 600 ? /width=device-width/ : /width=800/);
 
@@ -158,9 +163,20 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
 
       // No horizontal scrolling of the page itself.
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'page fits the screen width');
+      // Tapping the NBA block on Today opens NBA → Board; long notes are folded behind "ⓘ".
+      await page.click('#tab-today');
+      await page.click('#todayOverview .today-ov-b >> nth=0');
+      assert.equal(await page.isVisible('#boardTab'), true);
+      assert.deepEqual(await page.locator('#subNba .seg-b').allInnerTexts(), ['🎯 Board', '🏀 Games', '📈 Results']);
+      assert.ok(await page.locator('#boardTab details.info').count() >= 2, 'explanations folded');
+      assert.equal(await page.isVisible('#boardTab .hl-legend'), false, 'legend closed until tapped');
+      await page.click('#boardTab .board-head details.info summary');
+      assert.equal(await page.isVisible('#boardIntro'), true, 'opens on tap');
+      if (viewport.width < 600) await page.screenshot({ path: '/tmp/nav-nba.png' });
 
       // Results tab: tiles, the three charts, breakdowns and the paged list.
-      await page.click('#tab-results');
+      await page.click('#subNba .seg-b[data-sub="results"]');
+      assert.equal(await page.evaluate(() => location.hash), '#nba/results');
       await page.waitForFunction(() => /finished highlights across 3 slate day/.test(document.getElementById('resStatus')?.innerText || ''), null, { timeout: 10000 });
       assert.match(await page.innerText('#resTiles'), /18\s+finished highlights/);
       assert.equal(await page.locator('#resProfit svg path.line-c').count(), 1);
@@ -221,10 +237,8 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('.hk2-card').count(), 1, 'closing a league hides its games');
       assert.equal(await page.locator('.hk-lg-btn[data-league="NHL"]').getAttribute('aria-expanded'), 'false');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey tab fits the screen width');
-      // Results tab: NBA props by default; the Hockey sub-tab shows the hockey record.
-      await page.click('#tab-results');
-      assert.equal(await page.isVisible('#resNba'), true);
-      await page.click('.res-sport .seg-b[data-sport="hockey"]');
+      // Hockey → Results shows only the hockey record.
+      await page.click('#subHockey .seg-b[data-sub="results"]');
       assert.equal(await page.isVisible('#resHockey'), true);
       assert.equal(await page.isVisible('#resNba'), false);
       assert.match(await page.innerText('#hkTracking'), /1\.050 \/ 1\.040 \(1\)/);
@@ -255,8 +269,10 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(await page.innerText('#hkrList'), /1 · Team A win @ 2\.10[\s\S]*\+1\.10u/);
       assert.match(await page.locator('#hkrGames').innerHTML(), /Team A – Team B[\s\S]*4–2/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey results fit the screen width');
-      await page.click('.res-sport .seg-b[data-sport="nba"]');
-      assert.equal(await page.isVisible('#resNba'), true);
+      if (viewport.width < 600) await page.screenshot({ path: '/tmp/nav-hockey-results.png' });
+      await page.click('#tab-nba');
+      assert.equal(await page.isVisible('#resNba'), true, 'NBA remembers its last page (Results)');
+      assert.equal(await page.isVisible('#resHockey'), false);
       assert.ok(await page.locator('#resBreak .rb-row.small').count() >= 1, 'small samples are faded');
       assert.match(await page.innerText('#resStack'), /All highlights[\s\S]*Max 2 per player[\s\S]*Max 1 per player[\s\S]*Players with 2 or more/);
       assert.match(await page.innerText('#resStack'), /3 stacks of 2\+ settled highlights: 0 all won, 0 all lost, 3 split/);
@@ -292,7 +308,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.isVisible('#resDay'), true);
 
       // NBA Games tab.
-      await page.click('#tab-games');
+      await page.click('#subNba .seg-b[data-sub="games"]');
       await page.waitForFunction(() => /Games Tab Testers/.test(document.getElementById('gamesList')?.innerText || ''), null, { timeout: 10000 });
       assert.equal(await page.isVisible('#boardTab'), false);
       assert.match(await page.innerText('#gamesList'), /TST[\s\S]*Games Tab Testers/, 'abbreviation and full name');
