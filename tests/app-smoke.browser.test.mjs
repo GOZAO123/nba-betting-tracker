@@ -223,6 +223,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.ok(await page.locator('#resClv svg circle').count() >= 3);
       assert.ok(await page.locator('#resCalib svg circle').count() >= 3);
       assert.match(await page.innerText('#resBreak'), /MARKET[\s\S]*SIDE[\s\S]*VALUE/);
+      assert.match(await page.innerText('#resBreak'), /MARKET\s+ROI/, 'breakdown says its numbers are ROI');
       assert.ok(await page.locator('#resBreak .rb-row .rb-mid').count() >= 3, 'breakdown bars grow from a centre line');
 
       // Hockey tab (design 19 Dec): one list of game cards, highlights marked in place.
