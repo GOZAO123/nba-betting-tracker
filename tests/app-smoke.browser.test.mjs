@@ -137,6 +137,8 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       // Live now (owner, 21 Dec): the live CHI @ ORL game has 3 highlights: 1 already won, 2 on track.
       await page.waitForSelector('#todayLive:not([hidden]) .today-live-row', { timeout: 10000 });
       assert.match(await page.innerText('#todayLive'), /LIVE NOW[\s\S]*🏀 3 live highlights[\s\S]*1 already won · 2 on track/);
+      // Track record (owner, 21 Dec): both sports, last 7 days and this month.
+      assert.match(await page.innerText('#todayRecord'), /TRACK RECORD[\s\S]*Last 7 days[\s\S]*This month[\s\S]*🏀 NBA[\s\S]*🏒 Hockey/);
       // System health: the test data is old, so both parts are flagged, and the box opens by itself.
       assert.match(await page.innerText('#todayHealth summary'), /⚠️ System: 2 things to check/);
       assert.match(await page.innerText('#todayHealth'), /🏒 Hockey updated[\s\S]*No hockey update for over 10 hours/);
