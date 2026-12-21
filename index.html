@@ -1039,7 +1039,7 @@ $('updateAppButton').addEventListener('click',async()=>{
   if(!t?.summary){box.textContent='No tracked days yet.';return}
   box.append(el('p',`Tracked slate days: ${(t.days||[]).join(', ')||'none'} · updated ${lisbon(t.updatedAt,{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}`,'muted'));
   const table=el('table'),head=el('tr');
-  for(const h of ['Group','Lines','Value at close (margin removed)','Price vs close','Settled','Won','Win rate (expected)','Return per €'])head.append(el('th',h));
+  for(const h of ['Group','Lines','Value at close (margin removed)','Price vs close','Settled','Won','Win rate (expected)','ROI'])head.append(el('th',h));
   table.append(head);
   const names={closingHighlighted:'Closing board highlights',highlighted:'Early board highlights',positiveValue:'Early: rated positive',all:'Early: all lines'};
   for(const [k,label] of Object.entries(names)){
@@ -1196,7 +1196,7 @@ $('updateAppButton').addEventListener('click',async()=>{
   const box=$r('resBreak');box.replaceChildren();
   const list=rows.filter(r=>r.b===group());
   if(!decided(list).length)return empty(box,'Nothing settled yet for these highlights.');
-  box.append(el('p','Bars grow left for losses, right for profit. Faded rows have fewer than 5 settled lines.','muted res-note'));
+  box.append(el('p','Bars grow left for losses, right for profit; the number is the ROI. Faded rows have fewer than 5 settled lines.','muted res-note'));
   const groups=[['MARKET',r=>r.m,['PTS','REB','AST','3PT','PR','PA','RA','PRA']],['SIDE',r=>r.s==='over'?'Over':'Under',['Over','Under']],
    ['VALUE',r=>r.v>=0.10?'10%+':r.v>=0.06?'6–10%':'3–6%',['3–6%','6–10%','10%+']]];
   for(const [label,key,order] of groups){
@@ -1646,7 +1646,7 @@ $('updateAppButton').addEventListener('click',async()=>{
    ["Always the model's favourite",bench.length,bench.filter(b=>b[7]).length,bench.reduce((s,b)=>s+benchPf(b,'m'),0)],
    ["Model's best-value pick, every game",bench.filter(hasPick).length,bench.filter(b=>hasPick(b)&&b[9]).length,bench.reduce((s,b)=>s+benchPf(b,'p'),0)]];
   const table=el('table',null,'hk-table'),head=el('tr');
-  for(const h of ['Strategy (1u each)','Bets','Won','Profit','Per bet'])head.append(el('th',h));table.append(head);
+  for(const h of ['Strategy (1u each)','Bets','Won','Profit','ROI'])head.append(el('th',h));table.append(head);
   for(const [n,b,w,p] of rows){const tr=el('tr');tr.append(el('td',n),el('td',String(b)),el('td',b?`${w} (${Math.round(100*w/b)}%)`:'–'),el('td',b?units(p):'–'),el('td',b?pv(p/b):'–'));tr.children[3].className=p>0?'hkr-hit':p<0?'hkr-miss':'';table.append(tr)}
   box.append(table);
  }
@@ -1701,7 +1701,7 @@ $('updateAppButton').addEventListener('click',async()=>{
  function breakR(list){
   const box=$h('hkrBreak');box.replaceChildren();
   if(!decided(list).length)return empty(box,'Nothing settled yet.');
-  box.append(el('p','Bars grow left for losses, right for profit. Faded rows have fewer than 5 settled highlights. The calibration chart above also covers the "All leagues" choice only.','muted res-note'));
+  box.append(el('p','Bars grow left for losses, right for profit; the number is the ROI. Faded rows have fewer than 5 settled highlights. The calibration chart above also covers the "All leagues" choice only.','muted res-note'));
   const groups=[['LEAGUE',r=>SHORT[r.lg]||r.lg,Object.values(SHORT)],['MARKET',r=>r.mk==='1X2'?(r.sel==='X'?'Draw':r.sel==='1'?'Home':'Away'):(r.sel==='O'?'Over':'Under'),['Home','Draw','Away','Over','Under']],
    ['VALUE',r=>r.v>=0.10?'10%+':r.v>=0.06?'6–10%':'3–6%',['3–6%','6–10%','10%+']]];
   for(const [label,key,order] of groups){
