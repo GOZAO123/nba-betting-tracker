@@ -21,7 +21,7 @@ const skip = !chromium ? 'Playwright is not installed' : false;
 const DAY = fixture.day;
 const boardDoc = { schemaVersion: 2, day: DAY, snapshotTakenAt: '2026-12-10T23:20:00Z', morningTakenAt: '2026-12-10T11:00:00Z',
   modelVersion: 'best-v2', modelWeight: 0.5, minValue: 0.03, openLines: 5, players: 4, highlighted: 4, averageMargin: 0.14,
-  assumptions: [], listedOut: [], uncertainPlayers: [], roleChangePlayers: [], highlightResults: { won: 0, lost: 0 },
+  assumptions: ['Probabilities are 50% model and 50% Betano.'], listedOut: [], uncertainPlayers: ['Unsure One (day-to-day)', 'Unsure Two (questionable)'], roleChangePlayers: ['Role Changer'], highlightResults: { won: 0, lost: 0 },
   rows: fixture.rows, morningHighlights: [] };
 const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ day: DAY, won: 0, lost: 0, openLines: 5, highlighted: 4 }] },
   [`users/U1/researchBoards/${DAY}`]: boardDoc,
@@ -128,6 +128,12 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       if (viewport.width < 600) await page.locator('#todayOverview').screenshot({ path: '/tmp/today.png' });
       await page.click('#tab-nba');
       assert.equal(await page.isVisible('#boardTab'), true, 'NBA opens on its Board');
+      // Board notes folded into one button with counts (owner, 21 Dec).
+      assert.equal(await page.innerText('#boardNotes summary'), 'ⓘ Players left out and how the board works · 2 uncertain · 1 role change');
+      assert.equal(await page.isVisible('#boardNotes .board-note'), false, 'closed until tapped');
+      await page.click('#boardNotes summary');
+      assert.match(await page.innerText('#boardNotes'), /Uncertain status, not highlighted: Unsure One \(day-to-day\), Unsure Two/);
+      if (viewport.width < 600) await page.locator('#boardNotes').screenshot({ path: '/tmp/notes.png' });
       // Phones open in Mobile view by default; wider screens keep the 800 px Wide view.
       assert.match(await page.getAttribute('meta[name=viewport]', 'content'), viewport.width < 600 ? /width=device-width/ : /width=800/);
 
