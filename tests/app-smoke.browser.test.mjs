@@ -134,6 +134,13 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
         assert.match(await page.innerText('#todayOverview .today-ov-msg'), /Could not turn on notifications|Notifications are/, 'the button always explains what happened');
       }
       if (viewport.width < 600) await page.locator('#todayOverview').screenshot({ path: '/tmp/today.png' });
+      // Live now (owner, 21 Dec): the live CHI @ ORL game has 3 highlights: 1 already won, 2 on track.
+      await page.waitForSelector('#todayLive:not([hidden]) .today-live-row', { timeout: 10000 });
+      assert.match(await page.innerText('#todayLive'), /LIVE NOW[\s\S]*🏀 3 live highlights[\s\S]*1 already won · 2 on track/);
+      // System health: the test data is old, so both parts are flagged, and the box opens by itself.
+      assert.match(await page.innerText('#todayHealth summary'), /⚠️ System: 2 things to check/);
+      assert.match(await page.innerText('#todayHealth'), /🏒 Hockey updated[\s\S]*No hockey update for over 10 hours/);
+      if (viewport.width < 600) await page.screenshot({ path: '/tmp/today-full.png', fullPage: true });
       await page.click('#tab-nba');
       assert.equal(await page.isVisible('#boardTab'), true, 'NBA opens on its Board');
       // Board notes folded into one button with counts (owner, 21 Dec).
