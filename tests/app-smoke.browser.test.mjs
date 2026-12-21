@@ -312,6 +312,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('#hkrProfit svg .line-mf').count(), 1);
       // Model's best-value pick in every game (owner, 21 Dec): −1 and +1.30 over the two games that have one.
       assert.match(await page.innerText('#hkrCompare'), /Model's best-value pick, every game\s+2\s+1 \(50%\)\s+\+0\.30u/);
+      assert.equal(await page.locator('#hkrCompare tr').nth(4).locator('td').nth(4).getAttribute('class'), 'hkr-hit', 'positive ROI in green');
       assert.equal(await page.locator('#hkrProfit svg .line-bp').count(), 1);
       await page.selectOption('#hkrPeriod', DAY);
       assert.match(await page.innerText('#hkrStatus'), /only · 2 finished highlight/);
