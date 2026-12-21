@@ -76,6 +76,14 @@ async function openApp(browser, { viewport, signedIn = true }) {
   await page.route('**/*', route => {
     const url = route.request().url();
     if (url.includes('gstatic.com/firebasejs')) return route.fulfill({ contentType: 'text/javascript', body: modules[url.split('/').pop()] });
+    if (url.includes('site.api.espn.com') && url.includes('/summary?event=E0')) {
+      // Live box score for the CHI @ ORL game (owner, 21 Dec: live stats on highlights).
+      const labels = ['MIN', 'FG', '3PT', 'FT', 'OREB', 'DREB', 'REB', 'AST', 'STL', 'BLK', 'TO', 'PF', '+/-', 'PTS'];
+      const row = (name, min, three, reb, ast, pts) => ({ athlete: { displayName: name }, stats: [min, '5-9', three, '0-0', '1', String(reb - 1), String(reb), String(ast), '0', '0', '1', '2', '+3', String(pts)] });
+      const players = [{ team: { abbreviation: 'CHI' }, statistics: [{ labels, athletes: [row('Alpha Tester', '18', '2-5', 5, 3, 12)] }] },
+        { team: { abbreviation: 'ORL' }, statistics: [{ labels, athletes: [row('Beta Tester', '20', '0-1', 7, 1, 9)] }] }];
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ boxscore: { players } }), headers: { 'access-control-allow-origin': '*' } });
+    }
     if (url.includes('site.api.espn.com')) {
       // The board's games, plus one game an hour from now for the NBA Games tab (it shows only today's games).
       const events = fixture.scoreboard.events.map((e, i) => ({ id: `E${i}`, ...e }));
@@ -155,6 +163,14 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(first, /break-even at this price \(51%\)/);
       assert.match(first, /2\.02 → 1\.95 ▼ market moved our way/);
       assert.equal(await page.locator('.pline').first().locator('.cbar .ceven').count(), 1);
+      // Live stats (owner, 21 Dec): Alpha 12 PTS against Under 18.5 and 20 PRA against Under 30.5; Beta 7 REB over 6.5.
+      await page.waitForSelector('.pl-live', { timeout: 10000 });
+      const lives = (await page.locator('.pl-live').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim());
+      assert.ok(lives.includes('🔴 Live 12 PTS · 6.5 to spare · 18 min'), lives.join(' | '));
+      assert.ok(lives.includes('🔴 Live 20 PRA · 10.5 to spare · 18 min'), lives.join(' | '));
+      assert.ok(lives.includes('🔴 Live 7 REB · ✓ over the line · 20 min'), lives.join(' | '));
+      assert.equal(await page.locator('.pl-live.good').count(), 3);
+      if (viewport.width < 600) await page.locator('.pcard').first().screenshot({ path: '/tmp/live.png' });
 
       // Tonight summary.
       assert.match(await page.innerText('.tonight'), /2\s+games[\s\S]*4\s+highlights/);
