@@ -1715,7 +1715,7 @@ $('updateAppButton').addEventListener('click',async()=>{
  let seq=0;
  // Push notifications (owner, 20 Dec): the public Web Push key from Firebase console → Project
  // settings → Cloud Messaging → Web Push certificates. It is public by design (like firebaseConfig).
- const VAPID_KEY='';
+ const VAPID_KEY='BKTrklz2-nEcGVS_QIP5gnoac9FLOAGYHKBaFUC7wcw8Ez0ZDiBFLb6Lbpd3ZmAWt8d6agyC7uH6Rv-5usSKapk';
  const FB='https://www.gstatic.com/firebasejs/11.10.0/';
  const pushSupported=()=>'Notification'in window&&'serviceWorker'in navigator&&'PushManager'in window;
  const pushOn=()=>{try{return localStorage.getItem('pushOn')==='1'}catch{return false}};
