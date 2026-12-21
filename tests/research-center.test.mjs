@@ -13,17 +13,19 @@ const demo = createSyntheticResearchDemo;
 const all = report => report.groups.flatMap(group => group.observations);
 const file = source => ({ size: Buffer.byteLength(source), text: async () => source });
 
-test('app shell opens on the Board, three linked tabs, viewport preferences and unique IDs (NBA-33)', () => {
+test('app shell by sport: Today · NBA · Hockey, sub-pages, viewport preferences and unique IDs (21 Dec)', () => {
   const html = read('index.html');
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(ids).size, ids.length);
-  const tabs = [...html.matchAll(/data-tab="([a-z]+)"/g)].map(match => match[1]);
-  assert.deepEqual(tabs, ['board', 'results', 'hockey', 'games']);
+  const views = [...html.matchAll(/role="tab" data-view="([a-z]+)"/g)].map(match => match[1]);
+  assert.deepEqual(views, ['today', 'nba', 'hockey']);
+  assert.match(html, /id="tab-today" role="tab" data-view="today" aria-selected="true"/);
+  assert.match(html, /id="todayTab" role="tabpanel" aria-labelledby="tab-today"/);
+  assert.match(html, /id="boardTab" role="tabpanel" aria-labelledby="tab-nba" class="panel board-panel" hidden>/);
+  assert.match(html, /id="gamesTab" role="tabpanel" aria-labelledby="tab-nba" hidden>/);
   assert.match(html, /id="hockeyTab" role="tabpanel" aria-labelledby="tab-hockey" class="panel hk-panel" hidden>/);
-  assert.match(html, /id="tab-board" role="tab" data-tab="board" aria-controls="boardTab" aria-selected="true"/);
-  assert.match(html, /id="tab-games" role="tab" data-tab="games" aria-controls="gamesTab" aria-selected="false"/);
-  assert.match(html, /id="boardTab" role="tabpanel" aria-labelledby="tab-board"/);
-  assert.match(html, /id="gamesTab" role="tabpanel" aria-labelledby="tab-games" hidden>/);
+  assert.deepEqual([...html.matchAll(/id="subNba"[\s\S]*?<\/div>/g)][0][0].match(/data-sub="([a-z]+)"/g), ['data-sub="board"', 'data-sub="games"', 'data-sub="results"']);
+  assert.deepEqual([...html.matchAll(/id="subHockey"[\s\S]*?<\/div>/g)][0][0].match(/data-sub="([a-z]+)"/g), ['data-sub="board"', 'data-sub="results"']);
   // Removed parts stay removed: no ledger, checklist, OddsPapi diagnostics or callable functions.
   assert.doesNotMatch(html.slice(html.indexOf('</style>')), /httpsCallable|firebase-functions|propResearchLedger|oddsPapi|scannerTab|analyzerTab|checklistTab|researchTab/);
   assert.match(html, /localStorage\.getItem\("nba-layout-mode"\)/);
