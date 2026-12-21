@@ -243,6 +243,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await hkFirst.locator('.hk2-box.hlb.pick').count(), 1, 'the highlighted 1 carries both marks');
       assert.equal(await hkFirst.locator('.hk2-row.hlr').count(), 1, 'the highlighted total gets the green outline');
       if (viewport.width < 600) await hkFirst.screenshot({ path: '/tmp/hlcard.png' });
+      assert.equal(await hkFirst.locator('.hk-result').evaluate((e) => e.getClientRects().length), 1, 'result label on one line');
       assert.match(await hkFirst.innerText(), /Team A[\s\S]*X[\s\S]*Team B[\s\S]*50%[\s\S]*21%[\s\S]*29%[\s\S]*Team A by 21 points · clear favourite/);
       assert.match(await hkFirst.innerText(), /1 · fair 2\.00\s+2\.10 ▲[\s\S]*✓ Result 4–2/);
       assert.deepEqual(await hkFirst.locator('.hk2-tug div').allInnerTexts(), ['50%', '21%', '29%'], 'chances inside the bar');
