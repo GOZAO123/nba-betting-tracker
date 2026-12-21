@@ -36,7 +36,11 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
         lines: [{ mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, hl: 1, res: 'win', c: 1.95 }, { mk: '1X2', sel: 'X', p: 0.21, o: 4.1, v: -0.139, res: 'loss' }, { mk: '1X2', sel: '2', p: 0.29, o: 3.2, v: -0.072, res: 'loss' },
           { mk: 'TOT', sel: 'O', ln: 5.5, p: 0.44, o: 1.9, v: -0.164, res: 'win' }, { mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, hl: 1, res: 'loss', c: 1.9 }] },
       { league: 'NHL', start: `${DAY}T23:30:00Z`, home: 'AAA', away: 'BBB', hn: 'Alpha Aces', an: 'Beta Bears', p1: 0.4, px: 0.23, p2: 0.37, xg: 6.1, o45: 0.7, o55: 0.55, o65: 0.38, state: 'pending', bookLate: 1, book: { p1: 2.5, px: 4.2, p2: 2.6 },
-        lines: [{ mk: '1X2', sel: '1', p: 0.4 }, { mk: '1X2', sel: 'X', p: 0.23 }, { mk: '1X2', sel: '2', p: 0.37 }] }] }],
+        lines: [{ mk: '1X2', sel: '1', p: 0.4 }, { mk: '1X2', sel: 'X', p: 0.23 }, { mk: '1X2', sel: '2', p: 0.37 }] }] }, { day: '2026-12-02', games: [
+      { league: 'DEL', start: '2026-12-02T17:30:00Z', home: 'Pick Home', away: 'Pick Away', p1: 0.45, px: 0.22, p2: 0.33, xg: 5.6, o45: 0.65, o55: 0.47, o65: 0.31, state: 'pending',
+        book: { p1: 2.15, px: 4.2, p2: 3.1, o45: 1.45, u45: 2.6, o55: 2.05, u55: 1.75, o65: 3.0, u65: 1.36 },
+        lines: [{ mk: '1X2', sel: '1', p: 0.45, o: 2.15, v: -0.032 }, { mk: '1X2', sel: 'X', p: 0.22, o: 4.2, v: -0.076 }, { mk: '1X2', sel: '2', p: 0.33, o: 3.1, v: 0.023 },
+          { mk: 'TOT', sel: 'O', ln: 5.5, p: 0.47, o: 2.05, v: -0.037 }, { mk: 'TOT', sel: 'U', ln: 5.5, p: 0.53, o: 1.75, v: -0.073 }] } ] }],
     hlRule: { version: 'hk-hl-v1', minValue: 0.03 },
     // Logos: one that loads, one broken link that must fall back to the initials.
     logos: { 'Liiga|Team A': 'https://media.api-sports.io/hockey/teams/1.png', 'NHL|AAA': 'https://broken.test/aaa.svg' },
@@ -248,6 +252,17 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await hkFirst.locator('.hk2-spark path.out').count(), 1);
       assert.equal(await hkFirst.locator('.hk2-foot').count(), 0);
       assert.equal(await page.locator('.hk2-late').count(), 1, 'late-matched prices marked as information only');
+      // Model's pick (owner, 21 Dec), purple ◆, apart from the green ★: on the highlighted card the pick is the
+      // highlighted 1; on the DEL card without a highlight the pick is 2 @ 3.10 (+2.3%), with its own band.
+      assert.equal(await hkFirst.locator('.hk2-box.pick .hk2-pick').count(), 1);
+      await page.selectOption('#hkDay', '2026-12-02');
+      await page.click('.hk-lg-btn[data-league="DEL"]');
+      const pickCard = page.locator('.hk2-card.pk');
+      assert.match(await pickCard.locator('.hk2-band.pick').innerText(), /◆ MODEL'S PICK · 2 Pick Away @ 3\.10[\s\S]*\+2% value/);
+      assert.match(await pickCard.locator('.hk2-box.pick').innerText(), /◆[\s\S]*2 · fair/);
+      assert.equal(await pickCard.locator('.hk2-band:not(.pick)').count(), 0, 'no green highlight band');
+      if (viewport.width < 600) await pickCard.screenshot({ path: '/tmp/pick.png' });
+      await page.selectOption('#hkDay', '');
       // NHL full names under the abbreviation (owner, 20 Dec).
       assert.deepEqual(await page.locator('.hk2-tn small').allInnerTexts(), ['Alpha Aces', 'Beta Bears']);
       if (viewport.width < 600) await page.locator('.hk2-card', { hasText: 'Alpha Aces' }).screenshot({ path: '/tmp/nhl-names.png' });
