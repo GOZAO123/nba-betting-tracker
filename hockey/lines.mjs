@@ -79,7 +79,12 @@ export function trackingOf(forecasts, gamesById, prices) {
     const x = ['1', 'X', '2'].map((sel) => lines.find((l) => l.mk === '1X2' && l.sel === sel));
     if (x.every((l) => l && Number.isFinite(l.o) && (l.res === 'win' || l.res === 'loss'))) {
       const bi = x.reduce((b, l, i) => (l.o < x[b].o ? i : b), 0), mi = x.reduce((b, l, i) => (l.p > x[b].p ? i : b), 0);
-      bench.push([f.slateDay, f.league, bi, x[bi].o, x[bi].res === 'win' ? 1 : 0, mi, x[mi].o, x[mi].res === 'win' ? 1 : 0]);
+      // The model's pick in every game (owner, 21 Dec): the priced line with the best value, 1X2 or
+      // total goals, even below the +3% highlight bar. [8] price, [9] won, [10] line, [11] value.
+      const priced = lines.filter((l) => Number.isFinite(l.o) && Number.isFinite(l.v) && (l.res === 'win' || l.res === 'loss'));
+      const best = priced.reduce((b, l) => (!b || l.v > b.v ? l : b), null);
+      bench.push([f.slateDay, f.league, bi, x[bi].o, x[bi].res === 'win' ? 1 : 0, mi, x[mi].o, x[mi].res === 'win' ? 1 : 0,
+        ...(best ? [best.o, best.res === 'win' ? 1 : 0, best.mk === '1X2' ? best.sel : `${best.sel}${best.ln}`, best.v] : [])]);
     }
     for (const l of lines) {
       if (l.res === 'win' || l.res === 'loss') {
