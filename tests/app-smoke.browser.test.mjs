@@ -117,6 +117,10 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       await page.waitForSelector('.game-head', { timeout: 10000, state: 'attached' });
       assert.equal(await page.isVisible('#login'), false, 'login hidden when signed in');
       assert.deepEqual(await page.locator('.tabs [role=tab]').allInnerTexts(), ['🏠 Today', '🏀 NBA', '🏒 Hockey']);
+      // The three buttons share the bar's width equally (owner, 21 Dec: centred on phones).
+      const bars = await page.evaluate(() => { const nav = document.querySelector('.tabs').getBoundingClientRect(); return [...document.querySelectorAll('.tabs [role=tab]')].map(b => { const r = b.getBoundingClientRect(); return [r.left - nav.left, nav.right - r.right]; }); });
+      if (viewport.width < 600) assert.ok(Math.abs(bars[0][0] - bars[2][1]) < 12, `bar centred: ${JSON.stringify(bars)}`);
+      if (viewport.width < 600) await page.locator('.tabs').screenshot({ path: '/tmp/tabs.png' });
       // By sport (owner, 21 Dec): the app opens on Today; NBA and Hockey have their own pages.
       assert.equal(await page.isVisible('#todayTab'), true);
       assert.equal(await page.isVisible('#boardTab'), false);
