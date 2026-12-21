@@ -560,6 +560,7 @@ button.primary{background:#3ee6a0;border-color:#3ee6a0;color:#04140c;font-weight
 .rb-fill{position:absolute;top:0;bottom:0;border-radius:4px}.rb-fill.pos{background:#3ee6a0}.rb-fill.neg{background:#ff7a7a}
 .roi-pos{color:#5ee4aa;font-weight:700}.roi-neg{color:#f08a8a;font-weight:700}
 .rb-roi{text-align:right;font-weight:800;font-size:.82rem}.rb-roi.pos{color:#3ee6a0}.rb-roi.neg{color:#ff7a7a}
+#resStack th.num,#resStack td.num{text-align:right}
 #resStack{background:#0f1b2e;border:1px solid #1d2f4d;border-radius:16px;padding:6px 14px 10px}
 .res-item{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;background:#0f1b2e;border:1px solid #1d2f4d;border-left:4px solid #5f7493;border-radius:14px;padding:12px 14px;margin-bottom:8px}
 .res-item{color:#f2f6fc}.res-item.res-win{border-left-color:#3ee6a0}.res-item.res-loss{border-left-color:#ff7a7a}
@@ -1223,7 +1224,7 @@ $('updateAppButton').addEventListener('click',async()=>{
   const capped=n=>[...groups.values()].flatMap(g=>[...g].sort(byValue).slice(0,n));
   const singles=[...groups.values()].filter(g=>g.length===1).flat(),stacked=[...groups.values()].filter(g=>g.length>1).flat();
   const wrap=el('div',null,'board-table-wrap'),table=el('table','','board-table res-break'),head=el('tr');
-  for(const h of ['','Lines','Won','Win % (exp.)','ROI'])head.append(el('th',h));table.append(head);
+  for(const h of ['','Lines','Won','Win % (exp.)','ROI'])head.append(el('th',h,h?'num':''));table.append(head);
   const line=(label,sub)=>{if(!sub.length)return;const st=stats(sub),tr=el('tr');
    tr.append(el('td',label),el('td',st.decided+(st.voids?` (+${st.voids} void)`:''),'num'),el('td',st.wins,'num'),
     el('td',st.decided?`${pc(st.winRate)} (${pc(st.expected)})`:'–','num'),el('td',pct(st.roi),'num '+((st.roi??0)>=0?'pos':'neg')));table.append(tr)};

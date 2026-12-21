@@ -336,6 +336,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.ok(await page.locator('#resBreak .rb-row.small').count() >= 1, 'small samples are faded');
       assert.match(await page.innerText('#resStack'), /All highlights[\s\S]*Max 2 per player[\s\S]*Max 1 per player[\s\S]*Players with 2 or more/);
       assert.match(await page.innerText('#resStack'), /3 stacks of 2\+ settled highlights: 0 all won, 0 all lost, 3 split/);
+      if (viewport.width > 600) await page.locator('#resStack').screenshot({ path: '/tmp/stack.png' });
       assert.equal(await page.locator('#resList .res-item').count(), 18);
       assert.match(await page.locator('#resList .res-item').first().innerText(), /(Over|Under) 10\.5 [A-Z]+[\s\S]*Tester/);
       assert.match(await page.innerText('#resTiles'), /profit, 1u each/);
