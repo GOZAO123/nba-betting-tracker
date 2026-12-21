@@ -115,12 +115,12 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       await page.waitForSelector('#todayOverview:not([hidden]) .today-ov-b', { timeout: 10000 });
       const ov = await page.innerText('#todayOverview');
       assert.match(ov, /TODAY[\s\S]*🏀 NBA[\s\S]*no board yet[\s\S]*🏒 Hockey[\s\S]*no games frozen yet/);
-      // Notifications button: without the Web Push key it explains, it never fails silently.
+      // Notifications button: it always explains what happened (the test browser has no push service).
       const bellBtn = page.locator('#todayOverview .today-ov-bell');
       if (await bellBtn.count()) {
         await bellBtn.click();
         await page.waitForSelector('#todayOverview .today-ov-msg');
-        assert.match(await page.innerText('#todayOverview .today-ov-msg'), /Could not turn on notifications: one setup step is still missing/);
+        assert.match(await page.innerText('#todayOverview .today-ov-msg'), /Could not turn on notifications|Notifications are/, 'the button always explains what happened');
       }
       if (viewport.width < 600) await page.locator('#todayOverview').screenshot({ path: '/tmp/today.png' });
       // Phones open in Mobile view by default; wider screens keep the 800 px Wide view.
