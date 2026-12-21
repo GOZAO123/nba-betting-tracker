@@ -217,3 +217,31 @@ test('bookmaker names for the new leagues match', async () => {
   assert.equal(nameMatch('Örebro Hockey', 'Lulea Hockey'), 0);
   assert.equal(nameMatch('KalPa', 'KalPa Hockey'), 2);
 });
+
+test('National League parser: regular season only, 60-minute score from the overtime flags', async () => {
+  const { parseNlaGame, fetchNlaSeason } = await import('../hockey/sources.mjs');
+  const g = (id, h, a, extra = {}) => ({ gameId: id, homeTeamName: 'HC Davos', awayTeamName: 'SC Rapperswil-Jona Lakers', homeTeamId: '101060', awayTeamId: '103140',
+    date: '2026-12-19T18:45:00+00:00', status: 'finished', homeTeamResult: h, awayTeamResult: a, isOvertime: false, isShootout: false, isExhibition: false, ...extra });
+  const so = parseNlaGame(g('20271105000350', 3, 2, { isOvertime: true, isShootout: true }));
+  assert.deepEqual([so.id, so.regHome, so.regAway, so.decidedIn, so.status, so.startMs], ['NLA-20271105000350', 2, 2, 'SO', 'final', Date.parse('2026-12-19T18:45:00Z')]);
+  assert.equal(so.homeLogo, 'https://www.nationalleague.ch/api/teams/101060/logo');
+  assert.equal(parseNlaGame(g('20271105000351', 2, 3, { isOvertime: true })).decidedIn, 'OT');
+  assert.deepEqual(regulationScore(parseNlaGame(g('20271105000352', 6, 3))), { home: 6, away: 3 });
+  assert.equal(parseNlaGame(g('20271105000353', 5, 1, { isOvertime: true })).status, 'other'); // contradictory: fails closed
+  assert.equal(parseNlaGame(g('20271105000354', null, null, { status: 'beforeStartOfPlay' })).status, 'scheduled');
+  assert.equal(parseNlaGame(g('20271105000355', 1, 1, { status: 'secondThirdRunning' })).status, 'live');
+  assert.equal(parseNlaGame(g('20261105000367', 3, 1)), null); // playoffs
+  assert.equal(parseNlaGame(g('20270009251025', 2, 3, { isExhibition: true })), null); // friendlies
+  let asked;
+  const fetchImpl = async (url) => { asked = url; return { ok: true, json: async () => [g('20261105000001', 4, 2), g('20261105000400', 1, 0)] }; };
+  assert.deepEqual((await fetchNlaSeason(2025, { fetchImpl })).map((x) => x.id), ['NLA-20261105000001']);
+  assert.equal(asked, 'https://www.nationalleague.ch/api/games?lang=de-CH&season=2026'); // 2025-26 is the site's 2026
+});
+
+test('Betano Swiss team names match the National League names', async () => {
+  const { nameMatch } = await import('../hockey/prices.mjs');
+  const pairs = [['EHC Biel-Bienne', 'EHC Biel'], ['Fribourg-Gottéron', 'HC Fribourg-Gotteron'], ['Lausanne HC', 'HC Lausanne'], ['SCL Tigers', 'SCL Tigers Langnau'],
+    ['ZSC Lions', 'ZSC Lions Zurich'], ['HC Ajoie', 'HC Ajoie Porrentruy'], ['Genève-Servette HC', 'Geneve-Servette HC'], ['HC Ambri-Piotta', 'HC Ambri-Piotta']];
+  for (const [a, b] of pairs) assert.ok(nameMatch(a, b) > 0, `${a} / ${b}`);
+  assert.equal(nameMatch('HC Davos', 'HC Lugano'), 0);
+});

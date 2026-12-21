@@ -21,7 +21,7 @@ import { fitModel, predictGame, regulationScore, EU_V1 } from './poisson-model.m
 import { tasrGames, skLeagueGames } from './sk-tasr.mjs';
 
 const DAY = 86_400_000;
-export const EU_LEAGUES = Object.freeze(['Liiga', 'DEL', 'CZ', 'SK', 'SHL', 'ICEHL', 'DK']);
+export const EU_LEAGUES = Object.freeze(['Liiga', 'DEL', 'CZ', 'SK', 'SHL', 'ICEHL', 'DK', 'NLA']);
 export const MIN_TEAM_GAMES = 5; // each team needs this many earlier games in the history before its games count
 const readGz = (f) => JSON.parse(gunzipSync(readFileSync(f)).toString('utf8'));
 const clamp = (p) => Math.min(1 - 1e-6, Math.max(1e-6, p));

@@ -332,3 +332,44 @@ export async function fetchShlSeason(season, opts = {}) {
   const d = await getJson(url, opts);
   return (d?.gameInfo ?? []).map(parseShlGame).filter(Boolean);
 }
+
+// ---------- National League (Switzerland) ----------
+// nationalleague.ch renders in the browser and reads its own public JSON (/api/games, one
+// season per request; its robots.txt allows /api/games). League games carry the code 1105 in
+// the game id; numbers 1-364 are the regular season (14 teams x 52 games), the rest playoffs.
+// The list has the final score and overtime/shootout flags: a game that went past 60 minutes
+// was level after 60, so both teams' regulation score is the lower final score (as for SHL).
+
+export const NLA_BASE = 'https://www.nationalleague.ch';
+export const NLA_REGULAR_GAMES = 364;
+
+export function parseNlaGame(g) {
+  const id = String(g?.gameId ?? '');
+  const m = /^\d{4}1105(\d{6})$/.exec(id);
+  if (!m || g.isExhibition || Number(m[1]) > NLA_REGULAR_GAMES) return null;
+  const home = g.homeTeamName, away = g.awayTeamName, startMs = Date.parse(g.date);
+  if (!home || !away || !Number.isFinite(startMs)) return null;
+  const h = g.homeTeamResult, a = g.awayTeamResult;
+  const finished = g.status === 'finished' && Number.isInteger(h) && Number.isInteger(a);
+  const extra = Boolean(g.isOvertime || g.isShootout);
+  let regHome = null, regAway = null, decidedIn = null;
+  if (finished) {
+    if (extra) {
+      if (Math.abs(h - a) === 1) { regHome = regAway = Math.min(h, a); decidedIn = g.isShootout ? 'SO' : 'OT'; }
+    } else if (h !== a) { regHome = h; regAway = a; decidedIn = 'REG'; }
+  }
+  const logo = (t) => (/^\d+$/.test(String(t ?? '')) ? `${NLA_BASE}/api/teams/${t}/logo` : null);
+  return {
+    league: 'NLA', id: `NLA-${id}`, startMs, startTimeKnown: true,
+    home, away, homeLogo: logo(g.homeTeamId), awayLogo: logo(g.awayTeamId),
+    homeGoals: finished ? h : null, awayGoals: finished ? a : null,
+    regHome, regAway, decidedIn,
+    status: finished ? (decidedIn ? 'final' : 'other') : g.status === 'beforeStartOfPlay' ? 'scheduled' : 'live',
+  };
+}
+
+/** season = the year the season starts (2026 = 2026-27; the site counts it as 2027). Regular season only. */
+export async function fetchNlaSeason(season, opts = {}) {
+  const d = await getJson(`${NLA_BASE}/api/games?lang=de-CH&season=${season + 1}`, opts);
+  return (Array.isArray(d) ? d : []).map(parseNlaGame).filter(Boolean);
+}

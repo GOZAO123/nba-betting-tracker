@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { fetchNhlRange, fetchLiigaSeason, fetchDelSeason, fetchCzSeason, fetchEspSeason, fetchShlSeason } from './sources.mjs';
+import { fetchNhlRange, fetchLiigaSeason, fetchDelSeason, fetchCzSeason, fetchEspSeason, fetchShlSeason, fetchNlaSeason } from './sources.mjs';
 import { fitModel, predictGame, regulationScore, MODEL_VERSION, NHL_V1, EU_V1 } from './poisson-model.mjs';
 import { parseCsv, moneypuckXg } from './backtest.mjs';
 import { accessToken } from '../cloud/google-auth.mjs';
@@ -97,7 +97,7 @@ async function loadNhlXg(dir, now, log) {
 }
 
 export { settle };
-export const LEAGUES = Object.freeze(['NHL', 'Liiga', 'DEL', 'CZ', 'SHL', 'ICEHL', 'DK', 'SK']);
+export const LEAGUES = Object.freeze(['NHL', 'Liiga', 'DEL', 'CZ', 'SHL', 'ICEHL', 'DK', 'SK', 'NLA']);
 export const SK_BACKFILL_TO = Date.parse('2025-09-01T00:00:00Z'); // 2025-26 and 2026-27 seasons
 
 /** Slovak Extraliga: TASR results (cached, see sk-tasr.mjs) + Betano fixtures as the schedule. */
@@ -144,6 +144,13 @@ async function loadLeague(league, rawDir, now, log) {
   } else if (league === 'SHL') {
     past = await cachedOnce(join(dir, 'season-2025.json.gz'), () => fetchShlSeason(2025));
     current = await fetchShlSeason(2026);
+  } else if (league === 'NLA') {
+    // Two finished seasons from nationalleague.ch, cached once; the current season every run.
+    past = [
+      ...await cachedOnce(join(dir, 'season-2024.json.gz'), () => fetchNlaSeason(2024)),
+      ...await cachedOnce(join(dir, 'season-2025.json.gz'), () => fetchNlaSeason(2025)),
+    ];
+    current = await fetchNlaSeason(2026);
   }
   writeGz(join(dir, 'current.json.gz'), current);
   log(`${league}: ${past.length} past + ${current.length} current-season games (to ${today})`);
@@ -292,7 +299,7 @@ export function appDocument(allForecasts, gamesById, now, keepDays = 14, prices 
   return {
     schemaVersion: 1,
     updatedAt: new Date(now).toISOString(),
-    model: `${NHL_V1.version} (NHL), ${EU_V1.version} (Liiga, DEL, CZ, SHL, ICEHL, DK, SK)`,
+    model: `${NHL_V1.version} (NHL), ${EU_V1.version} (Liiga, DEL, CZ, SHL, ICEHL, DK, SK, NLA)`,
     leagues: LEAGUES,
     bookmaker: 'Betano (OddsPapi, 12:00 Lisbon)',
     hlRule: { ...HL_RULE, text: 'Value of at least +3% at Betano (model chance × price − 1); at most one 1X2 and one total-goals highlight per game.' },
