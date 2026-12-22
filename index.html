@@ -552,6 +552,7 @@ button.primary{background:#3ee6a0;border-color:#3ee6a0;color:#04140c;font-weight
 .res-warn{margin:10px 4px 0;font-size:.75rem;line-height:1.45;color:#ffc457}.res-warn:empty{display:none}
 #resBreak{background:#0f1b2e;border:1px solid #1d2f4d;border-radius:16px;padding:14px}
 .min-warn{color:#ffb35c;font-weight:700;font-size:.85em;cursor:help}
+.lg-flag{display:inline-flex;vertical-align:-2px;margin-right:6px}.lg-flag svg{border-radius:2px;box-shadow:0 0 0 1px rgba(255,255,255,.18)}
 .rb-label{display:flex;justify-content:space-between;font-size:.7rem;font-weight:800;letter-spacing:1px;color:#8ea3c2;margin:12px 0 6px}
 .rb-row{display:grid;grid-template-columns:58px 56px minmax(0,1fr) 64px;align-items:center;gap:8px;min-height:30px}
 .rb-row.small{opacity:.55}
@@ -1365,7 +1366,13 @@ $('updateAppButton').addEventListener('click',async()=>{
  const time=iso=>new Date(iso).toLocaleTimeString('en-GB',{timeZone:'Europe/Lisbon',hour:'2-digit',minute:'2-digit',hour12:false});
  const dayLabel=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',timeZone:'UTC'});
  const slateDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()-6*3600000));
- const FLAG={NHL:'🇺🇸 NHL',Liiga:'🇫🇮 Liiga',DEL:'🇩🇪 DEL',CZ:'🇨🇿 Extraliga',SHL:'🇸🇪 SHL',ICEHL:'🇦🇹 ICE Hockey League',DK:'🇩🇰 Metal Ligaen',SK:'🇸🇰 Extraliga',NLA:'🇨🇭 National League'};
+ const LG_NAME={NHL:'NHL',Liiga:'Liiga',DEL:'DEL',CZ:'Extraliga',SHL:'SHL',ICEHL:'ICE Hockey League',DK:'Metal Ligaen',SK:'Extraliga',NLA:'National League'};
+ const LG_CC={NHL:'US',Liiga:'FI',DEL:'DE',CZ:'CZ',SHL:'SE',ICEHL:'AT',DK:'DK',SK:'SK',NLA:'CH'};
+ // Flags drawn as small pictures (owner, 22 Dec): Windows shows flag emojis as two letters. Constant markup only.
+ const FLAG_SVG={NHL:'<rect width="30" height="20" fill="#fff"/><path d="M0 0h30v1.54H0zM0 3.08h30v1.54H0zM0 6.15h30v1.54H0zM0 9.23h30v1.54H0zM0 12.31h30v1.54H0zM0 15.38h30v1.54H0zM0 18.46h30V20H0z" fill="#b22234"/><rect width="13" height="10.77" fill="#3c3b6e"/><g fill="#fff"><circle cx="2.2" cy="2" r=".6"/><circle cx="5.4" cy="2" r=".6"/><circle cx="8.6" cy="2" r=".6"/><circle cx="11" cy="2" r=".6"/><circle cx="3.8" cy="4.2" r=".6"/><circle cx="7" cy="4.2" r=".6"/><circle cx="10.2" cy="4.2" r=".6"/><circle cx="2.2" cy="6.4" r=".6"/><circle cx="5.4" cy="6.4" r=".6"/><circle cx="8.6" cy="6.4" r=".6"/><circle cx="11" cy="6.4" r=".6"/><circle cx="3.8" cy="8.6" r=".6"/><circle cx="7" cy="8.6" r=".6"/><circle cx="10.2" cy="8.6" r=".6"/></g>',Liiga:'<rect width="30" height="20" fill="#fff"/><path d="M8 0h5v20H8zM0 7.5h30v5H0z" fill="#002f6c"/>',DEL:'<rect width="30" height="6.67" fill="#000"/><rect y="6.67" width="30" height="6.67" fill="#dd0000"/><rect y="13.33" width="30" height="6.67" fill="#ffce00"/>',CZ:'<rect width="30" height="10" fill="#fff"/><rect y="10" width="30" height="10" fill="#d7141a"/><path d="M0 0l15 10L0 20z" fill="#11457e"/>',SHL:'<rect width="30" height="20" fill="#006aa7"/><path d="M9 0h4v20H9zM0 8h30v4H0z" fill="#fecc00"/>',ICEHL:'<rect width="30" height="20" fill="#ed2939"/><rect y="6.67" width="30" height="6.67" fill="#fff"/>',DK:'<rect width="30" height="20" fill="#c8102e"/><path d="M9 0h3.5v20H9zM0 8.25h30v3.5H0z" fill="#fff"/>',SK:'<rect width="30" height="6.67" fill="#fff"/><rect y="6.67" width="30" height="6.67" fill="#0b4ea2"/><rect y="13.33" width="30" height="6.67" fill="#ee1c25"/><path d="M5.5 4.5h8v6.5c0 3-2 4.5-4 5.5-2-1-4-2.5-4-5.5z" fill="#ee1c25" stroke="#fff" stroke-width=".7"/><path d="M8.9 6h1.2v7h-1.2zM7.2 7.6h4.6v1.1H7.2zM7.8 9.6h3.4v1H7.8z" fill="#fff"/><path d="M6.2 13.2c1-.9 2.2-.9 3.3 0 1.1-.9 2.3-.9 3.3 0-.6 1.3-1.9 2.2-3.3 2.8-1.4-.6-2.7-1.5-3.3-2.8z" fill="#0b4ea2"/>',NLA:'<rect width="20" height="20" fill="#da291c"/><path d="M8.25 3.75h3.5v4.5h4.5v3.5h-4.5v4.5h-3.5v-4.5h-4.5v-3.5h4.5z" fill="#fff"/>'};
+ const FLAG=Object.fromEntries(Object.keys(LG_NAME).map(k=>[k,`${LG_CC[k]} ${LG_NAME[k]}`]));
+ function lgFlag(lg){const k=FLAG_SVG[lg];if(!k)return null;const sq=lg==='NLA';const w=document.createElement('span');w.className='lg-flag';w.setAttribute('role','img');w.setAttribute('aria-label',LG_CC[lg]);const svg=new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${sq?20:30} 20" width="${sq?14:21}" height="14" aria-hidden="true">${k}</svg>`,'image/svg+xml').documentElement;w.append(document.importNode(svg,true));return w}
+ function lgLabel(lg,cls){const s=el('span',null,cls);const f=lgFlag(lg);if(f)s.append(f);s.append(document.createTextNode(LG_NAME[lg]||lg));return s}
  let data=null,loaded=false,loading=null,updatedText='';
  // Board look (19 Dec redesign, like the NBA board): a summary panel, highlighted lines grouped by
  // game, then every line in a table. Highlights come from the hockey run (rule hk-hl-v1).
@@ -1588,7 +1595,7 @@ $('updateAppButton').addEventListener('click',async()=>{
    const meta=el('span',null,'hk-lg-meta');
    meta.append(el('span',`${list.length} game${list.length===1?'':'s'} · ${info}`));
    if(hl)meta.append(el('span','★ '+hl,'hk-lg-hl'));
-   btn.append(el('span',FLAG[lg]||lg,'hk-lg-name'),meta,el('span','▾','hk-lg-chev'));
+   btn.append(lgLabel(lg,'hk-lg-name'),meta,el('span','▾','hk-lg-chev'));
    btn.addEventListener('click',()=>{if(view.open.has(lg))view.open.delete(lg);else view.open.add(lg);try{localStorage.setItem('hkOpenLeagues',JSON.stringify([...view.open]))}catch{}renderAll(dayGames())});
    sec.append(btn);
    if(open){const inner=el('div',null,'hk-lg-games');for(const g of list)inner.append(card(g));sec.append(inner)}
@@ -1727,7 +1734,7 @@ $('updateAppButton').addEventListener('click',async()=>{
   for(const r of shown.slice(0,200)){
    const item=el('article',null,'res-item res-'+r.res),left=el('div',null,'ri-left'),top=el('div');
    top.append(el('span',betText(r,{home:r.h,away:r.a}),'ri-bet'),el('span',' @ '+Number(r.o).toFixed(2),'ri-price'));
-   left.append(top,el('div',`${r.h} – ${r.a}`,'ri-player'),el('div',`${dayLabel(r.d)} · ${FLAG[r.lg]||r.lg} · chance ${pc(r.p)} · value ${pv(r.v)}`,'ri-meta'));
+   left.append(top,el('div',`${r.h} – ${r.a}`,'ri-player'),(()=>{const m=el('div',`${dayLabel(r.d)} · `,'ri-meta');m.append(lgLabel(r.lg),document.createTextNode(` · chance ${pc(r.p)} · value ${pv(r.v)}`));return m})());
    const right=el('div',null,'ri-right');right.append(el('span',Number.isFinite(r.pf)?units(r.pf):'','ri-pf '+((r.pf??0)>0?'pos':(r.pf??0)<0?'neg':'')),el('span',r.res==='void'?'Void':Array.isArray(r.sc)?`${r.sc[0]}–${r.sc[1]}`+(Array.isArray(r.fx)?` (${r.fx[0]}–${r.fx[1]} ${r.fx[2]})`:''):r.res==='win'?'Won':'Lost','ri-m'));
    right.title=(r.res==='win'?'Won':r.res==='loss'?'Lost':'Void')+(Array.isArray(r.sc)?' · score after 60 minutes, the one the bet is settled on':'');
    item.append(left,right);box.append(item);
@@ -1759,11 +1766,11 @@ $('updateAppButton').addEventListener('click',async()=>{
   table.append(head);
   for(const g of games.slice(0,150)){
    const tr=el('tr'),k=pick(g),ok=k===g.outcome;
-   tr.append(el('td',dayLabel(g.day)),el('td',`${FLAG[g.league]||g.league}: ${g.home} – ${g.away}`),el('td',`${pc(g.p1)} / ${pc(g.px)} / ${pc(g.p2)}`),el('td',`${g.rh}–${g.ra}`),el('td',`${topPick(g)} ${ok?'✓':'✗'}`,ok?'hkr-hit':'hkr-miss'));
+   tr.append(el('td',dayLabel(g.day)),(()=>{const t=el('td');t.append(lgLabel(g.league),document.createTextNode(`: ${g.home} – ${g.away}`));return t})(),el('td',`${pc(g.p1)} / ${pc(g.px)} / ${pc(g.p2)}`),el('td',`${g.rh}–${g.ra}`),el('td',`${topPick(g)} ${ok?'✓':'✗'}`,ok?'hkr-hit':'hkr-miss'));
    table.append(tr)}
   glist.append(table);
  }
- function fillResultLeagues(){const ls=$h('hkrLeague'),keep=ls.value;ls.replaceChildren(el('option','All leagues'));ls.firstChild.value='';for(const l of data?.leagues||[]){const o=el('option',FLAG[l]||l);o.value=l;ls.append(o)}ls.value=keep}
+ function fillResultLeagues(){const ls=$h('hkrLeague'),keep=ls.value;ls.replaceChildren(el('option','All leagues'));ls.firstChild.value='';for(const l of data?.leagues||[]){const o=el('option',LG_NAME[l]||l);o.value=l;ls.append(o)}ls.value=keep}
  function fillSelects(){
   const sel=$h('hkDay'),keep=sel.value;sel.replaceChildren(el('option','Latest'));sel.firstChild.value='';
   for(const d of data?.days||[]){const o=el('option',`${dayLabel(d.day)} · ${d.games.length} games`);o.value=d.day;sel.append(o)}
