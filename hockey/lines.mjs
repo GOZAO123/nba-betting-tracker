@@ -10,6 +10,7 @@
 // candidates, not proven bets: tracking decides whether they are worth anything.
 
 import { settle } from './settle.mjs';
+import { regulationScore } from './poisson-model.mjs';
 
 export const HL_RULE = Object.freeze({ version: 'hk-hl-v1', minValue: 0.03 });
 const r3 = (x) => (Number.isFinite(x) ? Math.round(x * 1000) / 1000 : null);
@@ -61,6 +62,15 @@ export function gameLines(f, price, game) {
   return { lines, settlement: s };
 }
 
+// The 60-minute score the bet was settled on (owner, 22 Dec: shown instead of Won/Lost), and the
+// final score with OT/SO when the game went past 60 minutes. Nothing for unfinished or void games.
+function scoreOf(g) {
+  const reg = g ? regulationScore(g) : null;
+  if (!reg || !g.decidedIn) return {};
+  const extra = g.decidedIn === 'OT' || g.decidedIn === 'SO';
+  return { sc: [reg.home, reg.away], ...(extra && Number.isInteger(g.homeGoals) && Number.isInteger(g.awayGoals) ? { fx: [g.homeGoals, g.awayGoals, g.decidedIn] } : {}) };
+}
+
 export const profitOf = (l) => (l.res === 'win' ? l.o - 1 : l.res === 'loss' ? -1 : l.res === 'void' ? 0 : null);
 
 /**
@@ -94,7 +104,7 @@ export function trackingOf(forecasts, gamesById, prices) {
         if (l.hl) { const b = calHl[Math.min(9, Math.floor(l.p * 10))]; b[0]++; b[1] += l.p; b[2] += l.res === 'win' ? 1 : 0; }
       }
       if (!l.hl) continue;
-      history.push({ d: f.slateDay, lg: f.league, t: f.start, h: f.home, a: f.away, mk: l.mk, sel: l.sel, ...(l.ln ? { ln: l.ln } : {}),
+      history.push({ ...scoreOf(gamesById.get(f.id)), d: f.slateDay, lg: f.league, t: f.start, h: f.home, a: f.away, mk: l.mk, sel: l.sel, ...(l.ln ? { ln: l.ln } : {}),
         p: l.p, o: l.o, v: l.v, res: l.res ?? 'pending', ...(profitOf(l) !== null ? { pf: r3(profitOf(l)) } : {}),
         ...(l.c ? { c: l.c } : {}), ...(Number.isFinite(l.cq) ? { cq: l.cq } : {}) });
     }

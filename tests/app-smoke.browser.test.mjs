@@ -44,9 +44,9 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
     hlRule: { version: 'hk-hl-v1', minValue: 0.03 },
     // Logos: one that loads, one broken link that must fall back to the initials.
     logos: { 'Liiga|Team A': 'https://media.api-sports.io/hockey/teams/1.png', 'NHL|AAA': 'https://broken.test/aaa.svg' },
-    history: [{ d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, res: 'win', pf: 1.1, c: 2.0, cq: 0.48 },
+    history: [{ d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, res: 'win', pf: 1.1, c: 2.0, cq: 0.48, sc: [4, 2] },
       { d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, res: 'loss', pf: -1 },
-      { d: '2026-12-01', lg: 'NHL', t: '2026-12-01T00:30:00Z', h: 'AAA', a: 'BBB', mk: '1X2', sel: '2', p: 0.4, o: 2.8, v: 0.12, res: 'loss', pf: -1 }],
+      { d: '2026-12-01', lg: 'NHL', t: '2026-12-01T00:30:00Z', h: 'AAA', a: 'BBB', mk: '1X2', sel: '2', p: 0.4, o: 2.8, v: 0.12, res: 'loss', pf: -1, sc: [3, 3], fx: [4, 3, 'OT'] }],
     bench: [[DAY, 'Liiga', 0, 2.1, 1, 0, 2.1, 1, 1.85, 0, 'U5.5', 0.036], [DAY, 'NHL', 2, 1.8, 0, 0, 2.3, 1, 2.3, 1, '1', 0.04], ['2026-12-01', 'NHL', 0, 1.9, 1, 2, 2.0, 0]],
     calib: { all: Array.from({ length: 10 }, (_, i) => (i === 4 ? [3, 1.4, 2] : [0, 0, 0])), hl: Array.from({ length: 10 }, (_, i) => (i === 5 ? [2, 1.06, 1] : [0, 0, 0])) } },
   [`users/U1/researchBoards/results`]: { schemaVersion: 1, updatedAt: '2026-12-10T08:00:00Z', months: ['2026-12'],
@@ -328,7 +328,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('#hkrList .res-item').count(), 2);
       await page.selectOption('#hkrResult', 'win');
       assert.equal(await page.locator('#hkrList .res-item').count(), 1);
-      assert.match(await page.innerText('#hkrList'), /1 · Team A win @ 2\.10[\s\S]*\+1\.10u/);
+      assert.match(await page.innerText('#hkrList'), /1 · Team A win @ 2\.10[\s\S]*\+1\.10u\s*4–2/, 'the 60-minute score replaces Won');
       assert.match(await page.locator('#hkrGames').innerHTML(), /Team A – Team B[\s\S]*4–2/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'hockey results fit the screen width');
       if (viewport.width < 600) await page.screenshot({ path: '/tmp/nav-hockey-results.png' });

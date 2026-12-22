@@ -1728,7 +1728,8 @@ $('updateAppButton').addEventListener('click',async()=>{
    const item=el('article',null,'res-item res-'+r.res),left=el('div',null,'ri-left'),top=el('div');
    top.append(el('span',betText(r,{home:r.h,away:r.a}),'ri-bet'),el('span',' @ '+Number(r.o).toFixed(2),'ri-price'));
    left.append(top,el('div',`${r.h} – ${r.a}`,'ri-player'),el('div',`${dayLabel(r.d)} · ${FLAG[r.lg]||r.lg} · chance ${pc(r.p)} · value ${pv(r.v)}`,'ri-meta'));
-   const right=el('div',null,'ri-right');right.append(el('span',Number.isFinite(r.pf)?units(r.pf):'','ri-pf '+((r.pf??0)>0?'pos':(r.pf??0)<0?'neg':'')),el('span',r.res==='win'?'Won':r.res==='loss'?'Lost':'Void','ri-m'));
+   const right=el('div',null,'ri-right');right.append(el('span',Number.isFinite(r.pf)?units(r.pf):'','ri-pf '+((r.pf??0)>0?'pos':(r.pf??0)<0?'neg':'')),el('span',r.res==='void'?'Void':Array.isArray(r.sc)?`${r.sc[0]}–${r.sc[1]}`+(Array.isArray(r.fx)?` (${r.fx[0]}–${r.fx[1]} ${r.fx[2]})`:''):r.res==='win'?'Won':'Lost','ri-m'));
+   right.title=(r.res==='win'?'Won':r.res==='loss'?'Lost':'Void')+(Array.isArray(r.sc)?' · score after 60 minutes, the one the bet is settled on':'');
    item.append(left,right);box.append(item);
   }
  }
