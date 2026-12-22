@@ -188,6 +188,34 @@ export function summarise(settled) {
   return out;
 }
 
+// Minutes warning (owner, 22 Dec; tracking only, never changes a highlight). Betano's line far from our forecast
+// usually means news about the player's minutes the model hasn't seen: an under whose line is at least 1.6x our
+// forecast (Alvarado, 21 Dec: PTS 8.5 vs 4.6, then +20 minutes), or an over whose forecast is 1.6x the line.
+// The 1.6 was picked on 8-21 Dec data, so only slates from 22 Dec on are a fair test.
+export const MINUTES_WARNING = Object.freeze({ ratio: 1.6, fairFrom: '2026-12-22' });
+export function minutesWarning(l) {
+  const f = Number(l?.forecast), line = Number(l?.line);
+  if (!(f > 0) || !(line > 0)) return false;
+  return l.side === 'under' ? line >= MINUTES_WARNING.ratio * f : l.side === 'over' ? f >= MINUTES_WARNING.ratio * line : false;
+}
+export function minutesWarningTable(settled) {
+  const hl = settled.filter(l => l.closingOnly && (l.result === 'win' || l.result === 'loss'));
+  const row = (name, list) => {
+    const n = list.length, w = list.filter(l => l.result === 'win').length, pf = list.reduce((t, l) => t + (l.profit ?? 0), 0);
+    const up = list.filter(l => Number.isFinite(l.minutes) && Number.isFinite(l.usualMinutes) && Math.abs(l.minutes - l.usualMinutes) >= 5).length;
+    return { name, lines: n, wins: w, profit: Number(pf.toFixed(2)), roi: n ? Number((pf / n).toFixed(4)) : null, minutesSwing5: up };
+  };
+  const part = (from) => { const xs = hl.filter(l => !from || l.day >= from); return [row('Warning', xs.filter(minutesWarning)), row('No warning', xs.filter(l => !minutesWarning(l)))]; };
+  return { ratio: MINUTES_WARNING.ratio, fairFrom: MINUTES_WARNING.fairFrom, fair: part(MINUTES_WARNING.fairFrom), all: part(null) };
+}
+export function formatMinutesWarning(t) {
+  const line = r => `| ${r.name} | ${r.lines} | ${r.wins} | ${r.profit >= 0 ? '+' : ''}${r.profit.toFixed(2)}u | ${r.roi === null ? '–' : pct(r.roi)} | ${r.minutesSwing5} |`;
+  return ['## Minutes warning (tracking only)', '',
+    `Closing-board highlights where Betano's line is far from our forecast (under: line at least ${t.ratio}x the forecast; over: forecast at least ${t.ratio}x the line). It never changes a highlight.`, '',
+    `| From ${t.fairFrom} (fair test) | Lines | Won | Profit | ROI | Minutes ±5 vs usual |`, '| --- | ---: | ---: | ---: | ---: | ---: |', ...t.fair.map(line), '',
+    '| All tracked days (threshold chosen on these) | Lines | Won | Profit | ROI | Minutes ±5 vs usual |', '| --- | ---: | ---: | ---: | ---: | ---: |', ...t.all.map(line), ''].join('\n');
+}
+
 const pct = v => v === null ? '–' : (v >= 0 ? '+' : '') + (100 * v).toFixed(1) + '%';
 const interval = s => s.n ? `${pct(s.mean)} (95%: ${pct(s.low)} to ${pct(s.high)}; ${s.n} lines, ${s.clusters} player-games)` : '–';
 export function formatReport({ days, summary }) {
@@ -384,9 +412,9 @@ export function run(argv) {
       const teamAbbr = new Map(store.db.prepare('SELECT team_id, abbreviation FROM team').all().map(t => [t.team_id, t.abbreviation]));
       blowout = blowoutTable(settled, loadSpreads(values.tracking), teamAbbr);
     } catch (error) { log(`Blowout table skipped: ${error.message}`); }
-    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow) + '\n' + formatRaceReport(race) + '\n' + formatBookmakerSplit(split) + '\n' + formatInjuryComparison(injuries) + (blowout ? '\n' + formatBlowoutTable(blowout) : '');
+    const report = formatReport({ days, summary }) + '\n\n' + formatShadowReport(shadow) + '\n' + formatRaceReport(race) + '\n' + formatBookmakerSplit(split) + '\n' + formatInjuryComparison(injuries) + (blowout ? '\n' + formatBlowoutTable(blowout) : '') + '\n' + formatMinutesWarning(minutesWarningTable(settled));
     writeFileSync(join(values.tracking, 'results.md'), report + '\n');
-    writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary,
+    writeFileSync(join(values.tracking, 'results.json'), JSON.stringify({ createdAt: new Date().toISOString(), days, summary, minutesWarning: minutesWarningTable(settled),
       shadow: { shadows: shadow.shadows, official: shadow.official }, disagreement: shadow.disagreement, lines: settled, shadowLines,
       race: { since: race.since, sections: race.sections, boards: race.boards }, bookmakerSplit: split, bookmakerOfDay, injuryComparison: injuries, blowout, raceLines,
       raceHighlightLines: raceHighlightLines.map(compactRaceHighlight) }, null, 2));

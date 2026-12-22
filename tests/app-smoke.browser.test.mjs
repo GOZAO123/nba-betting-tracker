@@ -224,7 +224,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.ok(await page.locator('#resCalib svg circle').count() >= 3);
       assert.match(await page.locator('#resProfit + .hkr-legend').innerText(), /Closing board highlights[\s\S]*Early board highlights[\s\S]*Range of luck/);
       if (viewport.width > 600) { await page.locator('#resProfit').scrollIntoViewIfNeeded(); await page.screenshot({ path: '/tmp/nba-legend.png', fullPage: true }); }
-      assert.match(await page.innerText('#resBreak'), /MARKET[\s\S]*SIDE[\s\S]*VALUE/);
+      assert.match(await page.innerText('#resBreak'), /MARKET[\s\S]*SIDE[\s\S]*VALUE[\s\S]*MINUTES WARNING/);
       assert.match(await page.innerText('#resBreak'), /MARKET\s+ROI/, 'breakdown says its numbers are ROI');
       assert.ok(await page.locator('#resBreak .rb-row .rb-mid').count() >= 3, 'breakdown bars grow from a centre line');
 
