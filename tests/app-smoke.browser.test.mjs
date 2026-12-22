@@ -233,7 +233,9 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       // League groups (20 Dec): closed buttons, ordered by first face-off; the Liiga one has a highlight.
       await page.waitForSelector('.hk-lg-btn', { timeout: 10000 });
       assert.equal(await page.locator('.hk2-card').count(), 0, 'leagues start closed');
-      assert.deepEqual(await page.locator('.hk-lg-name').allInnerTexts(), ['🇫🇮 Liiga', '🇺🇸 NHL']);
+      assert.deepEqual(await page.locator('.hk-lg-name').allInnerTexts(), ['Liiga', 'NHL']);
+      assert.equal(await page.locator('.hk-lg-name .lg-flag svg').count(), 2, 'each league button has a drawn flag');
+      if (viewport.width > 600) await page.locator('.hk-lg-name').first().locator('xpath=../..').screenshot({ path: '/tmp/flags.png' });
       assert.match(await page.locator('.hk-lg-btn').first().innerText(), /1 game[\s\S]*★ 2/);
       await page.click('.hk-lg-btn[data-league="Liiga"]');
       assert.equal(await page.locator('.hk2-card').count(), 1, 'one league open');
