@@ -551,6 +551,7 @@ button.primary{background:#3ee6a0;border-color:#3ee6a0;color:#04140c;font-weight
 @media(min-width:701px){.res-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .res-warn{margin:10px 4px 0;font-size:.75rem;line-height:1.45;color:#ffc457}.res-warn:empty{display:none}
 #resBreak{background:#0f1b2e;border:1px solid #1d2f4d;border-radius:16px;padding:14px}
+.min-warn{color:#ffb35c;font-weight:700;font-size:.85em;cursor:help}
 .rb-label{display:flex;justify-content:space-between;font-size:.7rem;font-weight:800;letter-spacing:1px;color:#8ea3c2;margin:12px 0 6px}
 .rb-row{display:grid;grid-template-columns:58px 56px minmax(0,1fr) 64px;align-items:center;gap:8px;min-height:30px}
 .rb-row.small{opacity:.55}
@@ -998,11 +999,13 @@ $('updateAppButton').addEventListener('click',async()=>{
   const q=$b('boardSearch').value.trim().toLowerCase(),m=$b('boardMarket').value,sort=$b('boardSort').value;
   let rows=(board.rows||[]).filter(r=>(!q||String(r.p).toLowerCase().includes(q))&&(!m||r.m===m));
   const flagged=r=>r.r||(r.i&&r.i!=='out')?1:0;
+  const minWarn=r=>{const f=Number(r.f),l=Number(r.l);return f>0&&l>0&&(r.s==='under'?l>=1.6*f:r.s==='over'?f>=1.6*l:false)}; // owner 22 Dec: tracking-only minutes warning
   rows=rows.slice().sort(sort==='time'?(a,b)=>String(a.t).localeCompare(String(b.t))||String(a.p).localeCompare(String(b.p)):(a,b)=>(b.h-a.h)||(flagged(a)-flagged(b))||(b.v??-9)-(a.v??-9));
   for(const r of rows.slice(0,500)){
    const tr=el('tr');if(r.h)tr.className='hl';
-   const note=r.r?'role change':r.i&&r.i!=='out'?r.i:'';
-   tr.append(el('td',tip(r.t)),el('td',r.tm||'–'),el('td',r.p+(note?' · '+note:'')),el('td',r.m),el('td',r.l,'num'),
+   const note=r.r?'role change':r.i&&r.i!=='out'?r.i:'';const mw=minWarn(r);
+   const who=el('td',r.p+(note?' · '+note:''));if(mw){const w=el('span',' ⚠ minutes?','min-warn');w.title="Betano's line is far from our forecast: often news about this player's minutes that the model hasn't seen. Tracking only.";who.append(w)}
+   tr.append(el('td',tip(r.t)),el('td',r.tm||'–'),who,el('td',r.m),el('td',r.l,'num'),
     el('td',r.f===null||r.f===undefined?'–':Number(r.f).toFixed(1),'num'),el('td',r.po===null||r.po===undefined||!r.s?'–':pc(sideChances(r).blend),'num'),
     el('td',`${Number(r.o).toFixed(2)} / ${Number(r.u).toFixed(2)}`),el('td',r.s||'–'),el('td',pct(r.v),'num '+((r.v??-1)>0?'pos':'neg')),
     el('td',resText(r),'res-'+(r.res||'pending')));
@@ -1201,7 +1204,8 @@ $('updateAppButton').addEventListener('click',async()=>{
   if(!decided(list).length)return empty(box,'Nothing settled yet for these highlights.');
   box.append(el('p','Bars grow left for losses, right for profit; the number is the ROI. Faded rows have fewer than 5 settled lines.','muted res-note'));
   const groups=[['MARKET',r=>r.m,['PTS','REB','AST','3PT','PR','PA','RA','PRA']],['SIDE',r=>r.s==='over'?'Over':'Under',['Over','Under']],
-   ['VALUE',r=>r.v>=0.10?'10%+':r.v>=0.06?'6–10%':'3–6%',['3–6%','6–10%','10%+']]];
+   ['VALUE',r=>r.v>=0.10?'10%+':r.v>=0.06?'6–10%':'3–6%',['3–6%','6–10%','10%+']],
+   ['MINUTES WARNING',r=>{const f=Number(r.f),l=Number(r.l);return f>0&&l>0&&(r.s==='under'?l>=1.6*f:r.s==='over'?f>=1.6*l:false)?'⚠ Warning':'No warning'},['⚠ Warning','No warning']]];
   for(const [label,key,order] of groups){
    {const lb=el('div',null,'rb-label');lb.append(el('span',label),el('span','ROI'));box.append(lb)}
    for(const k of order){const sub=list.filter(r=>key(r)===k);if(!sub.length)continue;const st=stats(sub);
