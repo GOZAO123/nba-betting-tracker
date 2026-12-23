@@ -1655,8 +1655,8 @@ $('updateAppButton').addEventListener('click',async()=>{
  // Benchmarks (owner, 20 Dec): always Betano's favourite / always the model's favourite, 1u each.
  function benchRows(){const lg=$h('hkrLeague').value,d=hkPeriod();return (data?.bench||[]).filter(b=>(!lg||b[1]===lg)&&(!d||b[0]===d))}
  const pk1=(b,i)=>Number.isFinite(b[i])?(b[i+1]?b[i]-1:-1):0;
- // 'p' = both model picks (1X2 + total goals), 'x' = 1X2 pick, 't' = total-goals pick (owner, 23 Dec).
- const benchPf=(b,k)=>k==='b'?(b[4]?b[3]-1:-1):k==='m'?(b[7]?b[6]-1:-1):k==='x'?pk1(b,12):k==='t'?pk1(b,16):pk1(b,12)+pk1(b,16);
+ // 'p' = both model picks (1X2 + total goals), 'x' = 1X2 pick, 't' = total-goals pick, 'o' = the better-value one of the two (owner, 23 Dec).
+ const benchPf=(b,k)=>k==='b'?(b[4]?b[3]-1:-1):k==='m'?(b[7]?b[6]-1:-1):k==='x'?pk1(b,12):k==='t'?pk1(b,16):k==='o'?pk1(b,8):pk1(b,12)+pk1(b,16);
  const hasPick=b=>Number.isFinite(b[12])||Number.isFinite(b[16]);
  function compareR(list,bench){
   const box=$h('hkrCompare');box.replaceChildren();
@@ -1666,6 +1666,7 @@ $('updateAppButton').addEventListener('click',async()=>{
    ["Always the model's favourite",bench.length,bench.filter(b=>b[7]).length,bench.reduce((s,b)=>s+benchPf(b,'m'),0)],
    ["Model's 1X2 pick, every game",bench.filter(b=>Number.isFinite(b[12])).length,bench.filter(b=>Number.isFinite(b[12])&&b[13]).length,bench.reduce((s,b)=>s+benchPf(b,'x'),0)],
    ["Model's total-goals pick, every game",bench.filter(b=>Number.isFinite(b[16])).length,bench.filter(b=>Number.isFinite(b[16])&&b[17]).length,bench.reduce((s,b)=>s+benchPf(b,'t'),0)],
+   ["Model's best of the two (one bet a game)",bench.filter(b=>Number.isFinite(b[8])).length,bench.filter(b=>Number.isFinite(b[8])&&b[9]).length,bench.reduce((s,b)=>s+benchPf(b,'o'),0)],
    ["Both model picks",bench.filter(b=>Number.isFinite(b[12])).length+bench.filter(b=>Number.isFinite(b[16])).length,bench.filter(b=>Number.isFinite(b[12])&&b[13]).length+bench.filter(b=>Number.isFinite(b[16])&&b[17]).length,bench.reduce((s,b)=>s+benchPf(b,'p'),0)]];
   const table=el('table',null,'hk-table'),head=el('tr');
   for(const h of ['Strategy (1u each)','Bets','Won','Profit','ROI'])head.append(el('th',h));table.append(head);
