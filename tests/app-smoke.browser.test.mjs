@@ -319,6 +319,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       const cmp = await page.innerText('#hkrCompare');
       assert.match(cmp, /Model's 1X2 pick, every game\s+2\s+2 \(100%\)\s+\+2\.40u/);
       assert.match(cmp, /Model's total-goals pick, every game\s+2\s+1 \(50%\)\s+−0\.10u/);
+      assert.match(cmp, /Model's best of the two \(one bet a game\)\s+2\s+1 \(50%\)\s+\+0\.30u/);
       assert.match(cmp, /Both model picks\s+4\s+3 \(75%\)\s+\+2\.30u/);
       assert.equal(await page.locator('#hkrCompare tr').nth(4).locator('td').nth(4).getAttribute('class'), 'hkr-hit', 'positive ROI in green');
       assert.equal(await page.locator('#hkrProfit svg .line-bp').count(), 1);
