@@ -49,6 +49,12 @@ function slateDayOf(iso) {
   return hour >= 6 ? fmt(ms) : fmt(ms - 7 * 3600000);
 }
 
+// A snapshot can already carry the next slate's first game (22 Dec 23:45 UTC: Portland, tip-off
+// 00:30 UTC on 24 Dec = slate 23 Dec). A board keeps only its own slate's games.
+export function slateLines(lines, day) {
+  return lines.filter(l => { const t = Date.parse(l.startTime ?? ''); return Number.isFinite(t) && slateDayOf(new Date(t).toISOString()) === day; });
+}
+
 // Odds files by slate day: the first one taken from 10:00 Lisbon is the decision snapshot,
 // the last one is the closing snapshot (when it is a different file).
 export function snapshotsBySlate(files) {
@@ -323,7 +329,7 @@ export function run(argv) {
       if (!existsSync(file)) {
         const injuryFile = join(injuryDir, `snapshot-injuries-${stamp}.json`);
         const injuries = existsSync(injuryFile) ? JSON.parse(readFileSync(injuryFile, 'utf8')) : null;
-        const lines = readLines(entry.name);
+        const lines = slateLines(readLines(entry.name), snap.day);
         const board = buildBoard(store, loadModel(), lines, { injuries });
         const bookmaker = lines.find(l => l.bookmaker)?.bookmaker ?? null;
         writeFileSync(file, JSON.stringify(decisionRecord(board, { day: snap.day, decision: entry, bookmaker }), null, 2));
