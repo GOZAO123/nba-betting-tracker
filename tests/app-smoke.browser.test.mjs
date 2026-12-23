@@ -47,7 +47,7 @@ const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ da
     history: [{ d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: '1X2', sel: '1', p: 0.5, o: 2.1, v: 0.05, res: 'win', pf: 1.1, c: 2.0, cq: 0.48, sc: [4, 2] },
       { d: DAY, lg: 'Liiga', t: `${DAY}T16:30:00Z`, h: 'Team A', a: 'Team B', mk: 'TOT', sel: 'U', ln: 5.5, p: 0.56, o: 1.85, v: 0.036, res: 'loss', pf: -1 },
       { d: '2026-12-01', lg: 'NHL', t: '2026-12-01T00:30:00Z', h: 'AAA', a: 'BBB', mk: '1X2', sel: '2', p: 0.4, o: 2.8, v: 0.12, res: 'loss', pf: -1, sc: [3, 3], fx: [4, 3, 'OT'] }],
-    bench: [[DAY, 'Liiga', 0, 2.1, 1, 0, 2.1, 1, 1.85, 0, 'U5.5', 0.036], [DAY, 'NHL', 2, 1.8, 0, 0, 2.3, 1, 2.3, 1, '1', 0.04], ['2026-12-01', 'NHL', 0, 1.9, 1, 2, 2.0, 0]],
+    bench: [[DAY, 'Liiga', 0, 2.1, 1, 0, 2.1, 1, 1.85, 0, 'U5.5', 0.036, 2.1, 1, '1', 0.01, 1.85, 0, 'U5.5', 0.036], [DAY, 'NHL', 2, 1.8, 0, 0, 2.3, 1, 2.3, 1, '1', 0.04, 2.3, 1, '1', 0.04, 1.9, 1, 'O5.5', -0.02], ['2026-12-01', 'NHL', 0, 1.9, 1, 2, 2.0, 0]],
     calib: { all: Array.from({ length: 10 }, (_, i) => (i === 4 ? [3, 1.4, 2] : [0, 0, 0])), hl: Array.from({ length: 10 }, (_, i) => (i === 5 ? [2, 1.06, 1] : [0, 0, 0])) } },
   [`users/U1/researchBoards/results`]: { schemaVersion: 1, updatedAt: '2026-12-10T08:00:00Z', months: ['2026-12'],
     days: ['2026-12-07', '2026-12-08', '2026-12-09'].map(d => ({ d, calib: Array.from({ length: 10 }, (_, i) => (i >= 4 && i <= 6 ? [20, 20 * (i / 10 + 0.05), 10 + i] : [0, 0, 0])) })) },
@@ -268,7 +268,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       await page.selectOption('#hkDay', '2026-12-02');
       await page.click('.hk-lg-btn[data-league="DEL"]');
       const pickCard = page.locator('.hk2-card.pk');
-      assert.match(await pickCard.locator('.hk2-band.pick').innerText(), /◆ MODEL'S PICK · 2 Pick Away @ 3\.10[\s\S]*\+2% value/);
+      assert.match(await pickCard.locator('.hk2-band.pick').innerText(), /◆ MODEL'S PICKS · 2 Pick Away @ 3\.10 · Over 5\.5 @ 2\.05[\s\S]*\+2% · −4% value/);
       assert.match(await pickCard.locator('.hk2-box.pick').innerText(), /◆[\s\S]*2 · fair/);
       assert.equal(await pickCard.locator('.hk2-band:not(.pick)').count(), 0, 'no green highlight band');
       if (viewport.width < 600) await pickCard.screenshot({ path: '/tmp/pick.png' });
@@ -315,8 +315,11 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(await page.innerText('#hkrCompare'), /Always Betano's favourite\s+3\s+2 \(67%\)\s+\+1\.00u[\s\S]*Always the model's favourite\s+3\s+2 \(67%\)\s+\+1\.40u/);
       assert.equal(await page.locator('#hkrProfit svg .line-bf').count(), 1);
       assert.equal(await page.locator('#hkrProfit svg .line-mf').count(), 1);
-      // Model's best-value pick in every game (owner, 21 Dec): −1 and +1.30 over the two games that have one.
-      assert.match(await page.innerText('#hkrCompare'), /Model's best-value pick, every game\s+2\s+1 \(50%\)\s+\+0\.30u/);
+      // Two model picks per game (owner, 23 Dec): 1X2 +1.10 +1.30; totals −1 +0.90; both 4 bets 3 won +2.30.
+      const cmp = await page.innerText('#hkrCompare');
+      assert.match(cmp, /Model's 1X2 pick, every game\s+2\s+2 \(100%\)\s+\+2\.40u/);
+      assert.match(cmp, /Model's total-goals pick, every game\s+2\s+1 \(50%\)\s+−0\.10u/);
+      assert.match(cmp, /Both model picks\s+4\s+3 \(75%\)\s+\+2\.30u/);
       assert.equal(await page.locator('#hkrCompare tr').nth(4).locator('td').nth(4).getAttribute('class'), 'hkr-hit', 'positive ROI in green');
       assert.equal(await page.locator('#hkrProfit svg .line-bp').count(), 1);
       await page.selectOption('#hkrPeriod', DAY);
