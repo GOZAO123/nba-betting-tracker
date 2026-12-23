@@ -940,8 +940,11 @@ $('updateAppButton').addEventListener('click',async()=>{
   const nums=el('div',null,'tn-nums');
   const num=(value,label,cls)=>{const d=el('div');d.append(el('div',value,'tn-num'+(cls?' '+cls:'')),el('div',label,'tn-cap'));nums.append(d)};
   const hr=board.highlightResults||{};
-  num(String(games.length),games.length===1?'game':'games');
-  num(String(board.highlighted??0),'highlights','accent');
+  // Owner (23 Dec): count every game on the board; the list passed in holds only games with highlights.
+  const keyOf=r=>r.g||[r.tm,r.op].filter(Boolean).sort().join('|')||r.t;
+  const allGames=new Set((board.rows||[]).map(keyOf)).size||games.length;
+  num(String(allGames),allGames===1?'game':'games');
+  num(String(board.highlighted??0),games.length&&games.length<allGames?`highlights in ${games.length} games`:'highlights','accent');
   const next=games.filter(g=>g.info.state==='pre').map(g=>Date.parse(g.info.start)).filter(Number.isFinite).sort((a,b)=>a-b)[0];
   if(hr.won||hr.lost)num(`${hr.won} / ${hr.lost}`,'won / lost');
   else if(next){const mins=Math.max(0,Math.round((next-Date.now())/60000));num(`${Math.floor(mins/60)}:${String(mins%60).padStart(2,'0')}`,'to first tip-off')}
