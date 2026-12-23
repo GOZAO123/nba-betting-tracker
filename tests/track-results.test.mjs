@@ -13,3 +13,10 @@ test('minutes warning: line far above the forecast on an under, far below on an 
   assert.deepEqual(t.fair.map((r) => [r.name, r.lines, r.wins, r.minutesSwing5]), [['Warning', 1, 1, 1], ['No warning', 1, 0, 1]]);
   assert.equal(t.all[0].lines, 2);
 });
+
+test('a board keeps only its own slate\'s games (22 Dec: Portland on the 23 Dec slate froze into 22 Dec)', async () => {
+  const { slateLines } = await import('../odds/track-results.mjs');
+  const lines = [{ startTime: '2026-12-23T00:00:00Z' }, { startTime: '2026-12-23T03:30:00Z' }, { startTime: '2026-12-24T00:30:00Z' }, { startTime: null }];
+  assert.deepEqual(slateLines(lines, '2026-12-22').map((l) => l.startTime), ['2026-12-23T00:00:00Z', '2026-12-23T03:30:00Z']);
+  assert.deepEqual(slateLines(lines, '2026-12-23').map((l) => l.startTime), ['2026-12-24T00:30:00Z']);
+});
