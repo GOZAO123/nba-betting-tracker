@@ -143,7 +143,11 @@ export function delTeamSlugs(html) {
   return [...new Set([...html.matchAll(/href="\/teams\/([a-z0-9-]+)\/(?:uebersicht|spielplan)"/g)].map((m) => m[1]))].sort();
 }
 
-export function parseDelTeamPage(html) {
+// The DEL team pages show no 'live' marker: a game in progress already has two scores (23 Dec:
+// three DEL games at the 2nd intermission were settled 2-0, 1-0, 0-0). So two scores count as the
+// final only 3 hours after face-off (60 minutes, overtime, shootout and breaks fit well inside).
+export const DEL_FINAL_AFTER_MS = 3 * 3600 * 1000;
+export function parseDelTeamPage(html, { nowMs = Date.now() } = {}) {
   const out = [];
   for (const m of html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
     const row = m[1];
@@ -159,7 +163,8 @@ export function parseDelTeamPage(html) {
     const [, dd, mm, yyyy, hh, mi] = dt;
     const hasTime = hh !== undefined;
     const startMs = berlinToUtcMs(+yyyy, +mm, +dd, hasTime ? +hh : 19, hasTime ? +mi : 30);
-    const finished = scores.length === 2;
+    const hasScores = scores.length === 2;
+    const finished = hasScores && nowMs >= startMs + DEL_FINAL_AFTER_MS;
     out.push({
       league: 'DEL',
       id: `DEL-${yyyy}${mm}${dd}-${names[0]}-${names[1]}`,
@@ -170,7 +175,7 @@ export function parseDelTeamPage(html) {
       homeGoals: finished ? scores[0] : null,
       awayGoals: finished ? scores[1] : null,
       decidedIn: finished ? (tag ?? 'REG') : null,
-      status: finished ? 'final' : 'scheduled',
+      status: finished ? 'final' : hasScores || nowMs >= startMs ? 'live' : 'scheduled',
     });
   }
   return out;
@@ -186,7 +191,7 @@ export async function fetchDelSeason(opts = {}) {
   const slugs = delTeamSlugs(await getText('https://www.penny-del.org/spiele', opts));
   const games = new Map();
   for (const slug of slugs) {
-    for (const g of parseDelTeamPage(await getText(`https://www.penny-del.org/teams/${slug}/spielplan`, opts))) {
+    for (const g of parseDelTeamPage(await getText(`https://www.penny-del.org/teams/${slug}/spielplan`, opts), opts)) {
       const prev = games.get(g.id);
       if (!prev || (g.startTimeKnown && !prev.startTimeKnown)) games.set(g.id, g);
     }

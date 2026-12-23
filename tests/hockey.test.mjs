@@ -28,10 +28,20 @@ test('DEL team page parser and Berlin time', () => {
     <h6 class="team-meta__name">${h}</h6><h6 class="team-meta__name">${a}</h6>${score}</td></tr>`;
   const html = row('06.12.2026', 'Team A', 'Team B', '<span class="team-result__score team-result__score--win">5</span> - <span class="team-result__score ">4</span> (OT)')
     + row('18.12.2026 19:30', 'Team B', 'Team C', '');
-  const [g1, g2] = parseDelTeamPage(html);
-  assert.equal(g1.decidedIn, 'OT'); assert.equal(g1.homeGoals, 5);
+  const [g1, g2] = parseDelTeamPage(html, { nowMs: Date.parse('2026-12-10T12:00:00Z') });
+  assert.equal(g1.decidedIn, 'OT'); assert.equal(g1.homeGoals, 5); assert.equal(g1.status, 'final');
   assert.equal(g2.status, 'scheduled'); assert.equal(new Date(g2.startMs).toISOString(), '2026-12-18T18:30:00.000Z');
   assert.equal(new Date(berlinToUtcMs(2026, 7, 1, 19, 30)).toISOString(), '2026-07-01T17:30:00.000Z'); // summer time
+});
+
+test('DEL: a score shown during the game is not the final (23 Dec: settled at the 2nd intermission)', () => {
+  const html = `<tr><td class="team-result__date">23.12.2026 19:30</td><td class="team-result__vs"><h6 class="team-meta__name">Adler Mannheim</h6>
+    <h6 class="team-meta__name">Straubing Tigers</h6><span class="team-result__score">2</span> - <span class="team-result__score">0</span></td></tr>`;
+  const at = (iso) => parseDelTeamPage(html, { nowMs: Date.parse(iso) })[0];
+  assert.deepEqual([at('2026-12-23T18:00:00Z').status, at('2026-12-23T18:00:00Z').homeGoals, at('2026-12-23T18:00:00Z').decidedIn], ['live', null, null]);
+  assert.equal(at('2026-12-23T21:29:00Z').status, 'live');
+  assert.deepEqual([at('2026-12-23T21:31:00Z').status, at('2026-12-23T21:31:00Z').homeGoals], ['final', 2]);
+  assert.equal(at('2026-12-23T17:00:00Z').status, 'live'); // two scores before face-off: still not final
 });
 
 test('slate day rolls over at 06:00 Lisbon', () => {
