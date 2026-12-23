@@ -46,9 +46,14 @@ test('benchmarks: Betano favourite = lowest 1X2 price, model favourite = highest
   const { bench } = trackingOf([f], new Map([['g1', draw]]), { g1: price });
   assert.deepEqual(bench[0].slice(0, 8), ['2026-12-19', 'Liiga', 0, 2.0, 0, 2, 3.1, 0], 'draw after 60 minutes: both favourites lose');
   // Best-value pick: away 0.48 × 3.1 − 1 = +48.8% is the best priced line (no totals prices here).
-  assert.deepEqual(bench[0].slice(8), [3.1, 0, '2', 0.488]);
+  assert.deepEqual(bench[0].slice(8, 12), [3.1, 0, '2', 0.488]);
+  // Two picks per game (owner, 23 Dec): the 1X2 pick is the same line; no totals prices, so no totals pick.
+  assert.deepEqual(bench[0].slice(12), [3.1, 0, '2', 0.488, null, null, null, null]);
+  const withTot = trackingOf([f], new Map([['g1', draw]]), { g1: { ...price, odds: { ...price.odds, o55: 2.4, u55: 1.6 } } }).bench[0];
+  // Over 5.5: 0.45 x 2.4 - 1 = +8%; Under: 0.55 x 1.6 - 1 = -12%. 3-2 after OT = 2-2 after 60 minutes: under wins.
+  assert.deepEqual(withTot.slice(16), [2.4, 0, 'O5.5', 0.08]);
   const away = { id: 'g1', status: 'final', homeGoals: 1, awayGoals: 4, decidedIn: 'REG' };
-  assert.deepEqual(trackingOf([f], new Map([['g1', away]]), { g1: price }).bench[0].slice(4), [0, 2, 3.1, 1, 3.1, 1, '2', 0.488]);
+  assert.deepEqual(trackingOf([f], new Map([['g1', away]]), { g1: price }).bench[0].slice(4, 12), [0, 2, 3.1, 1, 3.1, 1, '2', 0.488]);
   assert.deepEqual(trackingOf([f], new Map(), { g1: price }).bench, [], 'not settled: left out');
   assert.deepEqual(trackingOf([f], new Map([['g1', away]]), { g1: { ...price, odds: { p1: 2.0, px: 4.0 } } }).bench, [], 'missing price: left out');
 });

@@ -92,9 +92,13 @@ export function trackingOf(forecasts, gamesById, prices) {
       // The model's pick in every game (owner, 21 Dec): the priced line with the best value, 1X2 or
       // total goals, even below the +3% highlight bar. [8] price, [9] won, [10] line, [11] value.
       const priced = lines.filter((l) => Number.isFinite(l.o) && Number.isFinite(l.v) && (l.res === 'win' || l.res === 'loss'));
-      const best = priced.reduce((b, l) => (!b || l.v > b.v ? l : b), null);
+      const top = (ls) => ls.reduce((b, l) => (!b || l.v > b.v ? l : b), null);
+      const best = top(priced);
+      // Owner (23 Dec): the model picks one 1X2 bet and one total-goals bet in every game, tracked
+      // apart. [12..15] best-value 1X2 line, [16..19] best-value total line (price, won, line, value).
+      const pick4 = (l) => (l ? [l.o, l.res === 'win' ? 1 : 0, l.mk === '1X2' ? l.sel : `${l.sel}${l.ln}`, l.v] : [null, null, null, null]);
       bench.push([f.slateDay, f.league, bi, x[bi].o, x[bi].res === 'win' ? 1 : 0, mi, x[mi].o, x[mi].res === 'win' ? 1 : 0,
-        ...(best ? [best.o, best.res === 'win' ? 1 : 0, best.mk === '1X2' ? best.sel : `${best.sel}${best.ln}`, best.v] : [])]);
+        ...pick4(best), ...pick4(top(priced.filter((l) => l.mk === '1X2'))), ...pick4(top(priced.filter((l) => l.mk === 'TOT')))]);
     }
     for (const l of lines) {
       if (l.res === 'win' || l.res === 'loss') {

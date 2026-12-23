@@ -1454,23 +1454,27 @@ $('updateAppButton').addEventListener('click',async()=>{
   const f=favOf(g),hls=hlLines(g),done=g.state==='settled';
   // The model's pick in every game (owner, 21 Dec): the priced line with the best value, even
   // below the highlight bar; marked in purple (◆), apart from the green ★ highlight.
-  const pick=(g.lines||[]).filter(l=>Number.isFinite(l.o)&&Number.isFinite(l.v)).reduce((b,l)=>!b||l.v>b.v?l:b,null);
+  // Owner (23 Dec): two picks per game, the best-value 1X2 bet and the best-value total-goals bet.
+  const priced=(g.lines||[]).filter(l=>Number.isFinite(l.o)&&Number.isFinite(l.v));
+  const topV=ls=>ls.reduce((b,l)=>!b||l.v>b.v?l:b,null);
+  const pickX=topV(priced.filter(l=>l.mk==='1X2')),pickT=topV(priced.filter(l=>l.mk==='TOT'));
+  const picks=[pickX,pickT].filter(Boolean);
   const betText=l=>`${shortBet(l)==='X'?'X draw':l.mk==='1X2'?l.sel+' '+(l.sel==='1'?g.home:g.away):(l.sel==='O'?'Over ':'Under ')+l.ln} @ ${l.o.toFixed(2)}`;
-  const c=el('article',null,'hk2-card'+(hls.length?' hl':pick?' pk':''));
+  const c=el('article',null,'hk2-card'+(hls.length?' hl':picks.length?' pk':''));
   // Owner (21 Dec): highlight and pick in the same layout; both bands stack when they differ.
-  const pickIsHl=!!pick&&hls.includes(pick);
+  const extra=picks.filter(l=>!hls.includes(l));
   if(hls.length){
    const band=el('div',null,'hk2-band');
-   // The ◆ sits next to the highlighted bet that is also the model's pick (with the current rules the pick
-   // is always one of a game's highlights; a separate purple band below appears only if that ever changes).
-   band.append(el('span','★ HIGHLIGHT · '+hls.map(l=>betText(l)+(l===pick?' ◆':'')).join(' · ')),el('span',hls.map(l=>pv(l.v)).join(' · ')+' value'));
-   if(pickIsHl)band.title="◆ = also the model's best-value pick in this game";
+   // The ◆ sits next to a highlighted bet that is also one of the model's picks; picks that are not
+   // highlights (e.g. the total-goals pick when only the 1X2 is highlighted) get the purple band below.
+   band.append(el('span','★ HIGHLIGHT · '+hls.map(l=>betText(l)+(picks.includes(l)?' ◆':'')).join(' · ')),el('span',hls.map(l=>pv(l.v)).join(' · ')+' value'));
+   if(hls.some(l=>picks.includes(l)))band.title="◆ = also one of the model's picks in this game";
    c.append(band);
   }
-  if(pick&&!pickIsHl){
-   const band=el('div',null,'hk2-band pick');band.title="The model's best-value bet in this game at Betano's 12:00 price. Below the +3% highlight bar: tracked in Results → Hockey, not a highlight.";
-   const res=pick.res==='win'?' ✓':pick.res==='loss'?' ✗':'';
-   band.append(el('span',`◆ MODEL'S PICK · ${betText(pick)}${res}`),el('span',pv(pick.v)+' value'));
+  if(extra.length){
+   const band=el('div',null,'hk2-band pick');band.title="The model's best-value 1X2 bet and best-value total-goals bet in this game at Betano's 12:00 price. Below the +3% highlight bar: tracked in Results → Hockey, not highlights.";
+   const res=l=>l.res==='win'?' ✓':l.res==='loss'?' ✗':'';
+   band.append(el('span',`◆ MODEL'S PICK${extra.length>1?'S':''} · `+extra.map(l=>betText(l)+res(l)).join(' · ')),el('span',extra.map(l=>pv(l.v)).join(' · ')+' value'));
    c.append(band);
   }
   const body=el('div',null,'hk2-body');
@@ -1498,7 +1502,7 @@ $('updateAppButton').addEventListener('click',async()=>{
    const b=el('div',null,'hk2-box r'+rank+(hit?' hit':done?' miss':''));
    b.setAttribute('aria-label',`${sel}: fair ${fair(p)}, Betano ${Number.isFinite(o)?o.toFixed(2):'no price'}`);
    if(star.has(sel)){b.classList.add('hlb');b.append(el('span','★','hk2-star'))}
-   if(pick?.mk==='1X2'&&pick.sel===sel){b.classList.add('pick');b.append(el('span','◆','hk2-pick'))}
+   if(pickX?.sel===sel){b.classList.add('pick');b.append(el('span','◆','hk2-pick'))}
    b.append(el('div',`${sel} · fair ${fair(p)}`,'hk2-fair'));
    const price=el('div',null,'hk2-odds');
    if(Number.isFinite(o)){const v=p*o-1;price.append(document.createTextNode(o.toFixed(2)+' '),el('span',v>0?'▲':'▼',v>0?'up':'down'))}else price.textContent='–';
@@ -1523,7 +1527,7 @@ $('updateAppButton').addEventListener('click',async()=>{
   for(const [ln,p] of [[4.5,g.o45],[5.5,g.o55],[6.5,g.o65]]){
    if(!Number.isFinite(p))continue;
    const row=el('div',null,'hk2-row');
-   const pk=pick?.mk==='TOT'&&pick.ln===ln?pick.sel:null;
+   const pk=pickT?.ln===ln?pickT.sel:null;
    const mark=totStar.has('O'+ln)?' ★':totStar.has('U'+ln)?' ★ under':'';
    const pmark=pk==='O'?' ◆':pk==='U'?' ◆ under':'';
    if(pk)row.classList.add('pick');
@@ -1650,15 +1654,19 @@ $('updateAppButton').addEventListener('click',async()=>{
  }
  // Benchmarks (owner, 20 Dec): always Betano's favourite / always the model's favourite, 1u each.
  function benchRows(){const lg=$h('hkrLeague').value,d=hkPeriod();return (data?.bench||[]).filter(b=>(!lg||b[1]===lg)&&(!d||b[0]===d))}
- const benchPf=(b,k)=>k==='b'?(b[4]?b[3]-1:-1):k==='m'?(b[7]?b[6]-1:-1):(Number.isFinite(b[8])?(b[9]?b[8]-1:-1):0);
- const hasPick=b=>Number.isFinite(b[8]);
+ const pk1=(b,i)=>Number.isFinite(b[i])?(b[i+1]?b[i]-1:-1):0;
+ // 'p' = both model picks (1X2 + total goals), 'x' = 1X2 pick, 't' = total-goals pick (owner, 23 Dec).
+ const benchPf=(b,k)=>k==='b'?(b[4]?b[3]-1:-1):k==='m'?(b[7]?b[6]-1:-1):k==='x'?pk1(b,12):k==='t'?pk1(b,16):pk1(b,12)+pk1(b,16);
+ const hasPick=b=>Number.isFinite(b[12])||Number.isFinite(b[16]);
  function compareR(list,bench){
   const box=$h('hkrCompare');box.replaceChildren();
   const dec=list.filter(r=>r.res==='win'||r.res==='loss');
   const rows=[['★ Highlights',dec.length,dec.filter(r=>r.res==='win').length,list.reduce((s,r)=>s+(Number.isFinite(r.pf)?r.pf:0),0)],
    ["Always Betano's favourite",bench.length,bench.filter(b=>b[4]).length,bench.reduce((s,b)=>s+benchPf(b,'b'),0)],
    ["Always the model's favourite",bench.length,bench.filter(b=>b[7]).length,bench.reduce((s,b)=>s+benchPf(b,'m'),0)],
-   ["Model's best-value pick, every game",bench.filter(hasPick).length,bench.filter(b=>hasPick(b)&&b[9]).length,bench.reduce((s,b)=>s+benchPf(b,'p'),0)]];
+   ["Model's 1X2 pick, every game",bench.filter(b=>Number.isFinite(b[12])).length,bench.filter(b=>Number.isFinite(b[12])&&b[13]).length,bench.reduce((s,b)=>s+benchPf(b,'x'),0)],
+   ["Model's total-goals pick, every game",bench.filter(b=>Number.isFinite(b[16])).length,bench.filter(b=>Number.isFinite(b[16])&&b[17]).length,bench.reduce((s,b)=>s+benchPf(b,'t'),0)],
+   ["Both model picks",bench.filter(b=>Number.isFinite(b[12])).length+bench.filter(b=>Number.isFinite(b[16])).length,bench.filter(b=>Number.isFinite(b[12])&&b[13]).length+bench.filter(b=>Number.isFinite(b[16])&&b[17]).length,bench.reduce((s,b)=>s+benchPf(b,'p'),0)]];
   const table=el('table',null,'hk-table'),head=el('tr');
   for(const h of ['Strategy (1u each)','Bets','Won','Profit','ROI'])head.append(el('th',h));table.append(head);
   for(const [n,b,w,p] of rows){const tr=el('tr');tr.append(el('td',n),el('td',String(b)),el('td',b?`${w} (${Math.round(100*w/b)}%)`:'–'),el('td',b?units(p):'–'),el('td',b?pv(p/b):'–'));tr.children[3].className=tr.children[4].className=p>0?'hkr-hit':p<0?'hkr-miss':'';table.append(tr)}
@@ -1680,7 +1688,7 @@ $('updateAppButton').addEventListener('click',async()=>{
   f.svg.insertBefore(sv('path',{d:path([...top,...bottom])+'Z',class:'band'}),f.svg.firstChild);
   if(bench.length){f.svg.append(sv('path',{d:path(sb.map((x,i)=>[fx(i),f.y(x)])),class:'line-bf'}),sv('path',{d:path(sm.map((x,i)=>[fx(i),f.y(x)])),class:'line-mf'}));
    if(bench.some(hasPick))f.svg.append(sv('path',{d:path(sp.map((x,i)=>[fx(i),f.y(x)])),class:'line-bp'}));
-   const lg=$h('hkrLegend');for(const [c,t] of [['k-c','★ Highlights'],['k-bf',"Betano's favourite"],['k-mf',"Model's favourite"],['k-bp',"Model's best-value pick"],['k-band','Range of luck']]){if(c==='k-bp'&&!bench.some(hasPick))continue;const s=el('span',t,'hkr-key '+c);lg.append(s)}}
+   const lg=$h('hkrLegend');for(const [c,t] of [['k-c','★ Highlights'],['k-bf',"Betano's favourite"],['k-mf',"Model's favourite"],['k-bp',"Both model picks"],['k-band','Range of luck']]){if(c==='k-bp'&&!bench.some(hasPick))continue;const s=el('span',t,'hkr-key '+c);lg.append(s)}}
   const pts=series.map((x,i)=>[fx(i),f.y(x)]);f.svg.append(sv('path',{d:path(pts),class:'line-c'}));
   const last=pts.at(-1);f.svg.append(sv('circle',{cx:last[0],cy:last[1],r:3.5,class:'line-c-dot'}));
   const idx=[...new Set([0,Math.floor((days.length-1)/2),days.length-1])];
