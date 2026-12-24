@@ -86,6 +86,13 @@ test('the board fits the model once, forecasts matched players and highlights at
     const { lines } = readBetanoLines(ODDS, compactCatalogue(CATALOGUE));
     const board = buildBoard(s, model, lines.map(l => ({ ...l, startTime: '2100-01-06T00:30:00.000Z' })), { minValue: -1 });
     const bwin = buildBoard(s, model, lines.map(l => ({ ...l, bookmaker: 'bwin.pt', startTime: '2100-01-06T00:30:00.000Z' })), { minValue: -1 });
+    // NBA-40 review (24 Dec): research only marks the old rule's picks but highlights nothing.
+    const research = buildBoard(s, model, lines.map(l => ({ ...l, startTime: '2100-01-06T00:30:00.000Z' })), { minValue: -1, researchOnly: true });
+    assert.equal(research.researchOnly, true);
+    assert.equal(research.highlighted, 0);
+    assert.equal(research.rows.filter(r => r.highlight).length, 0);
+    assert.equal(research.rows.filter(r => r.ruleMatch).length, 1);
+    assert.equal(board.researchOnly, undefined);
     s.close();
     assert.equal(bwin.bookmaker, 'bwin.pt');
     assert.ok(bwin.assumptions.some(a => a.includes("bwin.pt's margin-free price")));

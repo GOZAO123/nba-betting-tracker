@@ -23,8 +23,10 @@ const boardDoc = { schemaVersion: 2, day: DAY, snapshotTakenAt: '2026-12-10T23:2
   modelVersion: 'best-v2', modelWeight: 0.5, minValue: 0.03, openLines: 5, players: 4, highlighted: 4, averageMargin: 0.14,
   assumptions: ['Probabilities are 50% model and 50% Betano.'], listedOut: [], uncertainPlayers: ['Unsure One (day-to-day)', 'Unsure Two (questionable)'], roleChangePlayers: ['Role Changer'], highlightResults: { won: 0, lost: 0 },
   rows: fixture.rows, morningHighlights: [] };
-const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ day: DAY, won: 0, lost: 0, openLines: 5, highlighted: 4 }] },
+const data = { [`users/U1/researchBoards/days`]: { schemaVersion: 2, days: [{ day: DAY, won: 0, lost: 0, openLines: 5, highlighted: 4 }, { day: '2026-12-09', won: 0, lost: 0, openLines: 5, highlighted: 0 }] },
   [`users/U1/researchBoards/${DAY}`]: boardDoc,
+  // NBA-40 review (24 Dec): a research-only board marks no highlights.
+  [`users/U1/researchBoards/2026-12-09`]: { ...boardDoc, day: '2026-12-09', researchOnly: true, highlighted: 0, rows: fixture.rows.map(r => ({ ...r, h: false })) },
   [`users/U1/researchBoards/tracking`]: { schemaVersion: 1, updatedAt: '2026-12-10T23:21:00Z', days: [DAY], summary: {} },
   // Results tab: 3 nights x 2 boards x 6 finished highlights (two on 'Tester 0': a stack), plus calibration counts.
   // Hockey tab: one synthetic slate, one finished game.
@@ -199,6 +201,16 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       await page.check('text=Hide started games');
       assert.match(await page.innerText('.hl-count'), /^1 of 4 highlights/, 'the live game is hidden');
       await page.uncheck('text=Hide started games');
+      // Research-only board (NBA-40 review, 24 Dec): a note instead of highlights, no filter buttons.
+      await page.selectOption('#boardDay', '2026-12-09');
+      await page.waitForSelector('.research-note');
+      assert.equal(await page.innerText('#hlHead'), 'Research only');
+      assert.equal(await page.locator('#hlControls .mchip').count(), 0);
+      assert.match(await page.innerText('.tonight'), /highlights · research only/);
+      assert.ok(await page.locator('#boardRows tr').count() > 1, 'every line is still listed');
+      if (viewport.width < 600) await page.locator('#boardHighlights').screenshot({ path: '/tmp/research.png' });
+      await page.selectOption('#boardDay', '');
+      await page.waitForSelector('.mchip.v10');
       // Value +10% button (owner, 24 Dec): only the PTS highlight has value 12%.
       await page.click('.mchip.v10');
       assert.match(await page.innerText('.hl-count'), /^1 of 4 highlights \(filtered\)/);

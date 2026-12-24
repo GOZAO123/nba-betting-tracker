@@ -45,3 +45,14 @@ test('disagreement table bands the model-minus-Betano gap on the board side', ()
   assert.equal(rows[1].happened, 0);
   assert.ok(Math.abs(rows[1].model - 0.75) < 1e-9);
 });
+
+test('NBA-40 review: R repeats the old +3% board rule and V10 keeps only +10% value, from 24 Dec', () => {
+  const R = SHADOWS.find(x => x.id === 'R'), V10 = SHADOWS.find(x => x.id === 'V10');
+  assert.equal(R.since, '2026-12-24');
+  assert.equal(V10.since, '2026-12-24');
+  // over 1.90 / under 1.90: Betano 50%. Model 60% -> 55% -> value 4.5%; model 72% -> 61% -> value 15.9%.
+  const mid = line({ modelPOver: 0.60, over: 1.9, under: 1.9, playerId: 1 });
+  const big = line({ modelPOver: 0.72, over: 1.9, under: 1.9, playerId: 2 });
+  assert.deepEqual(shadowHighlights([mid, big], R).map(l => l.playerId).sort(), [1, 2]);
+  assert.deepEqual(shadowHighlights([mid, big], V10).map(l => l.playerId), [2]);
+});

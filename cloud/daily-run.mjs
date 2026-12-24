@@ -175,6 +175,7 @@ export function dayDocument({ day, board, takenAt, lines, morning }, { teamAbbr 
   };
   return {
     schemaVersion: 2, day, snapshotTakenAt: takenAt, morningTakenAt: morning?.takenAt ?? null,
+    ...(board.researchOnly ? { researchOnly: true } : {}),   // NBA-40 review, 24 Dec: no highlights from this slate
     bookmaker: bookmakerOnDay(day, board.bookmaker ?? null),   // NBA-46: the app labels prices with it
     modelVersion: board.modelVersion, modelWeight: board.modelWeight, minValue: board.minValue,
     openLines: board.openLines ?? lines.length, players: board.players ?? null, highlighted: lines.filter(l => l.highlight).length,
