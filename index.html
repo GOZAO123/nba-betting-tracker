@@ -419,7 +419,7 @@ main{width:100%;min-width:0}
 .hl-chips{display:flex;flex-wrap:wrap;gap:6px}
 .mchip{padding:5px 10px;border-radius:999px;border:1px solid #344b67;background:#13233a;color:#c9d6e6;font-size:.85rem;min-height:32px}
 .mchip.on{background:#1f7a5a;border-color:#2fbf8a;color:#fff}
-.hl-opts{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:.88rem}
+.hl-opts{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:.88rem}.hl-opts .v10{flex:0 0 auto;min-width:0;padding:8px 16px}
 .hl-toggle{display:flex;align-items:center;gap:4px;color:#c9d6e6}
 .hl-count{margin:2px 0 6px;font-size:.84rem}
 .hl-legend{font-size:.8rem;margin:8px 0 4px}
@@ -788,7 +788,7 @@ $('updateAppButton').addEventListener('click',async()=>{
  const NBA_TO_ESPN=Object.fromEntries(Object.entries(ESPN_TO_NBA).map(([e,n])=>[n,e]));
  const MARKETS=['PTS','REB','AST','3PT','PR','PA','RA','PRA'];
  const store={get(k,d){try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
- const view={markets:new Set(store.get('board-hl-markets',[])),hideStarted:store.get('board-hl-hide-started',false)};
+ const view={markets:new Set(store.get('board-hl-markets',[])),hideStarted:store.get('board-hl-hide-started',false),value10:store.get('board-hl-value10',false)};
  let scoreboard={day:null,games:new Map(),at:0};
  const logoUrl=abbr=>{const e=(NBA_TO_ESPN[abbr]||abbr||'').toLowerCase();return /^[a-z]{2,4}$/.test(e)?`https://a.espncdn.com/i/teamlogos/nba/500/${e}.png`:null};
  function logo(abbr,size=22){
@@ -962,7 +962,10 @@ $('updateAppButton').addEventListener('click',async()=>{
   const opts=el('div',null,'hl-opts');
   const l=el('label',null,'hl-toggle');const i=document.createElement('input');i.type='checkbox';i.checked=view.hideStarted;
   i.addEventListener('change',()=>{view.hideStarted=i.checked;store.set('board-hl-hide-started',i.checked);renderHighlights()});
-  l.append(i,document.createTextNode(' Hide started games'));opts.append(l);
+  // Owner (24 Dec): a button to show only highlights with value +10% or more. Display filter only; the board itself is unchanged.
+  const v10=el('button','Value +10%','mchip v10'+(view.value10?' on':''));v10.type='button';v10.setAttribute('aria-pressed',String(view.value10));v10.title='Only highlights with value of +10% or more';
+  v10.addEventListener('click',()=>{view.value10=!view.value10;store.set('board-hl-value10',view.value10);renderHighlights()});
+  l.append(i,document.createTextNode(' Hide started games'));opts.append(v10,l);
   box.append(chips,opts);
  }
  function renderTonight(games){
@@ -1001,9 +1004,9 @@ $('updateAppButton').addEventListener('click',async()=>{
   renderTonight(games);
   if(!all.length){cards.append(el('p','No line reached the bar on this board. No pick is a valid answer.','muted'));return}
   const gameOfRow=new Map();rowGame.clear();for(const g of games)for(const r of g.rows){gameOfRow.set(r,g);rowGame.set(r,g.info)}
-  const keep=r=>(!view.markets.size||view.markets.has(r.m))&&!(view.hideStarted&&gameOfRow.get(r).info.state!=='pre');
+  const keep=r=>(!view.markets.size||view.markets.has(r.m))&&!(view.hideStarted&&gameOfRow.get(r).info.state!=='pre')&&!(view.value10&&!(r.v>=0.10));
   const shown=all.filter(keep);
-  cards.append(el('p',`${shown.length} of ${all.length} highlights${view.markets.size||view.hideStarted?' (filtered)':''}`,'muted hl-count'));
+  cards.append(el('p',`${shown.length} of ${all.length} highlights${view.markets.size||view.hideStarted||view.value10?' (filtered)':''}`,'muted hl-count'));
   if(!shown.length){cards.append(el('p','No highlight matches these filters.','muted'));return}
   for(const g of games){
    const rows=g.rows.filter(keep);if(!rows.length)continue;
