@@ -243,34 +243,35 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('.hk2-card').count(), 2);
       assert.match(await page.innerText('#hkSummary'), /2\s+games[\s\S]*2\s+highlights[\s\S]*1 \/ 1\s+won \/ lost/);
       const hkFirst = page.locator('.hk2-card').first();
-      assert.match(await hkFirst.innerText(), /★ HIGHLIGHT · 1 Team A @ 2\.10 ◆ · Under 5\.5 @ 1\.85/);
-      assert.equal(await hkFirst.locator('.hk2-band.pick').count(), 0, 'one band when the pick is the highlight');
-      assert.equal(await hkFirst.locator('.hk2-box.hlb.pick').count(), 1, 'the highlighted 1 carries both marks');
-      assert.equal(await hkFirst.locator('.hk2-row.hlr').count(), 1, 'the highlighted total gets the green outline');
+      assert.match(await hkFirst.locator('.hk2-band').innerText(), /★ HIGHLIGHT · 1 Team A @ 2\.10 · \+5% · Under 5\.5 @ 1\.85 · \+4%[\s\S]*also ◆ pick/);
+      assert.equal(await hkFirst.locator('.hk2-band').count(), 1, 'one band (design C4, 24 Dec)');
+      assert.equal(await hkFirst.locator('tr.hlr').count(), 2, 'both highlighted bets get the green row');
+      assert.equal(await hkFirst.locator('tr.hlr .t.pk').count(), 2, 'and both are also the model\'s picks (◆)');
       if (viewport.width < 600) await hkFirst.screenshot({ path: '/tmp/hlcard.png' });
-      assert.equal(await hkFirst.locator('.hk-result').evaluate((e) => e.getClientRects().length), 1, 'result label on one line');
-      assert.match(await hkFirst.innerText(), /Team A[\s\S]*X[\s\S]*Team B[\s\S]*50%[\s\S]*21%[\s\S]*29%[\s\S]*Team A by 21 points · clear favourite/);
-      assert.match(await hkFirst.innerText(), /1 · fair 2\.00\s+2\.10 ▲[\s\S]*✓ Result 4–2/);
-      assert.deepEqual(await hkFirst.locator('.hk2-tug div').allInnerTexts(), ['50%', '21%', '29%'], 'chances inside the bar');
-      assert.equal(await hkFirst.locator('.hk2-box.r0').count(), 1, 'favourite box gets the strongest tint');
+      for (const tb of await page.locator('.hk3-table').all()) assert.ok(await tb.evaluate((e) => e.scrollWidth <= e.parentElement.clientWidth + 1), 'card table fits the screen');
+      assert.match(await hkFirst.locator('.hk3-head').innerText(), /Team A[\s\S]*4\s*–\s*2[\s\S]*after 60 min · 6 goals[\s\S]*Team B/i);
+      assert.deepEqual(await hkFirst.locator('.hk3-barrow.model .hk3seg').allInnerTexts(), ['50%', '21%', '29%'], 'model chances in the bar');
+      assert.equal(await hkFirst.locator('.hk3-barrow.book .hk3seg').count(), 3, 'Betano without margin under it');
+      assert.match(await hkFirst.locator('.hk3-table').innerText(), /WINNER · 60 MIN[\s\S]*1 Team A[\s\S]*50%[\s\S]*2\.10[\s\S]*close 1\.95[\s\S]*\+5%[\s\S]*WON[\s\S]*\+1\.10u/);
+      assert.match(await hkFirst.locator('.hk3-table').innerText(), /TOTAL GOALS[\s\S]*6 scored[\s\S]*Over 4\.5[\s\S]*1\.40[\s\S]*−16%[\s\S]*Under 5\.5[\s\S]*1\.85[\s\S]*close 1\.90[\s\S]*\+4%[\s\S]*LOST[\s\S]*Over 6\.5[\s\S]*2\.90/i);
       // Betano's total-goal prices inside the bars (owner, 20 Dec): Over, or Under where the Under is the highlight.
-      assert.deepEqual((await hkFirst.locator('.hk2-row .bk').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')), ['1.40 · −16%', 'Under 1.85 → 1.90 · +4%', '2.90 · −19%']);
+      assert.match(await hkFirst.locator('.hk3-foot').innerText(), /Picks[\s\S]*\+0\.10u/);
       // Closing price and price line (owner, 20 Dec): home shortened 2.10 → 1.95.
-      assert.equal(await hkFirst.locator('.hk2-close.in').innerText(), 'close 1.95');
-      assert.equal(await hkFirst.locator('.hk2-spark').count(), 3);
-      assert.equal(await hkFirst.locator('.hk2-spark path.in').count(), 1);
-      assert.equal(await hkFirst.locator('.hk2-spark path.out').count(), 1);
+      assert.equal(await hkFirst.locator('td.px small.in').first().innerText(), 'close 1.95');
+
+
+
       assert.equal(await hkFirst.locator('.hk2-foot').count(), 0);
       assert.equal(await page.locator('.hk2-late').count(), 1, 'late-matched prices marked as information only');
       // Model's pick (owner, 21 Dec), purple ◆, apart from the green ★: on the highlighted card the pick is the
       // highlighted 1; on the DEL card without a highlight the pick is 2 @ 3.10 (+2.3%), with its own band.
-      assert.equal(await hkFirst.locator('.hk2-box.pick .hk2-pick').count(), 1);
+      assert.equal(await hkFirst.locator('tr.hlr .tag.won').count(), 1);
       await page.selectOption('#hkDay', '2026-12-02');
       await page.click('.hk-lg-btn[data-league="DEL"]');
       const pickCard = page.locator('.hk2-card.pk');
-      assert.match(await pickCard.locator('.hk2-band.pick').innerText(), /◆ MODEL'S PICKS · 2 Pick Away @ 3\.10 · Over 5\.5 @ 2\.05[\s\S]*\+2% · −4% value/);
-      assert.match(await pickCard.locator('.hk2-box.pick').innerText(), /◆[\s\S]*2 · fair/);
-      assert.equal(await pickCard.locator('.hk2-band:not(.pick)').count(), 0, 'no green highlight band');
+      assert.match(await pickCard.locator('.hk3-table').innerText(), /2 Pick Away\s*◆[\s\S]*3\.10[\s\S]*\+2%[\s\S]*Over 5\.5\s*◆[\s\S]*2\.05[\s\S]*−4%/);
+      assert.equal(await pickCard.locator('tr.pkr').count(), 2, 'both picks marked purple');
+      assert.equal(await pickCard.locator('.hk2-band').count(), 0, 'no green highlight band');
       if (viewport.width < 600) await pickCard.screenshot({ path: '/tmp/pick.png' });
       await page.selectOption('#hkDay', '');
       // NHL full names under the abbreviation (owner, 20 Dec).
@@ -278,8 +279,8 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       if (viewport.width < 600) await page.locator('.hk2-card', { hasText: 'Alpha Aces' }).screenshot({ path: '/tmp/nhl-names.png' });
       // Draws per day (owner, 20 Dec): the settled game ended 4–2, so no draw; model expected 0.21.
       assert.match(await page.innerText('#hkSummary'), /0 draws after 60 min in 1 finished game \(0%\) · model expected 0\.2/);
-      assert.equal(await hkFirst.locator('.hk2-box.miss').count(), 2, 'the other outcomes fade');
-      assert.match(await hkFirst.innerText(), /6 goals in 60 min[\s\S]*Over 4\.5[\s\S]*60% ✓[\s\S]*Over 5\.5 ★ under[\s\S]*44% ✓/);
+      assert.equal(await hkFirst.locator('td.res .yes').count() + await hkFirst.locator('td.res .no').count() + await hkFirst.locator('td.res .tag').count(), 6, 'every line shows its result');
+      assert.match(await hkFirst.locator('.hk3-table').innerText(), /Over 4\.5[\s\S]*60%[\s\S]*✓/);
       assert.equal(await page.locator('.hk2-card.hl').count(), 1);
       // Team logos: Team A has one; AAA's link is broken, so its badge falls back to the initials.
       await page.waitForFunction(() => [...document.querySelectorAll('.hk2-crest img')].every(i => i.complete), null, { timeout: 5000 });
