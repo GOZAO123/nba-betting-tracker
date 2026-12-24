@@ -26,7 +26,7 @@ import { openBoxScoreStore } from '../history/box-score-store.mjs';
 import { seasonEndingYear } from '../history/nba-stats-gamelog.mjs';
 import { readBetanoLines } from './betano-lines.mjs';
 import { fitBestModel, MODEL_VERSION } from './best-model.mjs';
-import { buildBoard } from './daily-board.mjs';
+import { buildBoard, RESEARCH_SINCE } from './daily-board.mjs';
 import { SHADOWS, shadowHighlights, resultSummary, disagreementTable, formatShadowReport } from './shadow-boards.mjs';
 import { RACE, RACE_SINCE, raceChances, raceHighlights, recentreShifts, seasonValuesReader, raceSummary, formatRaceReport } from './shadow-race.mjs';
 import { bookmakerSplit, formatBookmakerSplit } from './bookmaker-split.mjs';
@@ -84,6 +84,7 @@ export function snapshotsBySlate(files) {
 export function decisionRecord(board, snapshot) {
   return {
     schemaVersion: 1, slateDay: snapshot.day, snapshotTakenAt: snapshot.decision.takenAt, createdAt: board.createdAt,
+    ...(board.researchOnly ? { researchOnly: true } : {}),   // NBA-40 review, 24 Dec: no highlights
     ...(snapshot.bookmaker ? { bookmaker: snapshot.bookmaker } : {}),   // NBA-42: from 16 Dec; older boards: by date
     modelVersion: board.modelVersion, fitSeason: board.fitSeason, modelWeight: board.modelWeight, minValue: board.minValue,
     injuryReport: board.injuryReport ? { entries: board.injuryReport.entries, out: board.injuryReport.out } : null,
@@ -330,7 +331,7 @@ export function run(argv) {
         const injuryFile = join(injuryDir, `snapshot-injuries-${stamp}.json`);
         const injuries = existsSync(injuryFile) ? JSON.parse(readFileSync(injuryFile, 'utf8')) : null;
         const lines = slateLines(readLines(entry.name), snap.day);
-        const board = buildBoard(store, loadModel(), lines, { injuries });
+        const board = buildBoard(store, loadModel(), lines, { injuries, researchOnly: snap.day >= RESEARCH_SINCE });
         const bookmaker = lines.find(l => l.bookmaker)?.bookmaker ?? null;
         writeFileSync(file, JSON.stringify(decisionRecord(board, { day: snap.day, decision: entry, bookmaker }), null, 2));
         log(`Froze the ${snap.day} board from ${entry.takenAt}: ${board.openLines} open lines, ${board.highlighted} highlighted.`);

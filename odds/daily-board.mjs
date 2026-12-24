@@ -22,6 +22,12 @@ import { fitBestModel, forecastUpcoming, MODEL_VERSION } from './best-model.mjs'
 import espn from '../functions/espn-injuries.js';
 import { bookmakerName } from './bookmaker-name.mjs';
 
+// NBA-40 review, 24 Dec 2026 (owner's OK): the model's big disagreements with Betano did not come
+// true (Q1: 53.0% happened, 95% 49.6–56.5%, cut-off 58.4%). From the 24 Dec slate on the board is
+// research only: every line keeps the model's and Betano's chances, nothing is highlighted. The
+// old rule's picks are still marked (ruleMatch) and tracked as shadow boards, never shown as picks.
+export const RESEARCH_SINCE = '2026-12-24';
+
 // Statuses that make the player's own minutes too uncertain to highlight.
 const UNCERTAIN = new Set(['doubtful', 'questionable', 'day-to-day']);
 
@@ -51,7 +57,7 @@ export function playerIndex(store) {
 // model beats the closing line, the board meets the market halfway.
 export const MODEL_WEIGHT = 0.5;
 
-export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight = MODEL_WEIGHT, injuries = null } = {}) {
+export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight = MODEL_WEIGHT, injuries = null, researchOnly = false } = {}) {
   const players = playerIndex(store);
   // Injury report: NBA.com player id -> status. Names that don't match are listed, never guessed.
   const injuryStatus = new Map();
@@ -126,11 +132,12 @@ export function buildBoard(store, model, lines, { minValue = 0.03, modelWeight =
     const key = `${row.playerId}|${row.fixtureId}|${row.market}`;
     if (taken.has(key)) continue;
     taken.add(key);
-    row.highlight = true;
+    if (researchOnly) row.ruleMatch = true;
+    else row.highlight = true;
   }
   const bookmaker = lines.find(l => l.bookmaker)?.bookmaker ?? null;   // NBA-46: label the board with its real bookmaker
   return {
-    schemaVersion: 1, ...(bookmaker ? { bookmaker } : {}), modelVersion: model.modelVersion, fitSeason: model.fitSeason, minValue, modelWeight,
+    schemaVersion: 1, ...(bookmaker ? { bookmaker } : {}), ...(researchOnly ? { researchOnly: true } : {}), modelVersion: model.modelVersion, fitSeason: model.fitSeason, minValue, modelWeight,
     createdAt: new Date().toISOString(),
     linesSeen: lines.length, openLines: open.length, players: matched.size,
     unmatchedPlayers: [...unmatched].sort(), highlighted: rows.filter(r => r.highlight).length,
@@ -232,7 +239,7 @@ export function run(argv, { log = console.log } = {}) {
       const ageHours = injuries.takenAt ? (Date.now() - Date.parse(injuries.takenAt)) / 3600000 : null;
       if (ageHours !== null && ageHours > 12) log(`Warning: the injury report is ${ageHours.toFixed(0)} hours old.`);
     }
-    const board = buildBoard(store, model, lines, { minValue: Number(values['min-value']), modelWeight: Number(values['model-weight']), injuries });
+    const board = buildBoard(store, model, lines, { minValue: Number(values['min-value']), modelWeight: Number(values['model-weight']), injuries, researchOnly: true });
     mkdirSync(values.out, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const file = join(values.out, `board-${stamp}`);

@@ -16,7 +16,14 @@ export const UNCERTAIN = new Set(['doubtful', 'questionable', 'day-to-day']);
 
 export const SHADOWS = [
   { id: 'D', label: 'Shadow D: over drift corrected (model P(over) −3 pts)', since: '2026-12-11',
-    overShift: 0.03, modelWeight: 0.5, minValue: 0.03 }
+    overShift: 0.03, modelWeight: 0.5, minValue: 0.03 },
+  // NBA-40 review, 24 Dec 2026 (owner): the board is research only from this slate. R keeps the
+  // old board rule going as tracking; V10 is the "+10% value" slice the owner asked about, which
+  // looked good on 11–23 Dec but can only be judged going forward. Both reviewed on 7 Jan.
+  { id: 'R', label: 'Shadow R: former board rule (best-v2, value +3%)', since: '2026-12-24',
+    overShift: 0, modelWeight: 0.5, minValue: 0.03 },
+  { id: 'V10', label: 'Shadow V10: value +10% (best-v2)', since: '2026-12-24',
+    overShift: 0, modelWeight: 0.5, minValue: 0.10 }
 ];
 
 const noVigOver = l => (1 / l.over) / (1 / l.over + 1 / l.under);
@@ -100,6 +107,12 @@ export function formatShadowReport({ official, shadows, disagreement }) {
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'];
   const row = (label, days, s) => out.push(`| ${label} | ${days} | ${s.lines} | ${s.wins} / ${s.settled - s.wins} | ${s.voids} | ${pc(s.expectedWinRate)} | ${pc(s.winRate)} | ${units(s.profit)} | ${signed(s.roi)} | ${signed(s.clv)} | ${s.alsoOfficial} |`);
   for (const sh of shadows) {
+    // From the 24 Dec review the official board has no highlights; skip its empty rows.
+    if (!official[sh.id].morning.lines && !official[sh.id].closing.lines) {
+      row(`${sh.label}, morning`, sh.days.length, sh.morning);
+      row(`${sh.label}, closing`, sh.days.length, sh.closing);
+      continue;
+    }
     row(`Official, morning (same days as ${sh.id})`, sh.days.length, official[sh.id].morning);
     row(`${sh.label}, morning`, sh.days.length, sh.morning);
     row(`Official, closing (same days as ${sh.id})`, sh.days.length, official[sh.id].closing);
