@@ -3,7 +3,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const zlib = require("node:zlib");
-const { slateDay, dueSnapshot, scheduleDue, slateFixtures, runSnapshotTick, fetchBetanoOdds } = require("./betano-snapshot");
+const { slateDay, dueSnapshot, scheduleDue, slateFixtures, runSnapshotTick, fetchBetanoOdds, PRE_GAME, ACTIVE_SCHEDULE } = require("./betano-snapshot");
+const dueSnapshotOld = (day, nowMs) => dueSnapshot(day, nowMs, PRE_GAME);
 const { slateStarts } = require("./espn-schedule");
 
 const at = iso => Date.parse(iso);
@@ -18,19 +19,19 @@ test("slate days run 06:00 to 06:00 Lisbon, in winter and summer time", () => {
 
 test("four pre-game snapshots: 2h30, 1h30, 45 and 15 minutes before the first tip-off, at most 2 attempts each", () => {
   const day = { firstTipoff: "2026-12-09T00:00:00.000Z" };
-  assert.equal(dueSnapshot({}, at("2026-12-08T22:00:00Z")), null);                  // no tip-off known: nothing
-  assert.equal(dueSnapshot(day, at("2026-12-08T11:00:00Z")), null);                 // no morning snapshot any more
-  assert.equal(dueSnapshot(day, at("2026-12-08T21:29:00Z")), null);
-  assert.equal(dueSnapshot(day, at("2026-12-08T21:30:00Z")), "early");
-  assert.equal(dueSnapshot(day, at("2026-12-08T22:30:00Z")), "mid");
-  assert.equal(dueSnapshot(day, at("2026-12-08T23:15:00Z")), "final");
-  assert.equal(dueSnapshot(day, at("2026-12-08T23:45:00Z")), "closing");
-  assert.equal(dueSnapshot(day, at("2026-12-09T00:00:00Z")), null);                 // started: too late
-  assert.equal(dueSnapshot({ ...day, earlyAt: "x" }, at("2026-12-08T22:15:00Z")), null);
-  assert.equal(dueSnapshot({ ...day, attempts: { early: 2 } }, at("2026-12-08T22:15:00Z")), null);
+  assert.equal(dueSnapshotOld({}, at("2026-12-08T22:00:00Z")), null);                  // no tip-off known: nothing
+  assert.equal(dueSnapshotOld(day, at("2026-12-08T11:00:00Z")), null);                 // no morning snapshot any more
+  assert.equal(dueSnapshotOld(day, at("2026-12-08T21:29:00Z")), null);
+  assert.equal(dueSnapshotOld(day, at("2026-12-08T21:30:00Z")), "early");
+  assert.equal(dueSnapshotOld(day, at("2026-12-08T22:30:00Z")), "mid");
+  assert.equal(dueSnapshotOld(day, at("2026-12-08T23:15:00Z")), "final");
+  assert.equal(dueSnapshotOld(day, at("2026-12-08T23:45:00Z")), "closing");
+  assert.equal(dueSnapshotOld(day, at("2026-12-09T00:00:00Z")), null);                 // started: too late
+  assert.equal(dueSnapshotOld({ ...day, earlyAt: "x" }, at("2026-12-08T22:15:00Z")), null);
+  assert.equal(dueSnapshotOld({ ...day, attempts: { early: 2 } }, at("2026-12-08T22:15:00Z")), null);
   // A missed window is skipped, never taken late inside the next one.
-  assert.equal(dueSnapshot(day, at("2026-12-08T22:45:00Z")), "mid");
-  assert.equal(dueSnapshot({ ...day, midAt: "x" }, at("2026-12-08T23:00:00Z")), null);
+  assert.equal(dueSnapshotOld(day, at("2026-12-08T22:45:00Z")), "mid");
+  assert.equal(dueSnapshotOld({ ...day, midAt: "x" }, at("2026-12-08T23:00:00Z")), null);
 });
 
 test("ESPN's schedule is asked only while no tip-off is stored, at most hourly", () => {
@@ -101,6 +102,7 @@ function harness({ status = 200, key = "SYNTHETIC-KEY", budget = 6, espnFails = 
   const espnCalls = [];
   let reserved = 0;
   return {
+    schedule: PRE_GAME,   // the four-snapshot plan, kept for these tests
     calls,
     espnCalls,
     db: fakeDb(),
@@ -359,4 +361,21 @@ test("NBA-47: games listed without odds are skipped, not a reason to drop the wh
   assert.deepEqual(await runDay(h), ["betano.pt", "betano.pt", "betano.pt", "betano.pt"]);
   const watch = h.db.docs.get("betanoSnapshotDays/2026-12-08").bookmakerWatch;
   assert.deepEqual([watch.ok, watch.used, watch.openGames, watch.espnGames], [true, true, 1, 2]);
+});
+
+test("owner, 24 Dec: one snapshot a day, 30 minutes before the first tip-off, retried once 15 minutes later", async () => {
+  const day = { firstTipoff: "2026-12-09T00:00:00.000Z" };
+  assert.deepEqual(ACTIVE_SCHEDULE.map(x => x.kind), ["closing"]);
+  assert.equal(dueSnapshot(day, at("2026-12-08T21:30:00Z")), null);                 // no early board any more
+  assert.equal(dueSnapshot(day, at("2026-12-08T23:29:00Z")), null);
+  assert.equal(dueSnapshot(day, at("2026-12-08T23:30:00Z")), "closing");
+  assert.equal(dueSnapshot({ ...day, attempts: { closing: 1 } }, at("2026-12-08T23:45:00Z")), "closing");
+  assert.equal(dueSnapshot({ ...day, attempts: { closing: 2 } }, at("2026-12-08T23:45:00Z")), null);
+  assert.equal(dueSnapshot(day, at("2026-12-09T00:00:00Z")), null);
+  // A whole slate day sends exactly one request when Betano answers.
+  const h = harness();
+  delete h.schedule;
+  for (let t = at("2026-12-08T07:00:00Z"); t <= at("2026-12-09T04:00:00Z"); t += 15 * 60000) await runSnapshotTick({ ...h, nowMs: t });
+  assert.equal(h.calls.length, 1);
+  assert.ok(h.db.docs.has("betanoSnapshots/2026-12-08-closing"));
 });

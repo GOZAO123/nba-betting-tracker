@@ -30,6 +30,12 @@ const PRE_GAME = Object.freeze([
   { kind: "early", minutes: 150 }, { kind: "mid", minutes: 90 },
   { kind: "final", minutes: 45 }, { kind: "closing", minutes: 15 }
 ]);
+// Owner, 24 Dec 2026 (after the NBA-40 review): ONE snapshot a day, to free OddsPapi requests
+// for NCAA basketball. It is taken 30 minutes before the first tip-off, so the tick 15 minutes
+// later can retry once. It is the day's only board: decision and closing in one, so tracking
+// has no separate closing price from this date. PRE_GAME (the four-snapshot plan) is kept for
+// reference and tests.
+const ACTIVE_SCHEDULE = Object.freeze([{ kind: "closing", minutes: 30 }]);
 const SCHEDULE_RECHECK_MINUTES = 60;   // ESPN is asked again at most hourly while no tip-off is known
 const MAX_ATTEMPTS_PER_KIND = 2;
 const RAW_LIMIT_BYTES = 900 * 1024;   // a Firestore document holds at most 1 MiB
@@ -51,16 +57,16 @@ function slateDay(ms) {
 }
 
 // Which snapshot, if any, is due now. `day` is the stored record for the slate day.
-function dueSnapshot(day, nowMs) {
+function dueSnapshot(day, nowMs, schedule = ACTIVE_SCHEDULE) {
   const record = day ?? {};
   if (!record.firstTipoff) return null;
   const tip = Date.parse(record.firstTipoff);
   if (!Number.isFinite(tip)) return null;
   const attempts = record.attempts ?? {};
-  for (let i = 0; i < PRE_GAME.length; i += 1) {
-    const { kind, minutes } = PRE_GAME[i];
+  for (let i = 0; i < schedule.length; i += 1) {
+    const { kind, minutes } = schedule[i];
     const from = tip - minutes * 60000;
-    const until = i + 1 < PRE_GAME.length ? tip - PRE_GAME[i + 1].minutes * 60000 : tip;
+    const until = i + 1 < schedule.length ? tip - schedule[i + 1].minutes * 60000 : tip;
     if (nowMs >= from && nowMs < until) {
       return record[`${kind}At`] || (attempts[kind] ?? 0) >= MAX_ATTEMPTS_PER_KIND ? null : kind;
     }
@@ -159,7 +165,7 @@ function readResponse(fetched, catalogue, bookmaker, day) {
 }
 
 // One scheduled tick. Everything outside this file is passed in, so tests need no cloud.
-async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetchImpl, serverTimestamp, afterSnapshot = null, preferred = null, fallback = BOOKMAKER }) {
+async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetchImpl, serverTimestamp, afterSnapshot = null, preferred = null, fallback = BOOKMAKER, schedule = ACTIVE_SCHEDULE }) {
   const day = slateDay(nowMs);
   const dayRef = db.collection("betanoSnapshotDays").doc(day);
   // The slate's first tip-off from ESPN (free), stored once found. No games: nothing to do.
@@ -179,7 +185,7 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
   const claim = await db.runTransaction(async transaction => {
     const snap = await transaction.get(dayRef);
     const record = snap.exists ? snap.data() : null;
-    const due = dueSnapshot(record, nowMs);
+    const due = dueSnapshot(record, nowMs, schedule);
     if (!due) return null;
     const attempts = { ...(record?.attempts ?? {}) };
     attempts[due] = (attempts[due] ?? 0) + 1;
@@ -273,7 +279,7 @@ async function runSnapshotTick({ db, nowMs, catalogue, reserve, getApiKey, fetch
 }
 
 module.exports = {
-  PRE_GAME, SCHEDULE_RECHECK_MINUTES, MAX_ATTEMPTS_PER_KIND,
+  PRE_GAME, ACTIVE_SCHEDULE, SCHEDULE_RECHECK_MINUTES, MAX_ATTEMPTS_PER_KIND,
   lisbonParts, slateDay, dueSnapshot, scheduleDue, slateFixtures, compactLine, fetchBetanoOdds, runSnapshotTick,
   openGames, enoughGames, readResponse, PREFERRED_MIN_SHARE
 };
