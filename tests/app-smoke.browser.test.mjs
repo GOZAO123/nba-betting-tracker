@@ -312,27 +312,37 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(hkDays[0], 'All time');
       assert.match(hkDays[1], /1✅ 1❌/);
       assert.match(hkDays[2], /Tue 01 Dec · 0✅ 1❌/);
-      // Benchmarks (owner, 20 Dec): always Betano's / the model's favourite, all time: +1.10 −1 +0.90 / +1.10 +1.30 −1.
-      assert.match(await page.innerText('#hkrCompare'), /Always Betano's favourite\s+3\s+2 \(67%\)\s+\+1\.00u[\s\S]*Always the model's favourite\s+3\s+2 \(67%\)\s+\+1\.40u/);
-      assert.equal(await page.locator('#hkrProfit svg .line-bf').count(), 1);
-      assert.equal(await page.locator('#hkrProfit svg .line-mf').count(), 1);
-      // Two model picks per game (owner, 23 Dec): 1X2 +1.10 +1.30; totals −1 +0.90; both 4 bets 3 won +2.30.
+      // Chart + ranking (owner, 24 Dec, design A): rows ranked by profit; Betano's fav +1.10 −1 +0.90, model's fav +1.10 +1.30 −1.
       const cmp = await page.innerText('#hkrCompare');
-      assert.match(cmp, /Model's 1X2 pick, every game\s+2\s+2 \(100%\)\s+\+2\.40u/);
-      assert.match(cmp, /Model's total-goals pick, every game\s+2\s+1 \(50%\)\s+−0\.10u/);
-      assert.match(cmp, /Model's best of the two \(one bet a game\)\s+2\s+1 \(50%\)\s+\+0\.30u/);
-      assert.equal(await page.locator('#hkrProfit .line-px, #hkrProfit .line-pt, #hkrProfit .line-po, #hkrProfit .line-bp').count(), 4, 'every pick strategy is on the chart');
-      assert.match(await page.innerText('#hkrLegend'), /1X2 pick[\s\S]*total-goals pick[\s\S]*Best of the two[\s\S]*Both model picks/);
-      if (viewport.width > 600) await page.locator('#hkrProfit').screenshot({ path: '/tmp/hkprofit.png' });
-      assert.match(cmp, /Both model picks\s+4\s+3 \(75%\)\s+\+2\.30u/);
-      assert.equal(await page.locator('#hkrCompare tr').nth(4).locator('td').nth(4).getAttribute('class'), 'hkr-hit', 'positive ROI in green');
-      assert.equal(await page.locator('#hkrProfit svg .line-bp').count(), 1);
+      assert.match(cmp, /Betano's favourite\s+3 bets · 2 won \(67%\)\s+\+1\.00u/);
+      assert.match(cmp, /Model's favourite\s+3 bets · 2 won \(67%\)\s+\+1\.40u/);
+      // Two model picks per game (owner, 23 Dec): 1X2 +1.10 +1.30; totals −1 +0.90; both 4 bets 3 won +2.30.
+      assert.match(cmp, /1X2 pick\s+2 bets · 2 won \(100%\)\s+\+2\.40u/);
+      assert.match(cmp, /Total-goals pick\s+2 bets · 1 won \(50%\)\s+−0\.10u/);
+      assert.match(cmp, /Best of the two\s+2 bets · 1 won \(50%\)\s+\+0\.30u/);
+      assert.match(cmp, /Both picks\s+4 bets · 3 won \(75%\)\s+\+2\.30u/);
+      const ranks = await page.locator('#hkrCompare .hkr-rk .nm b').allInnerTexts();
+      assert.equal(ranks[0], '1X2 pick', 'best first');
+      assert.equal(ranks.length, 7, 'every strategy ranked');
+      // Highlights and Best of the two selected by default: 2 lines in colour, the other 5 grey.
+      assert.equal(await page.locator('#hkrCompare .hkr-rk.on').count(), 2);
+      assert.equal(await page.locator('#hkrProfit svg .line-sel').count(), 2);
+      assert.equal(await page.locator('#hkrProfit svg .line-dim').count(), 5);
+      await page.locator('#hkrCompare .hkr-rk', { hasText: 'Both picks' }).click();
+      assert.equal(await page.locator('#hkrProfit svg .line-sel').count(), 3, 'tapping a row brings its line forward');
+      assert.equal(await page.locator('#hkrCompare .hkr-rk', { hasText: 'Both picks' }).getAttribute('aria-pressed'), 'true');
+      await page.locator('#hkrCompare .hkr-rk', { hasText: 'Both picks' }).click();
+      assert.equal(await page.locator('#hkrProfit svg .line-sel').count(), 2, 'tapping again sends it back');
+      const rk = await page.locator('#hkrCompare .hkr-rank').evaluate(e => [e.scrollWidth, e.clientWidth]);
+      assert.ok(rk[0] <= rk[1] + 1, 'ranking fits the screen');
+      if (viewport.width > 600) await page.locator('#resHockey').screenshot({ path: '/tmp/hkprofit.png' });
+      else await page.locator('#resHockey').screenshot({ path: '/tmp/hkprofit-phone.png' });
       await page.selectOption('#hkrPeriod', DAY);
       assert.match(await page.innerText('#hkrStatus'), /only · 2 finished highlight/);
-      assert.match(await page.innerText('#hkrCompare'), /Always Betano's favourite\s+2\s+1 \(50%\)\s+\+0\.10u/, 'one day only');
+      assert.match(await page.innerText('#hkrCompare'), /Betano's favourite\s+2 bets · 1 won \(50%\)\s+\+0\.10u/, 'one day only');
       assert.match(await page.innerText('#resHockey'), /Calibration: did the chances come true\? · all days/);
       assert.match(await page.innerText('#hkrTiles'), /2\s+finished highlights[\s\S]*1 \/ 1\s+won \/ lost[\s\S]*\+0\.10u/);
-      assert.equal(await page.locator('#hkrProfit svg .line-c').count(), 1, 'profit line');
+      assert.equal(await page.locator('#hkrProfit svg .line-sel').count(), 2, 'profit lines');
       assert.equal(await page.locator('#hkrCalib svg .cal-hl').count(), 1, 'calibration dots');
       assert.match(await page.innerText('#hkrBreak'), /LEAGUE[\s\S]*Liiga[\s\S]*MARKET[\s\S]*Home[\s\S]*Under[\s\S]*VALUE/);
       assert.equal(await page.locator('#hkrList .res-item').count(), 2);
