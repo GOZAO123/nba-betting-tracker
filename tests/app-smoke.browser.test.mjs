@@ -199,6 +199,13 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       await page.check('text=Hide started games');
       assert.match(await page.innerText('.hl-count'), /^1 of 4 highlights/, 'the live game is hidden');
       await page.uncheck('text=Hide started games');
+      // Value +10% button (owner, 24 Dec): only the PTS highlight has value 12%.
+      await page.click('.mchip.v10');
+      assert.match(await page.innerText('.hl-count'), /^1 of 4 highlights \(filtered\)/);
+      assert.equal(await page.locator('.mchip.v10').getAttribute('aria-pressed'), 'true');
+      if (viewport.width < 600) await page.locator('#hlControls').screenshot({ path: '/tmp/v10.png' });
+      await page.click('.mchip.v10');
+      assert.match(await page.innerText('.hl-count'), /^4 of 4 highlights$/);
 
       // No horizontal scrolling of the page itself.
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'page fits the screen width');
