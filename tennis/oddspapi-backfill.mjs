@@ -57,7 +57,9 @@ for (let d = new Date(FROM + 'T00:00:00Z'); d <= new Date(TO + 'T00:00:00Z'); d 
 const all = fs.readdirSync(path.join(DIR, 'fixtures')).sort().flatMap(f => JSON.parse(fs.readFileSync(path.join(DIR, 'fixtures', f))).matches);
 const byMonth = new Map();
 const load = m => { if (!byMonth.has(m)) { const f = path.join(DIR, 'odds', `${m}.json`); byMonth.set(m, fs.existsSync(f) ? JSON.parse(fs.readFileSync(f)) : {}); } return byMonth.get(m); };
-const todo = all.filter(x => !(x.id in load(x.start.slice(0, 7))));
+let todo = all.filter(x => !(x.id in load(x.start.slice(0, 7))));
+// --spread: an even sample across dates and levels (to find where odds exist) instead of date order
+if (args.spread) { const k = Math.max(1, Math.floor(todo.length / MAX)); const lv = [...LEVELS]; todo = lv.flatMap(l => todo.filter(x => x.level === l).filter((_, i, arr) => i % Math.max(1, Math.floor(arr.length / Math.ceil(MAX / lv.length))) === 0)).slice(0, MAX); }
 let done = 0, withOdds = 0;
 const keep = book => {
   const m = book?.markets?.['121'];
@@ -76,4 +78,5 @@ for (const x of todo.slice(0, MAX)) {
   await sleep(5000);
 }
 for (const [m, v] of byMonth) fs.writeFileSync(path.join(DIR, 'odds', `${m}.json`), JSON.stringify(v));
+for (const l of LEVELS) for (const m of ['01','02','03','04','05']) { const g = all.filter(x => x.level === l && x.start.slice(5, 7) === m && load(x.start.slice(0, 7))[x.id] !== undefined); if (g.length) console.log(`  ${l} 2026-${m}: ${g.filter(x => { const r = load(x.start.slice(0, 7))[x.id]; return r.pinnacle || r.bet365; }).length} of ${g.length} fetched have odds`); }
 console.log(`Match-list requests this run: ${listCalls} (counted). Matches listed: ${all.length}. Price histories this run: ${done} (${withOdds} with Pinnacle or bet365). Still to fetch: ${todo.length - done}.`);
