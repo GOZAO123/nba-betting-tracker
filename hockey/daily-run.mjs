@@ -119,6 +119,14 @@ async function loadSk(dir, now, log, { backfill = false } = {}) {
   return skGames(games, loadAllFixtures(join(dir, '..', '..', '..'), 'SK'), now);
 }
 
+// The last saved games of a league (past seasons + current), for a run where its site fails.
+function loadSaved(league, rawDir) {
+  const dir = join(rawDir, league);
+  if (!existsSync(dir)) return [];
+  const files = readdirSync(dir).filter((f) => /^(season-.*|current)\.json\.gz$/.test(f));
+  try { return files.flatMap((f) => readGz(join(dir, f))).filter((g) => g && g.id); } catch { return []; }
+}
+
 async function loadLeague(league, rawDir, now, log) {
   const dir = join(rawDir, league);
   mkdirSync(dir, { recursive: true });
@@ -181,6 +189,7 @@ export function freezeForecasts({ games, models, now, existing }) {
     if (slateDay(g.startMs) !== day || frozen.has(g.id)) continue;
     if (g.league === 'DEL' && !g.startTimeKnown) continue;
     const model = models[g.league];
+    if (!model) continue;   // league only from its saved copy this run: no new forecasts from stale data
     // Back-to-back (NHL v1): a team that played within the last ~day and a half.
     const tired = (team) => games.some((x) => x.league === g.league && x.id !== g.id && (x.home === team || x.away === team)
       && x.startMs < g.startMs && g.startMs - x.startMs < 1.6 * DAY_MS);
@@ -356,7 +365,13 @@ export async function run({ data, now = Date.now(), leagues = LEAGUES, log = con
       models[lg] = lg === 'NHL' ? { ...fitModel(games, now, NHL_V1), b2b: NHL_V1.b2b } : { ...fitModel(games, now, EU_V1), totalsTeamEffect: EU_V1.totalsTeamEffect, drawRecal: EU_V1.drawRecal };
       log(`${lg}: model ${models[lg].ok ? `fitted on ${models[lg].games} games, home ice ${models[lg].home.toFixed(3)}` : `not fitted (${models[lg].reason})`}`);
     } catch (e) {
-      log(`${lg}: skipped this run (${e.message})`);
+      // A site that refuses one run (26 Dec 2026: hokej.cz answered 403 to the owner's PC) must not
+      // hide that league's frozen forecasts and settled results: use the last saved copy, no new games.
+      const saved = loadSaved(lg, rawDir);
+      if (saved.length) {
+        allGames.push(...saved);
+        log(`${lg}: site failed (${e.message}); used the last saved copy (${saved.length} games), no new results this run`);
+      } else log(`${lg}: skipped this run (${e.message})`);
     }
   }
   const gamesById = new Map(allGames.map((g) => [g.id, g]));
