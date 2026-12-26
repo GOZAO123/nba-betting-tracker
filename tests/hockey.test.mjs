@@ -255,3 +255,11 @@ test('Betano Swiss team names match the National League names', async () => {
   for (const [a, b] of pairs) assert.ok(nameMatch(a, b) > 0, `${a} / ${b}`);
   assert.equal(nameMatch('HC Davos', 'HC Lugano'), 0);
 });
+
+test('freezeForecasts skips a league that has no model this run (site failed, saved copy used)', async () => {
+  const { freezeForecasts } = await import('../hockey/daily-run.mjs');
+  const now = Date.parse('2026-12-27T10:00:00Z');
+  const g = { league: 'CZ', id: 'CZ-1', status: 'scheduled', startMs: Date.parse('2026-12-27T16:30:00Z'), startTimeKnown: true, home: 'A', away: 'B' };
+  const r = freezeForecasts({ games: [g], models: {}, now, existing: [] });
+  assert.equal(r.added.length, 0);
+});
