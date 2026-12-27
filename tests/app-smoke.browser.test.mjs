@@ -293,6 +293,9 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(await pickCard.locator('.hk3-table').innerText(), /2 Pick Away\s*PICK 1[\s\S]*3\.10[\s\S]*\+2%[\s\S]*Over 5\.5\s*PICK 2[\s\S]*2\.05[\s\S]*−4%/);
       assert.equal(await pickCard.locator('tr.pkr').count(), 2, 'both picks marked purple');
       assert.equal(await pickCard.locator('tr.pkr.best').count(), 1, 'PICK 1 brighter');
+      // Started more than 4 hours ago with no result (owner, 27 Dec): not shown as LIVE.
+      assert.match(await pickCard.locator('.hk3-head').innerText(), /result not in yet/i);
+      assert.equal(await pickCard.locator('.hk3-time.live').count(), 0);
       assert.equal(await pickCard.locator('.hk2-band').count(), 0, 'no green highlight band');
       if (viewport.width < 600) await pickCard.screenshot({ path: '/tmp/pick.png' });
       await page.selectOption('#hkDay', '');

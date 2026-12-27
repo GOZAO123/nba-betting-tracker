@@ -1524,7 +1524,11 @@ $('updateAppButton').addEventListener('click',async()=>{
   mid.append(el('div',`${time(g.start)} · ${g.league}`,'hk3-meta'));
   if(done){const sc=el('div',null,'hk3-score');sc.append(document.createTextNode(String(g.rh)),el('span','–','dash'),document.createTextNode(String(g.ra)));
    mid.append(sc,el('div',`after 60 min · ${g.rh+g.ra} goals`,'hk3-sub'))}
-  else{mid.append(el('div',Date.parse(g.start)<=Date.now()?'LIVE':time(g.start),'hk3-score hk3-time'+(Date.parse(g.start)<=Date.now()?' live':'')),el('div',g.state==='void'?'void':Date.parse(g.start)<=Date.now()?'under way':'Lisbon time','hk3-sub'))}
+  else{
+   // Owner (27 Dec): a game is only LIVE for its first 4 hours. Later, with no result yet (for example the
+   // league's site could not be reached), it says so instead of showing LIVE for days.
+   const st=Date.parse(g.start),began=st<=Date.now(),late=began&&Date.now()-st>4*3600e3;
+   mid.append(el('div',late?'—':began?'LIVE':time(g.start),'hk3-score hk3-time'+(began&&!late?' live':'')),el('div',g.state==='void'?'void':late?'result not in yet':began?'under way':'Lisbon time','hk3-sub'))}
   head.append(side(g.home,g.hn),mid,side(g.away,g.an));c.append(head);
   const body=el('div',null,'hk2-body hk3-body');
   const bf=bookFav(g);
