@@ -262,10 +262,12 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.equal(await page.locator('.hk2-card').count(), 2);
       assert.match(await page.innerText('#hkSummary'), /2\s+games[\s\S]*2\s+highlights[\s\S]*1 \/ 1\s+won \/ lost/);
       const hkFirst = page.locator('.hk2-card').first();
-      assert.match(await hkFirst.locator('.hk2-band').innerText(), /★ HIGHLIGHT · 1 Team A @ 2\.10 · \+5% · Under 5\.5 @ 1\.85 · \+4%[\s\S]*also ◆ pick/);
+      assert.match(await hkFirst.locator('.hk2-band').innerText(), /★ HIGHLIGHT · 1 Team A @ 2\.10 · \+5% · Under 5\.5 @ 1\.85 · \+4%[\s\S]*also PICK 1 \+ 2/);
       assert.equal(await hkFirst.locator('.hk2-band').count(), 1, 'one band (design C4, 24 Dec)');
       assert.equal(await hkFirst.locator('tr.hlr').count(), 2, 'both highlighted bets get the green row');
-      assert.equal(await hkFirst.locator('tr.hlr .t.pk').count(), 2, 'and both are also the model\'s picks (◆)');
+      assert.equal(await hkFirst.locator('tr.hlr .t.p1').count(), 1, 'the best of the two is PICK 1 (owner, 27 Dec)');
+      assert.equal(await hkFirst.locator('tr.hlr .t.p2').count(), 1, 'the other pick is PICK 2');
+      assert.match(await hkFirst.locator('tr.hlr').first().innerText(), /1 Team A[\s\S]*PICK 1/);
       if (viewport.width < 600) await hkFirst.screenshot({ path: '/tmp/hlcard.png' });
       for (const tb of await page.locator('.hk3-table').all()) assert.ok(await tb.evaluate((e) => e.scrollWidth <= e.parentElement.clientWidth + 1), 'card table fits the screen');
       assert.match(await hkFirst.locator('.hk3-head').innerText(), /Team A[\s\S]*4\s*–\s*2[\s\S]*after 60 min · 6 goals[\s\S]*Team B/i);
@@ -274,7 +276,7 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       assert.match(await hkFirst.locator('.hk3-table').innerText(), /WINNER · 60 MIN[\s\S]*1 Team A[\s\S]*50%[\s\S]*2\.10[\s\S]*close 1\.95[\s\S]*\+5%[\s\S]*WON[\s\S]*\+1\.10u/);
       assert.match(await hkFirst.locator('.hk3-table').innerText(), /TOTAL GOALS[\s\S]*6 scored[\s\S]*Over 4\.5[\s\S]*1\.40[\s\S]*−16%[\s\S]*Under 5\.5[\s\S]*1\.85[\s\S]*close 1\.90[\s\S]*\+4%[\s\S]*LOST[\s\S]*Over 6\.5[\s\S]*2\.90/i);
       // Betano's total-goal prices inside the bars (owner, 20 Dec): Over, or Under where the Under is the highlight.
-      assert.match(await hkFirst.locator('.hk3-foot').innerText(), /Picks[\s\S]*\+0\.10u/);
+      assert.match(await hkFirst.locator('.hk3-foot').innerText(), /Pick 1\s*\+1\.10u[\s\S]*Both\s*\+0\.10u/);
       // Closing price and price line (owner, 20 Dec): home shortened 2.10 → 1.95.
       assert.equal(await hkFirst.locator('td.px small.in').first().innerText(), 'close 1.95');
 
@@ -288,8 +290,9 @@ test('app shell: signed in, Board and NBA Games work on phone and desktop withou
       await page.selectOption('#hkDay', '2026-12-02');
       await page.click('.hk-lg-btn[data-league="DEL"]');
       const pickCard = page.locator('.hk2-card.pk');
-      assert.match(await pickCard.locator('.hk3-table').innerText(), /2 Pick Away\s*◆[\s\S]*3\.10[\s\S]*\+2%[\s\S]*Over 5\.5\s*◆[\s\S]*2\.05[\s\S]*−4%/);
+      assert.match(await pickCard.locator('.hk3-table').innerText(), /2 Pick Away\s*PICK 1[\s\S]*3\.10[\s\S]*\+2%[\s\S]*Over 5\.5\s*PICK 2[\s\S]*2\.05[\s\S]*−4%/);
       assert.equal(await pickCard.locator('tr.pkr').count(), 2, 'both picks marked purple');
+      assert.equal(await pickCard.locator('tr.pkr.best').count(), 1, 'PICK 1 brighter');
       assert.equal(await pickCard.locator('.hk2-band').count(), 0, 'no green highlight band');
       if (viewport.width < 600) await pickCard.screenshot({ path: '/tmp/pick.png' });
       await page.selectOption('#hkDay', '');
