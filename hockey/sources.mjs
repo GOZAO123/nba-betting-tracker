@@ -163,7 +163,10 @@ export function parseDelTeamPage(html, { nowMs = Date.now() } = {}) {
     const [, dd, mm, yyyy, hh, mi] = dt;
     const hasTime = hh !== undefined;
     const startMs = berlinToUtcMs(+yyyy, +mm, +dd, hasTime ? +hh : 19, hasTime ? +mi : 30);
-    const hasScores = scores.length === 2;
+    // 27 Dec 2026: two games with no start time yet showed two numbers in the score slots at 13:12 Lisbon
+    // (a 0-0 placeholder) and were taken as under way, so their forecasts were not frozen. A score shown
+    // before the (scheduled or assumed 19:30) start is not a real score.
+    const hasScores = scores.length === 2 && nowMs >= startMs;
     const finished = hasScores && nowMs >= startMs + DEL_FINAL_AFTER_MS;
     out.push({
       league: 'DEL',
