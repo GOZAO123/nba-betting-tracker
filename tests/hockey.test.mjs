@@ -41,7 +41,7 @@ test('DEL: a score shown during the game is not the final (23 Dec: settled at th
   assert.deepEqual([at('2026-12-23T18:00:00Z').status, at('2026-12-23T18:00:00Z').homeGoals, at('2026-12-23T18:00:00Z').decidedIn], ['live', null, null]);
   assert.equal(at('2026-12-23T21:29:00Z').status, 'live');
   assert.deepEqual([at('2026-12-23T21:31:00Z').status, at('2026-12-23T21:31:00Z').homeGoals], ['final', 2]);
-  assert.equal(at('2026-12-23T17:00:00Z').status, 'live'); // two scores before face-off: still not final
+  assert.equal(at('2026-12-23T17:00:00Z').status, 'scheduled'); // two numbers before face-off: a placeholder, not final (27 Dec)
 });
 
 test('slate day rolls over at 06:00 Lisbon', () => {
@@ -262,4 +262,16 @@ test('freezeForecasts skips a league that has no model this run (site failed, sa
   const g = { league: 'CZ', id: 'CZ-1', status: 'scheduled', startMs: Date.parse('2026-12-27T16:30:00Z'), startTimeKnown: true, home: 'A', away: 'B' };
   const r = freezeForecasts({ games: [g], models: {}, now, existing: [] });
   assert.equal(r.added.length, 0);
+});
+
+test('DEL: a score shown before the start (no time yet) is a placeholder, not a live game (27 Dec)', async () => {
+  const { parseDelTeamPage } = await import('../hockey/sources.mjs');
+  const row = (date, s1, s2) => `<tr><td class="team-result__date">${date}</td><td><h6 class="team-meta__name">Augsburger Panther</h6></td><td class="team-result__vs"><span class="team-result__score">${s1}</span><span class="team-result__score">${s2}</span></td><td><h6 class="team-meta__name">Nürnberg Ice Tigers</h6></td></tr>`;
+  const now = Date.parse('2026-12-27T13:12:00Z');
+  const [g] = parseDelTeamPage(row('27.12.2026', 0, 0), { nowMs: now });
+  assert.equal(g.status, 'scheduled');
+  assert.equal(g.startTimeKnown, false);
+  // the same row after the assumed start is a live game; 3 hours later it is final
+  assert.equal(parseDelTeamPage(row('27.12.2026', 1, 0), { nowMs: Date.parse('2026-12-27T19:00:00Z') })[0].status, 'live');
+  assert.equal(parseDelTeamPage(row('27.12.2026', 3, 2), { nowMs: Date.parse('2026-12-27T22:00:00Z') })[0].status, 'final');
 });
