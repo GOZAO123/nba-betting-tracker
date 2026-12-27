@@ -38,7 +38,7 @@ test('DEL: a score shown during the game is not the final (23 Dec: settled at th
   const html = `<tr><td class="team-result__date">23.12.2026 19:30</td><td class="team-result__vs"><h6 class="team-meta__name">Adler Mannheim</h6>
     <h6 class="team-meta__name">Straubing Tigers</h6><span class="team-result__score">2</span> - <span class="team-result__score">0</span></td></tr>`;
   const at = (iso) => parseDelTeamPage(html, { nowMs: Date.parse(iso) })[0];
-  assert.deepEqual([at('2026-12-23T18:00:00Z').status, at('2026-12-23T18:00:00Z').homeGoals, at('2026-12-23T18:00:00Z').decidedIn], ['live', null, null]);
+  assert.deepEqual([at('2026-12-23T19:30:00Z').status, at('2026-12-23T19:30:00Z').homeGoals, at('2026-12-23T19:30:00Z').decidedIn], ['live', null, null]);   // mid-game (face-off 18:30 UTC)
   assert.equal(at('2026-12-23T21:29:00Z').status, 'live');
   assert.deepEqual([at('2026-12-23T21:31:00Z').status, at('2026-12-23T21:31:00Z').homeGoals], ['final', 2]);
   assert.equal(at('2026-12-23T17:00:00Z').status, 'scheduled'); // two numbers before face-off: a placeholder, not final (27 Dec)
