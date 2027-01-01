@@ -18,7 +18,7 @@ Tracking only, never picks. Untested model until the backtest (NBA-53) and track
 ### Update (18 Dec 2026, late)
 - 10 Betano leagues in 2 requests a day: A = NHL 234, Liiga 134, DEL 225, CZ 237, SK 236; B = National League 128, SHL 261, AHL 844, ICE Hockey League 256, Denmark 257. Stored as `hockeyOddsSnapshots/<day>` and `<day>-B`.
 - Markets used: 153 Regular Time Result (1/X/2); 1522/1524/1526/1528/1530 Total 4.5/5/5.5/6/6.5 for 60 minutes (151 and 15154+ include overtime: not used).
-- Closing prices: 09:00-14:00 Lisbon the next day, free `/v4/historical-odds` per finished game (3 s apart, max 25 per tick), only the markets above kept, in `hockeyClosing/<fixtureId>`.
+- Closing prices: 07:00-11:30 Lisbon, free `/v4/historical-odds` per finished game of the last 5 slates, also games the 12:00 reply had no Betano odds for (their price at the snapshot time is kept as `fillAtSnapshot`, a labelled research fill, never official) (3 s apart, max 25 per tick), only the markets above kept, in `hockeyClosing/<fixtureId>`.
 - Function timeout 120 -> 300 s for the closing-price ticks.
 - 19 Dec (owner): snapshot window moved to 12:00-12:40 Lisbon every day (weekend Liiga 15:00, SHL 14:00, Sunday DEL ~13:00). Closing prices moved to 07:00-11:30 so they never overlap the snapshot window.
 - 19 Dec (owner): the function starts the hockey run itself (`startHockeyRun`, same GitHub token as the NBA run): right after each saved hockey snapshot, and once in each daily slot 06:30, 12:45 and 22:30 Lisbon (state in `_internal/hockeyRunSlots`). GitHub's own schedule stays as a fallback; it started runs hours late.

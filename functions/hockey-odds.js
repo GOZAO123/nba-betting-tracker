@@ -38,6 +38,10 @@ const GROUPS = Object.freeze({
 const CLOSING_MARKETS = Object.freeze(["153", "1522", "1524", "1526", "1528", "1530"]);
 const CLOSING_WINDOW = Object.freeze({ fromMinute: 7 * 60, untilMinute: 11 * 60 + 30 });   // before any snapshot window
 const CLOSING_PER_TICK = 25;
+// Price histories are also fetched for games the 12:00 reply had no Betano odds for (29 Dec 2026:
+// 6 Liiga/DEL games, although Betano showed prices before 12:00), and for the last few slates,
+// so a missed morning is caught up. All free calls; each game is tried at most twice.
+const CLOSING_LOOKBACK_DAYS = 5;
 // Hockey run starts (GitHub's own schedule is hours late). Lisbon minutes; each slot starts the
 // run once a day, within the hour after it: 06:30 settles the night's NHL games and freezes the
 // day's forecasts, 12:45 is a backup for the start right after the snapshot, 22:30 settles the
@@ -219,37 +223,59 @@ function slimHistory(payload, bookmaker) {
   return { fixtureId: payload.fixtureId ?? payload?.data?.fixtureId ?? null, bookmaker, markets };
 }
 
+/** The last price of each outcome at or before `atIso`, from a slim history (null if none). */
+function priceAt(slim, atIso) {
+  if (!slim?.markets || !atIso) return null;
+  const at = Date.parse(atIso);
+  const out = {};
+  for (const [marketId, m] of Object.entries(slim.markets)) {
+    for (const [outcomeId, o] of Object.entries(m?.outcomes ?? {})) {
+      const rows = (o?.players?.["0"] ?? []).filter(p => Date.parse(p.createdAt) <= at && p.active !== false && Number(p.price) > 1);
+      const last = rows.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)).at(-1);
+      if (last) (out[marketId] ??= {})[outcomeId] = { price: last.price, createdAt: last.createdAt };
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 async function runClosing({ db, nowMs, apiKey, fetchImpl, bookmaker }) {
-  const yesterday = slateDay(nowMs - 24 * 3600 * 1000);
   const done = [];
-  for (const docId of [yesterday, `${yesterday}-B`]) {
-    const snap = await db.collection("hockeyOddsSnapshots").doc(docId).get();
-    const rec = snap.exists ? snap.data() : null;
-    if (!rec?.gzip) continue;
-    let fixtures = [];
-    try {
-      const text = zlib.gunzipSync(Buffer.from(rec.gzip)).toString("utf8");
-      const p = JSON.parse(text);
-      fixtures = (Array.isArray(p) ? p : p?.data ?? []).filter(f => f?.bookmakerOdds?.[bookmaker]);
-    } catch { fixtures = []; }
-    for (const f of fixtures) {
-      if (done.length >= CLOSING_PER_TICK) break;
-      if (!(Date.parse(f.startTime) < nowMs - 4 * 3600 * 1000)) continue;
-      const ref = db.collection("hockeyClosing").doc(String(f.fixtureId));
-      const have = await ref.get();
-      if (have.exists && (have.data().stored || (have.data().attempts ?? 0) >= 2)) continue;
-      // Free endpoint: no reserve(); OddsPapi asks for 3 s between calls.
-      const r = await getText({ fetchImpl, path: "/v4/historical-odds", params: { fixtureId: f.fixtureId, bookmakers: bookmaker }, apiKey });
-      const attempts = (have.exists ? have.data().attempts ?? 0 : 0) + 1;
-      let slim = null;
-      if (r.ok) { try { slim = slimHistory(JSON.parse(r.text), bookmaker); } catch { slim = null; } }
-      await ref.set({ slateDay: yesterday, fixtureId: String(f.fixtureId), attempts, at: new Date(nowMs).toISOString(),
-        stored: !!slim, ...(slim ? { gzip: zlib.gzipSync(Buffer.from(JSON.stringify(slim), "utf8")) } : { error: r.ok ? "unreadable" : (r.status ? `HTTP ${r.status}` : r.reason) }) }, { merge: true });
-      done.push(f.fixtureId);
-      await new Promise(res => setTimeout(res, 3100));
+  for (let back = 1; back <= CLOSING_LOOKBACK_DAYS; back++) {
+    const day = slateDay(nowMs - back * 24 * 3600 * 1000);
+    for (const docId of [day, `${day}-B`]) {
+      const snap = await db.collection("hockeyOddsSnapshots").doc(docId).get();
+      const rec = snap.exists ? snap.data() : null;
+      if (!rec?.gzip) continue;
+      let fixtures = [];
+      try {
+        const text = zlib.gunzipSync(Buffer.from(rec.gzip)).toString("utf8");
+        const p = JSON.parse(text);
+        fixtures = Array.isArray(p) ? p : p?.data ?? [];
+      } catch { fixtures = []; }
+      for (const f of fixtures) {
+        if (done.length >= CLOSING_PER_TICK) break;
+        if (!f?.fixtureId || !(Date.parse(f.startTime) < nowMs - 4 * 3600 * 1000)) continue;
+        const ref = db.collection("hockeyClosing").doc(String(f.fixtureId));
+        const have = await ref.get();
+        if (have.exists && (have.data().stored || (have.data().attempts ?? 0) >= 2)) continue;
+        const missing = !f?.bookmakerOdds?.[bookmaker];
+        // Free endpoint: no reserve(); OddsPapi asks for 3 s between calls.
+        const r = await getText({ fetchImpl, path: "/v4/historical-odds", params: { fixtureId: f.fixtureId, bookmakers: bookmaker }, apiKey });
+        const attempts = (have.exists ? have.data().attempts ?? 0 : 0) + 1;
+        let slim = null;
+        if (r.ok) { try { slim = slimHistory(JSON.parse(r.text), bookmaker); } catch { slim = null; } }
+        // A game missing from the 12:00 reply: keep the prices Betano already showed at the snapshot
+        // time, marked as filled from the history (used only as a labelled research fill, never official).
+        const fill = missing && slim ? priceAt(slim, rec.takenAt) : null;
+        await ref.set({ slateDay: day, fixtureId: String(f.fixtureId), attempts, at: new Date(nowMs).toISOString(),
+          missingAtSnapshot: missing, ...(missing ? { snapshotAt: rec.takenAt ?? null, fillAtSnapshot: fill } : {}),
+          stored: !!slim, ...(slim ? { gzip: zlib.gzipSync(Buffer.from(JSON.stringify(slim), "utf8")) } : { error: r.ok ? "no Betano history" : (r.status ? `HTTP ${r.status}` : r.reason) }) }, { merge: true });
+        done.push(f.fixtureId);
+        await new Promise(res => setTimeout(res, 3100));
+      }
     }
   }
   return { ran: done.length > 0, closing: done.length };
 }
 
-module.exports = { HOCKEY_SPORT, LEAGUES, WINDOW, GROUPS, RUN_SLOTS, maybeStartHockeyRun, CLOSING_MARKETS, pickTournaments, compactHockeyMarkets, inWindow, slimHistory, runHockeyOddsTick };
+module.exports = { HOCKEY_SPORT, LEAGUES, WINDOW, GROUPS, RUN_SLOTS, maybeStartHockeyRun, CLOSING_MARKETS, pickTournaments, compactHockeyMarkets, inWindow, slimHistory, priceAt, runHockeyOddsTick };

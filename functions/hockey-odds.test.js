@@ -106,7 +106,6 @@ test("closing prices: next morning, free calls, only finished games, regulation 
   await db.doc("_internal/hockeyOddsSetup").set({ tournaments: { NHL: 234 }, participantsAt: "x", marketsAt: "x" });
   const fixtures = [
     { fixtureId: "f1", startTime: "2026-12-19T16:30:00Z", bookmakerOdds: { "betano.pt": {} } },
-    { fixtureId: "f2", startTime: "2026-12-19T17:00:00Z", bookmakerOdds: {} },   // no Betano: skipped
   ];
   await db.doc("hockeyOddsSnapshots/2026-12-19").set({ takenAt: "x", gzip: zlib.gzipSync(Buffer.from(JSON.stringify(fixtures))) });
   const calls = [];
@@ -121,6 +120,26 @@ test("closing prices: next morning, free calls, only finished games, regulation 
   assert.equal((await runHockeyOddsTick({ ...base, nowMs: Date.parse("2026-12-20T07:15:00Z") })).closing, 0);   // already stored
   assert.deepEqual(Object.keys(GROUPS), ["A", "B"]);
   assert.equal(slimHistory({ nothing: 1 }, "betano.pt"), null);
+});
+
+test("closing: games without Betano at 12:00 get a history and a labelled fill from before the snapshot; older slates are caught up", async () => {
+  const { priceAt } = require("./hockey-odds");
+  const db = fakeDb();
+  await db.doc("_internal/hockeyOddsSetup").set({ tournaments: { DEL: 225 }, participantsAt: "x", marketsAt: "x" });
+  const gz = (x) => zlib.gzipSync(Buffer.from(JSON.stringify(x)));
+  await db.doc("hockeyOddsSnapshots/2026-12-29").set({ takenAt: "2026-12-29T12:00:05Z", gzip: gz([{ fixtureId: "m1", startTime: "2026-12-29T18:30:00Z", bookmakerOdds: {} }]) });
+  const pl = (...rows) => ({ players: { 0: rows.map(([createdAt, price]) => ({ createdAt, price, active: true })) } });
+  const history = { fixtureId: "m1", bookmakers: { "betano.pt": { markets: { 153: { outcomes: { 153: pl(["2026-12-28T09:00:00Z", 2.2], ["2026-12-29T11:40:00Z", 2.1], ["2026-12-29T13:00:00Z", 1.9]) } } } } } };
+  const calls = [];
+  const fetchImpl = async (url) => { calls.push(url.searchParams.get("fixtureId")); return { ok: true, text: async () => JSON.stringify(history) }; };
+  const base = { db, reserve: async () => { throw new Error("no quota calls"); }, getApiKey: () => "k", fetchImpl, serverTimestamp: () => "ts" };
+  const r = await runHockeyOddsTick({ ...base, nowMs: Date.parse("2027-01-02T07:00:00Z") });   // 4 days later
+  assert.equal(r.closing, 1); assert.deepEqual(calls, ["m1"]);
+  const doc = db.docs.get("hockeyClosing/m1");
+  assert.equal(doc.missingAtSnapshot, true); assert.equal(doc.stored, true);
+  assert.deepEqual(doc.fillAtSnapshot, { 153: { 153: { price: 2.1, createdAt: "2026-12-29T11:40:00Z" } } });
+  assert.equal(priceAt({ markets: {} }, "2026-12-29T12:00:00Z"), null);
+  assert.equal((await runHockeyOddsTick({ ...base, nowMs: Date.parse("2027-01-02T07:15:00Z") })).closing, 0);
 });
 
 test("hockey run: started once per daily slot, and right after a saved snapshot", async () => {
